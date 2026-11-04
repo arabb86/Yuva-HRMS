@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from sqlalchemy import func, select
@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.db import get_db
 from app.core.deps import require
-from app.models import AuditLog, Employee, Role, User
-from app.schemas.admin import AuditOut, Page, RoleOut, UserCreateIn, UserOut, UserRolesIn
+from app.models import AuditLog, EmailLog, Employee, Role, User
+from app.schemas.admin import AdminSummaryOut, AuditOut, Page, RoleOut, UserCreateIn, UserOut, UserRolesIn
 from app.services import users as user_service
 from app.services.audit import RequestMeta
 from app.services.email import deliver
@@ -20,7 +20,7 @@ router = APIRouter(tags=["admin"])
 def list_users(
     q: str | None = Query(default=None, max_length=100),
     role: str | None = None,
-    status_filter: str | None = Query(default=None, alias="status", pattern="^(active|inactive|pending)$"),
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(active|inactive|pending|locked)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     _: User = Depends(require("users.read")),
@@ -93,6 +93,42 @@ def unlock(user_id: uuid.UUID, request: Request, actor: User = Depends(require("
     target = user_service.get_user(db, user_id)
     user_service.unlock(db, target, actor, RequestMeta.from_request(request))
     return user_service.to_out(db, target)
+
+
+@router.get("/admin/summary", response_model=AdminSummaryOut)
+def admin_summary(_: User = Depends(require("users.read")), db: Session = Depends(get_db)):
+    """Counts for the admin Home: what needs attention right now."""
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=24)
+    active = User.is_active.is_(True)
+    latest_invite = (
+        select(EmailLog.related_user_id, func.max(EmailLog.created_at).label("at"))
+        .where(EmailLog.template == "invite")
+        .group_by(EmailLog.related_user_id)
+        .subquery()
+    )
+    failed_invites = db.scalar(
+        select(func.count())
+        .select_from(EmailLog)
+        .join(latest_invite, (EmailLog.related_user_id == latest_invite.c.related_user_id)
+              & (EmailLog.created_at == latest_invite.c.at))
+        .join(User, User.id == EmailLog.related_user_id)
+        .where(EmailLog.status == "failed", User.must_change_password.is_(True), active)
+    ) or 0
+    count = lambda *where: db.scalar(select(func.count(User.id)).where(*where)) or 0  # noqa: E731
+    audit_count = lambda action: db.scalar(  # noqa: E731
+        select(func.count(AuditLog.id)).where(AuditLog.action == action, AuditLog.occurred_at >= since)
+    ) or 0
+    return AdminSummaryOut(
+        total_users=count(),
+        active_users=count(active, User.must_change_password.is_(False)),
+        pending_invites=count(active, User.must_change_password.is_(True)),
+        locked_accounts=count(active, User.locked_until > now),
+        deactivated_users=count(User.is_active.is_(False)),
+        failed_invite_emails=failed_invites,
+        sign_ins_24h=audit_count("auth.login.success"),
+        failed_sign_ins_24h=audit_count("auth.login.failed"),
+    )
 
 
 @router.get("/roles", response_model=list[RoleOut])

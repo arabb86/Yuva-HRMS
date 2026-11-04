@@ -68,3 +68,14 @@ export type AuditEntry = {
   ip: string | null
   details: Record<string, unknown>
 }
+
+export type AdminSummary = {
+  total_users: number
+  active_users: number
+  pending_invites: number
+  locked_accounts: number
+  deactivated_users: number
+  failed_invite_emails: number
+  sign_ins_24h: number
+  failed_sign_ins_24h: number
+}

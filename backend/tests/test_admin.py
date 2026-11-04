@@ -167,3 +167,21 @@ def test_user_list_search_and_pagination(client):
     assert [u["full_name"] for u in found["items"]] == ["Worker 3"]
     by_role = client.get("/api/v1/users", headers=auth(t), params={"role": "super_admin"}).json()
     assert by_role["total"] == 1
+
+
+def test_admin_summary_counts(client):
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    make_user(["employee"], "Active Worker")
+    make_user(["employee"], "New Joiner", active_password=False)
+    _, _, gone_id = make_user(["employee"], "Gone Person")
+    t = login(client, admin)["access_token"]
+    client.post(f"/api/v1/users/{gone_id}/deactivate", headers=auth(t))
+    client.post("/api/v1/auth/login", json={"employee_id": "YIS0002", "password": "wrong"})
+    s = client.get("/api/v1/admin/summary", headers=auth(t)).json()
+    assert s["total_users"] == 4
+    assert s["active_users"] == 2  # admin + active worker
+    assert s["pending_invites"] == 1
+    assert s["deactivated_users"] == 1
+    assert s["sign_ins_24h"] == 1 and s["failed_sign_ins_24h"] == 1
+    hr, _, _ = make_user(["hr_admin"], "Hr Person")
+    assert client.get("/api/v1/admin/summary", headers=auth(login(client, hr)["access_token"])).status_code == 403

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
+import { ToastProvider } from '@/components/toast'
 import { AuditPage } from '@/features/admin/AuditPage'
 import { RolesPage } from '@/features/admin/RolesPage'
 import { UsersPage } from '@/features/admin/UsersPage'
@@ -35,6 +36,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <ToastProvider>
         <AuthProvider>
           <Routes>
             <Route element={<PublicOnly />}>
@@ -63,6 +65,7 @@ export default function App() {
             </Route>
           </Routes>
         </AuthProvider>
+        </ToastProvider>
       </BrowserRouter>
     </QueryClientProvider>
   )

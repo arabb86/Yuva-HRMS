@@ -45,7 +45,7 @@ export function LoginPage() {
   })
 
   return (
-    <AuthCard heading="Sign in" footer="Trouble signing in? Contact HR.">
+    <AuthCard heading="Welcome back" subheading="Sign in with the Employee ID on your YUVA badge." footer="Trouble signing in? Contact HR.">
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         {sessionExpired && !formError && (
           <Banner kind="info" title="You were signed out">
@@ -60,15 +60,15 @@ export function LoginPage() {
           autoCapitalize="characters"
           spellCheck={false}
           autoFocus
-          inputClassName="tabular h-14 text-[26px] font-semibold tracking-[0.04em] uppercase placeholder:font-normal placeholder:tracking-[0.04em]"
+          inputClassName="tabular h-14 text-[22px] font-bold tracking-[0.06em] uppercase placeholder:font-semibold placeholder:tracking-[0.06em]"
           error={errors.employeeId?.message}
           {...register('employeeId')}
         />
         <PasswordField label="Password" autoComplete="current-password" error={errors.password?.message} {...register('password')} />
-        <Button type="submit" busy={isSubmitting} className="mt-1 w-full">
+        <Button type="submit" busy={isSubmitting} className="mt-2 h-11 w-full">
           Sign in
         </Button>
-        <Link to="/forgot-password" className="self-center text-sm font-medium text-brand hover:underline">
+        <Link to="/forgot-password" className="self-start text-[14px] font-semibold text-brand hover:underline">
           Forgot password?
         </Link>
       </form>

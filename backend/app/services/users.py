@@ -208,6 +208,8 @@ def list_users(db: Session, *, q: str | None, role: str | None, status: str | No
         stmt = stmt.where(User.is_active.is_(False))
     elif status == "pending":
         stmt = stmt.where(User.must_change_password.is_(True), User.is_active.is_(True))
+    elif status == "locked":
+        stmt = stmt.where(User.locked_until > _now(), User.is_active.is_(True))
     total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
     rows = db.scalars(stmt.order_by(User.username).offset((page - 1) * page_size).limit(page_size)).unique().all()
     return list(rows), total

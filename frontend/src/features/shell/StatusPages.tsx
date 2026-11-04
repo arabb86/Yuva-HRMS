@@ -1,6 +1,7 @@
+import { Compass, Hammer, Lock, UserRoundCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import { Banner, PageHeader } from '@/components/ui'
+import { Button, Card, EmptyState } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import type { NavItem } from './nav'
 
@@ -16,59 +17,56 @@ const PHASE_SCOPE: Record<number, string> = {
   10: 'Dashboards that bring the modules together.',
 }
 
+const homeLink = (
+  <Link to="/">
+    <Button variant="secondary">Go to Home</Button>
+  </Link>
+)
+
 export function Placeholder({ item }: { item: NavItem }) {
   return (
-    <>
-      <PageHeader title={item.label} />
-      <div className="max-w-xl rounded-lg border border-dashed border-line-strong bg-surface p-6">
-        <p className="font-medium">Not built yet</p>
-        <p className="mt-1 text-muted">
-          This screen arrives in phase {item.phase}. {item.phase !== undefined && PHASE_SCOPE[item.phase]}
-        </p>
-      </div>
-    </>
+    <Card className="mx-auto mt-6 max-w-xl">
+      <EmptyState icon={Hammer} title={`${item.label} arrives in phase ${item.phase}`} action={homeLink}>
+        {item.phase !== undefined && PHASE_SCOPE[item.phase]}
+      </EmptyState>
+    </Card>
   )
 }
 
 export function NoAccess() {
   return (
-    <div className="max-w-xl">
-      <PageHeader title="You don’t have access" />
-      <p className="text-muted">
-        Your role doesn’t include this page. If you need it for your work, ask a Super Admin to review your access.
-      </p>
-      <Link to="/" className="mt-4 inline-block font-medium text-brand hover:underline">
-        Go to Home
-      </Link>
-    </div>
+    <Card className="mx-auto mt-6 max-w-xl">
+      <EmptyState icon={Lock} title="You don’t have access to this page" action={homeLink}>
+        Your role doesn’t include it. If you need it for your work, ask a Super Admin to review your access.
+      </EmptyState>
+    </Card>
   )
 }
 
 export function NotFound() {
   return (
-    <div className="flex min-h-[60dvh] flex-col items-start justify-center px-6 mx-auto max-w-xl">
-      <h1 className="text-[26px] font-semibold">Page not found</h1>
-      <p className="mt-1.5 text-muted">The address may be mistyped, or the page has moved.</p>
-      <Link to="/" className="mt-4 font-medium text-brand hover:underline">
-        Go to Home
-      </Link>
-    </div>
+    <Card className="mx-auto mt-6 max-w-xl">
+      <EmptyState icon={Compass} title="Page not found" action={homeLink}>
+        The address may be mistyped, or the page has moved.
+      </EmptyState>
+    </Card>
   )
 }
 
 export function OnboardingPending() {
   const { me, signOut } = useAuth()
   return (
-    <main className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center gap-4 px-6">
-      <h1 className="text-[26px] font-semibold">Complete your onboarding</h1>
-      <Banner kind="attention">
-        Your account is set up, but HR still needs your details and documents. The onboarding form opens here once that
-        module is live.
-      </Banner>
-      <p className="text-muted">Signed in as {me?.full_name} ({me?.employee_id}).</p>
-      <button onClick={() => signOut()} className="self-start font-medium text-brand hover:underline">
-        Sign out
-      </button>
+    <main className="flex min-h-dvh items-center justify-center px-4">
+      <Card className="w-full max-w-lg">
+        <EmptyState
+          icon={UserRoundCheck}
+          title="Complete your onboarding"
+          action={<Button variant="secondary" onClick={() => signOut()}>Sign out</Button>}
+        >
+          Your account is set up, but HR still needs your details and documents. The onboarding form opens here once that module
+          is live. Signed in as {me?.full_name} ({me?.employee_id}).
+        </EmptyState>
+      </Card>
     </main>
   )
 }

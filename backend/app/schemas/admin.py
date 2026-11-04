@@ -75,3 +75,14 @@ class AuditOut(BaseModel):
     entity_id: str | None
     ip: str | None
     details: dict
+
+
+class AdminSummaryOut(BaseModel):
+    total_users: int
+    active_users: int
+    pending_invites: int
+    locked_accounts: int
+    deactivated_users: int
+    failed_invite_emails: int
+    sign_ins_24h: int
+    failed_sign_ins_24h: int

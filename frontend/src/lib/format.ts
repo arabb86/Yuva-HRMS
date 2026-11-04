@@ -43,3 +43,36 @@ const ACTION_LABELS: Record<string, string> = {
 export function actionLabel(action: string): string {
   return ACTION_LABELS[action] ?? action
 }
+
+const rtf = new Intl.RelativeTimeFormat('en-IN', { numeric: 'auto' })
+
+/** "just now", "5 minutes ago", "yesterday", or a date for anything older than a week. */
+export function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return 'Never'
+  const seconds = Math.round((new Date(iso).getTime() - Date.now()) / 1000)
+  const abs = Math.abs(seconds)
+  if (abs < 45) return 'just now'
+  if (abs < 3600) return rtf.format(Math.round(seconds / 60), 'minute')
+  if (abs < 86400) return rtf.format(Math.round(seconds / 3600), 'hour')
+  if (abs < 7 * 86400) return rtf.format(Math.round(seconds / 86400), 'day')
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(iso))
+}
+
+export function timeOfDay(iso: string): string {
+  return new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }).format(new Date(iso))
+}
+
+/** "Today", "Yesterday" or "Mon, 3 Nov" in India time, for grouping activity by day. */
+export function dayLabel(iso: string): string {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' })
+  const day = fmt.format(new Date(iso))
+  const today = fmt.format(new Date())
+  const yesterday = fmt.format(new Date(Date.now() - 86400000))
+  if (day === today) return 'Today'
+  if (day === yesterday) return 'Yesterday'
+  return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(iso))
+}
+
+export function todayLong(): string {
+  return new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date())
+}

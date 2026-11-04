@@ -1,118 +1,176 @@
 @import 'tailwindcss';
-@import '@fontsource/ibm-plex-sans/400.css';
-@import '@fontsource/ibm-plex-sans/500.css';
-@import '@fontsource/ibm-plex-sans/600.css';
-@import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource-variable/plus-jakarta-sans';
 
-/* Design tokens. Light by default, dark follows the system setting. */
+/* Theme: light by default, dark from the system or the user's choice (data-theme on <html>). */
 :root {
-  --paper: #f5f7fa;
+  --canvas: #f6f7f9;
   --surface: #ffffff;
-  --surface-sunk: #eef1f6;
-  --ink: #17213a;
-  --ink-muted: #56617a;
-  --line: #d9dfe8;
-  --line-strong: #b9c2d1;
-  --brand: #2348b8;
-  --brand-hover: #1c3a96;
-  --brand-tint: #e8eefb;
+  --surface-2: #f1f3f6;
+  --surface-3: #e9ecf1;
+  --ink: #1a1d24;
+  --ink-2: #4b5260;
+  --ink-3: #7d8492;
+  --line: #e5e8ed;
+  --line-2: #d5dae2;
+  --brand: #2d5bff;
+  --brand-hover: #1f47e0;
+  --brand-soft: #eef2ff;
+  --brand-ink: #1d3fc4;
   --on-brand: #ffffff;
-  --rail: #17213a;
-  --rail-ink: #c9d2e6;
-  --rail-ink-active: #ffffff;
-  --rail-active: #263356;
-  --attention: #9a6a06;
-  --attention-tint: #fdf3dc;
-  --attention-line: #e8c46d;
-  --good: #1e7a4f;
-  --good-tint: #e3f4eb;
-  --bad: #b3261e;
-  --bad-tint: #fbe7e5;
-  --focus: #2348b8;
+  --attention: #a65f00;
+  --attention-soft: #fff4e0;
+  --good: #137a47;
+  --good-soft: #e6f5ec;
+  --bad: #c42b2b;
+  --bad-soft: #fdecec;
+  --shadow-card: 0 1px 2px rgb(20 28 45 / 0.04), 0 0 0 1px rgb(20 28 45 / 0.05);
+  --shadow-pop: 0 12px 32px -8px rgb(20 28 45 / 0.18), 0 0 0 1px rgb(20 28 45 / 0.06);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --canvas: #0d0f13;
+  --surface: #15181e;
+  --surface-2: #1b1f27;
+  --surface-3: #232833;
+  --ink: #eceef2;
+  --ink-2: #b3b9c5;
+  --ink-3: #828a99;
+  --line: #252a33;
+  --line-2: #333a46;
+  --brand: #7b93ff;
+  --brand-hover: #94a8ff;
+  --brand-soft: #1b2340;
+  --brand-ink: #a9b8ff;
+  --on-brand: #0d0f13;
+  --attention: #f0b155;
+  --attention-soft: #2e2210;
+  --good: #5cd394;
+  --good-soft: #10291c;
+  --bad: #f2867f;
+  --bad-soft: #351616;
+  --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #0f1524;
-    --surface: #161e31;
-    --surface-sunk: #1c2640;
-    --ink: #e6eaf3;
-    --ink-muted: #9aa6bf;
-    --line: #2a3552;
-    --line-strong: #3a4768;
-    --brand: #7f9cf0;
-    --brand-hover: #9bb2f4;
-    --brand-tint: #1f2c52;
-    --on-brand: #0f1524;
-    --rail: #0b1020;
-    --rail-ink: #a7b2cc;
-    --rail-ink-active: #ffffff;
-    --rail-active: #1c2640;
-    --attention: #e8b447;
-    --attention-tint: #33280e;
-    --attention-line: #6b5216;
-    --good: #5fcf98;
-    --good-tint: #12301f;
-    --bad: #f08b84;
-    --bad-tint: #3a1715;
-    --focus: #9bb2f4;
+  :root:not([data-theme='light']) {
+    --canvas: #0d0f13;
+    --surface: #15181e;
+    --surface-2: #1b1f27;
+    --surface-3: #232833;
+    --ink: #eceef2;
+    --ink-2: #b3b9c5;
+    --ink-3: #828a99;
+    --line: #252a33;
+    --line-2: #333a46;
+    --brand: #7b93ff;
+    --brand-hover: #94a8ff;
+    --brand-soft: #1b2340;
+    --brand-ink: #a9b8ff;
+    --on-brand: #0d0f13;
+    --attention: #f0b155;
+    --attention-soft: #2e2210;
+    --good: #5cd394;
+    --good-soft: #10291c;
+    --bad: #f2867f;
+    --bad-soft: #351616;
+    --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.06);
+    --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
+    color-scheme: dark;
   }
 }
 
 @theme inline {
-  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
-  --color-paper: var(--paper);
+  --font-sans: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: var(--canvas);
   --color-surface: var(--surface);
-  --color-sunk: var(--surface-sunk);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-ink: var(--ink);
-  --color-muted: var(--ink-muted);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
   --color-line: var(--line);
-  --color-line-strong: var(--line-strong);
+  --color-line-2: var(--line-2);
   --color-brand: var(--brand);
   --color-brand-hover: var(--brand-hover);
-  --color-brand-tint: var(--brand-tint);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
   --color-on-brand: var(--on-brand);
-  --color-rail: var(--rail);
-  --color-rail-ink: var(--rail-ink);
-  --color-rail-ink-active: var(--rail-ink-active);
-  --color-rail-active: var(--rail-active);
   --color-attention: var(--attention);
-  --color-attention-tint: var(--attention-tint);
-  --color-attention-line: var(--attention-line);
+  --color-attention-soft: var(--attention-soft);
   --color-good: var(--good);
-  --color-good-tint: var(--good-tint);
+  --color-good-soft: var(--good-soft);
   --color-bad: var(--bad);
-  --color-bad-tint: var(--bad-tint);
+  --color-bad-soft: var(--bad-soft);
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
 }
 
 html {
-  background: var(--paper);
+  background: var(--canvas);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 body {
   margin: 0;
   min-height: 100dvh;
-  background: var(--paper);
+  background: var(--canvas);
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
-  border-radius: 4px;
+}
+
+kbd {
+  font-family: inherit;
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum';
 }
 
 dialog::backdrop {
-  background: rgb(10 15 30 / 0.45);
+  background: rgb(10 14 24 / 0.42);
+  backdrop-filter: blur(2px);
+}
+
+/* Side sheet entrance: the one piece of motion that answers an action. */
+@keyframes sheet-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    transform: translateY(4px) scale(0.98);
+    opacity: 0;
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.animate-sheet {
+  animation: sheet-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.animate-pop {
+  animation: pop-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 37%, var(--surface-2) 63%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease infinite;
+  border-radius: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -120,6 +178,7 @@ dialog::backdrop {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

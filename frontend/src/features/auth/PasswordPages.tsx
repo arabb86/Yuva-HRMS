@@ -32,14 +32,13 @@ export function ForgotPasswordPage() {
   })
 
   return (
-    <AuthCard heading="Reset your password" footer={<Link className="font-medium text-brand hover:underline" to="/login">Back to sign in</Link>}>
+    <AuthCard heading="Reset your password" subheading="We’ll email a reset link to the personal email HR has on file for you." footer={<Link className="font-semibold text-brand hover:underline" to="/login">Back to sign in</Link>}>
       {sent ? (
         <Banner kind="good" title="Check your email">
           {sent} The link expires in 30 minutes.
         </Banner>
       ) : (
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-          <p className="text-muted">We’ll email a reset link to the personal email HR has on file for you.</p>
           {error && <Banner kind="bad">{error}</Banner>}
           <TextField
             label="Employee ID"
@@ -47,11 +46,11 @@ export function ForgotPasswordPage() {
             autoComplete="username"
             autoCapitalize="characters"
             autoFocus
-            inputClassName="tabular uppercase"
+            inputClassName="tabular font-semibold tracking-[0.04em] uppercase"
             error={formState.errors.employeeId?.message}
             {...register('employeeId')}
           />
-          <Button type="submit" busy={formState.isSubmitting} className="w-full">
+          <Button type="submit" busy={formState.isSubmitting} className="mt-2 h-11 w-full">
             Send reset link
           </Button>
         </form>
@@ -89,7 +88,7 @@ export function ResetPasswordPage() {
     return (
       <AuthCard heading="Reset your password">
         <Banner kind="bad">This reset link is incomplete. Open the link from your email again, or request a new one.</Banner>
-        <Link to="/forgot-password" className="mt-4 inline-block font-medium text-brand hover:underline">
+        <Link to="/forgot-password" className="mt-4 inline-block font-semibold text-brand hover:underline">
           Request a new link
         </Link>
       </AuthCard>
@@ -97,13 +96,13 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <AuthCard heading="Choose a new password" footer={<Link className="font-medium text-brand hover:underline" to="/login">Back to sign in</Link>}>
+    <AuthCard heading="Choose a new password" footer={<Link className="font-semibold text-brand hover:underline" to="/login">Back to sign in</Link>}>
       {done ? (
         <div className="flex flex-col gap-4">
           <Banner kind="good" title="Password updated">
             Sign in with your Employee ID and the new password.
           </Banner>
-          <Link to="/login" className="font-medium text-brand hover:underline">
+          <Link to="/login" className="font-semibold text-brand hover:underline">
             Sign in
           </Link>
         </div>
@@ -114,7 +113,7 @@ export function ResetPasswordPage() {
             error={formState.errors.newPassword?.message} {...register('newPassword')} />
           <PasswordField label="Confirm new password" autoComplete="new-password"
             error={formState.errors.confirm?.message} {...register('confirm')} />
-          <Button type="submit" busy={formState.isSubmitting} className="w-full">
+          <Button type="submit" busy={formState.isSubmitting} className="mt-2 h-11 w-full">
             Save new password
           </Button>
         </form>
@@ -156,19 +155,15 @@ export function ChangePasswordPage() {
 
   return (
     <AuthCard
-      heading={forced ? 'Set your own password' : 'Change password'}
+      heading={forced ? `Welcome${me ? `, ${me.full_name.split(' ')[0]}` : ''}` : 'Change password'}
+      subheading={forced ? 'Replace the temporary password from your invite email before you continue.' : 'Choose a new password for your YUVA HRMS account.'}
       footer={
-        <button type="button" onClick={() => signOut().then(() => navigate('/login'))} className="font-medium text-brand hover:underline">
+        <button type="button" onClick={() => signOut().then(() => navigate('/login'))} className="font-semibold text-brand hover:underline">
           Sign out
         </button>
       }
     >
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-        {forced && (
-          <Banner kind="info">
-            Welcome{me ? `, ${me.full_name.split(' ')[0]}` : ''}. Replace the temporary password from your email before you continue.
-          </Banner>
-        )}
         {formError && <Banner kind="bad">{formError}</Banner>}
         <PasswordField label={forced ? 'Temporary password' : 'Current password'} autoComplete="current-password" autoFocus
           error={formState.errors.currentPassword?.message} {...register('currentPassword')} />
@@ -176,7 +171,7 @@ export function ChangePasswordPage() {
           error={formState.errors.newPassword?.message} {...register('newPassword')} />
         <PasswordField label="Confirm new password" autoComplete="new-password"
           error={formState.errors.confirm?.message} {...register('confirm')} />
-        <Button type="submit" busy={formState.isSubmitting} className="w-full">
+        <Button type="submit" busy={formState.isSubmitting} className="mt-2 h-11 w-full">
           Save password
         </Button>
       </form>

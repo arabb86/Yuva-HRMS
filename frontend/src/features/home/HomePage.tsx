@@ -1,8 +1,14 @@
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, ArrowRight, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import { PageHeader } from '@/components/ui'
+import * as adminApi from '@/api/admin'
+import { Avatar, Card, Skeleton, Tag } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV, ROLE_LABELS } from '@/features/shell/nav'
+import { actionLabel, timeAgo, todayLong } from '@/lib/format'
+import { cx } from '@/lib/cx'
+import { eventIcon } from '@/features/admin/auditMeta'
 
 function greeting() {
   const hour = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -11,60 +17,184 @@ function greeting() {
   return 'Good evening'
 }
 
+function Stat({ label, value, loading, tone }: { label: string; value?: number; loading: boolean; tone?: 'attention' | 'bad' }) {
+  return (
+    <div className="rounded-xl bg-surface-2 px-4 py-3.5">
+      <p className="text-[13px] font-medium text-ink-2">{label}</p>
+      {loading ? (
+        <Skeleton className="mt-2 h-7 w-12" />
+      ) : (
+        <p className={cx('tabular mt-1 text-[26px] leading-tight font-bold tracking-[-0.02em]', tone === 'attention' && value ? 'text-attention' : tone === 'bad' && value ? 'text-bad' : 'text-ink')}>
+          {value ?? 0}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function AttentionRow({ icon: Icon, text, to, count }: { icon: LucideIcon; text: string; to: string; count: number }) {
+  return (
+    <li>
+      <Link to={to} className="group flex items-center gap-3 rounded-xl px-3 py-3 hover:bg-surface-2">
+        <span className="flex size-9 items-center justify-center rounded-lg bg-attention-soft text-attention">
+          <Icon aria-hidden className="size-[18px]" />
+        </span>
+        <span className="flex-1 font-medium">
+          <span className="tabular font-bold">{count}</span> {text}
+        </span>
+        <ArrowRight aria-hidden className="size-4 text-ink-3 transition-transform group-hover:translate-x-0.5" />
+      </Link>
+    </li>
+  )
+}
+
+function QuickAction({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
+  return (
+    <Link to={to} className="flex items-center gap-3 rounded-xl bg-surface-2 px-3.5 py-3 font-semibold hover:bg-surface-3">
+      <Icon aria-hidden className="size-[18px] text-brand" />
+      {label}
+    </Link>
+  )
+}
+
 export function HomePage() {
   const { me, can } = useAuth()
+  const canUsers = can('users.read')
+  const canAudit = can('audit.read')
+  const summary = useQuery({ queryKey: ['summary'], queryFn: adminApi.getSummary, enabled: canUsers })
+  const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   if (!me) return null
-  const available = NAV.flatMap((g) => g.items).filter((i) => i.to !== '/' && i.phase === undefined && (!i.permission || can(i.permission)))
-  const comingSoon = NAV.flatMap((g) => g.items).filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
+
+  const roleNames = me.roles.map((r) => ROLE_LABELS[r] ?? r)
+  const coming = NAV.flatMap((g) => g.items)
+    .filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
+    .sort((a, b) => (a.phase ?? 0) - (b.phase ?? 0))
+  const s = summary.data
+  const attention = s
+    ? [
+        { icon: MailWarning, count: s.failed_invite_emails, text: s.failed_invite_emails === 1 ? 'invite email failed to send' : 'invite emails failed to send', to: '/admin/users?status=pending' },
+        { icon: Lock, count: s.locked_accounts, text: s.locked_accounts === 1 ? 'account is locked' : 'accounts are locked', to: '/admin/users?status=locked' },
+        { icon: AlertTriangle, count: s.pending_invites, text: s.pending_invites === 1 ? 'person hasn’t signed in yet' : 'people haven’t signed in yet', to: '/admin/users?status=pending' },
+      ].filter((a) => a.count > 0)
+    : []
 
   return (
-    <>
-      <PageHeader title={`${greeting()}, ${me.full_name.split(' ')[0]}`} />
-
-      <section aria-label="Your account" className="mb-8 grid max-w-3xl gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
-        <div className="bg-surface p-4">
-          <p className="text-sm text-muted">Employee ID</p>
-          <p className="tabular mt-0.5 text-xl font-semibold tracking-[0.03em]">{me.employee_id}</p>
+    <div className="flex flex-col gap-6">
+      {/* Greeting and identity */}
+      <Card className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:p-7">
+        <Avatar name={me.full_name} seed={me.employee_id} size={72} />
+        <div className="flex-1">
+          <p className="text-[14px] font-medium text-ink-3">{todayLong()}</p>
+          <h1 className="mt-0.5 text-[28px] leading-tight font-bold tracking-[-0.02em]">
+            {greeting()}, {me.full_name.split(' ')[0]}
+          </h1>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {roleNames.map((r) => <Tag key={r}>{r}</Tag>)}
+            <span className="text-[14px] text-ink-3">{me.email}</span>
+          </div>
         </div>
-        <div className="bg-surface p-4">
-          <p className="text-sm text-muted">Role</p>
-          <p className="mt-0.5 font-medium">{me.roles.map((r) => ROLE_LABELS[r] ?? r).join(', ')}</p>
+        <div className="rounded-xl bg-surface-2 px-5 py-3 sm:text-right">
+          <p className="text-[12.5px] font-semibold text-ink-3">Employee ID</p>
+          <p className="tabular text-[22px] font-bold tracking-[0.05em]">{me.employee_id}</p>
         </div>
-        <div className="bg-surface p-4">
-          <p className="text-sm text-muted">Email on file</p>
-          <p className="mt-0.5 truncate font-medium" title={me.email}>
-            {me.email}
-          </p>
+      </Card>
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="flex flex-col gap-6">
+          {canUsers && (
+            <Card className="p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-[17px] font-bold tracking-[-0.01em]">People and access</h2>
+                  <p className="text-[13px] text-ink-3">Sign-ins cover the last 24 hours.</p>
+                </div>
+                <Link to="/admin/users" className="text-[14px] font-semibold text-brand hover:underline">Manage users</Link>
+              </div>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Stat label="Active users" value={s?.active_users} loading={summary.isPending} />
+                <Stat label="Invites pending" value={s?.pending_invites} loading={summary.isPending} tone="attention" />
+                <Stat label="Sign-ins" value={s?.sign_ins_24h} loading={summary.isPending} />
+                <Stat label="Failed sign-ins" value={s?.failed_sign_ins_24h} loading={summary.isPending} tone="bad" />
+              </div>
+              {attention.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="mb-1 px-3 text-[13.5px] font-semibold text-ink-2">Needs attention</h3>
+                  <ul>{attention.map((a) => <AttentionRow key={a.text} {...a} />)}</ul>
+                </div>
+              )}
+            </Card>
+          )}
+
+          {canAudit && (
+            <Card className="p-6">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-[17px] font-bold tracking-[-0.01em]">Recent activity</h2>
+                <Link to="/admin/audit" className="text-[14px] font-semibold text-brand hover:underline">Open audit log</Link>
+              </div>
+              {activity.isPending ? (
+                <div className="flex flex-col gap-3 py-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {activity.data?.items.map((e) => {
+                    const { icon: Icon, tone } = eventIcon(e.action)
+                    return (
+                      <li key={e.id} className="flex items-center gap-3 py-3">
+                        <span className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg', tone)}>
+                          <Icon aria-hidden className="size-4" />
+                        </span>
+                        <p className="min-w-0 flex-1 truncate text-[14.5px]">
+                          <span className="font-semibold">{actionLabel(e.action)}</span>
+                          <span className="text-ink-2"> by {e.actor_name ?? 'the system'}</span>
+                        </p>
+                        <span className="shrink-0 text-[13px] text-ink-3">{timeAgo(e.occurred_at)}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </Card>
+          )}
+
+          {!canUsers && !canAudit && (
+            <Card className="p-6">
+              <h2 className="text-[17px] font-bold tracking-[-0.01em]">Your HR space is being set up</h2>
+              <p className="mt-2 text-ink-2">
+                Your profile, attendance, leave, timesheets, payslips and training will appear here as each part goes live.
+              </p>
+            </Card>
+          )}
         </div>
-      </section>
 
-      {available.length > 0 && (
-        <section className="mb-8 max-w-3xl">
-          <h2 className="mb-3 text-lg font-semibold">Available now</h2>
-          <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-            {available.map((item) => (
-              <li key={item.to}>
-                <Link to={item.to} className="flex items-center gap-3 px-4 py-3 hover:bg-sunk">
-                  <item.icon aria-hidden className="size-4 text-brand" />
-                  <span className="font-medium">{item.label}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        <div className="flex flex-col gap-6">
+          <Card className="p-6">
+            <h2 className="mb-4 text-[17px] font-bold tracking-[-0.01em]">Quick actions</h2>
+            <div className="flex flex-col gap-2">
+              {can('users.write') && <QuickAction to="/admin/users?new=1" icon={UserPlus} label="Add a user" />}
+              {canUsers && <QuickAction to="/admin/users" icon={Users} label="View all users" />}
+              {can('roles.read') && <QuickAction to="/admin/roles" icon={ShieldCheck} label="Review roles" />}
+              {canAudit && <QuickAction to="/admin/audit" icon={ScrollText} label="Open the audit log" />}
+              <QuickAction to="/change-password" icon={KeyRound} label="Change my password" />
+            </div>
+          </Card>
 
-      <section className="max-w-3xl">
-        <h2 className="mb-1 text-lg font-semibold">On the way</h2>
-        <p className="mb-3 text-muted">These parts of the system are being built in phases and will appear here as they go live.</p>
-        <ul className="flex flex-wrap gap-2">
-          {comingSoon.map((item) => (
-            <li key={item.to} className="rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-muted">
-              {item.label} <span className="text-muted/70">(phase {item.phase})</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </>
+          {coming.length > 0 && (
+            <Card className="p-6">
+              <h2 className="text-[17px] font-bold tracking-[-0.01em]">Coming to YUVA HRMS</h2>
+              <p className="mt-1 mb-4 text-[14px] text-ink-2">Built in phases. Each appears in your menu when it’s ready.</p>
+              <ul className="flex flex-col gap-1">
+                {coming.slice(0, 5).map((item) => (
+                  <li key={item.to} className="flex items-center gap-3 py-1.5">
+                    <item.icon aria-hidden className="size-4 text-ink-3" />
+                    <span className="flex-1 text-[14.5px] font-medium">{item.label}</span>
+                    <span className="text-[12.5px] font-semibold text-ink-3">Phase {item.phase}</span>
+                  </li>
+                ))}
+              </ul>
+              {coming.length > 5 && <p className="mt-2 text-[13px] text-ink-3">And {coming.length - 5} more after that.</p>}
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
   )
 }

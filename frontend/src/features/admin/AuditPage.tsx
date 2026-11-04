@@ -1,131 +1,146 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { ScrollText, Search } from 'lucide-react'
 
 import * as adminApi from '@/api/admin'
 import { ApiError } from '@/api/client'
 import type { AuditEntry } from '@/api/types'
-import { Badge, Banner, Button, PageHeader, Spinner } from '@/components/ui'
+import { Avatar, Banner, Button, Card, EmptyState, PageHeader, Segmented, Skeleton } from '@/components/ui'
 import { ROLE_LABELS } from '@/features/shell/nav'
-import { actionLabel, formatDateTime } from '@/lib/format'
+import { actionLabel, dayLabel, formatDateTime, timeOfDay } from '@/lib/format'
+import { cx } from '@/lib/cx'
+import { eventIcon } from './auditMeta'
 
 const PAGE_SIZE = 50
-
-const ACTION_FILTERS = [
-  { value: '', label: 'All events' },
-  { value: 'auth.login', label: 'Sign-ins' },
-  { value: 'auth.password', label: 'Passwords' },
-  { value: 'auth.account', label: 'Lockouts' },
-  { value: 'user.', label: 'User changes' },
-]
-
-function tone(action: string): 'bad' | 'attention' | 'neutral' | 'brand' {
-  if (action.includes('failed') || action.includes('reuse') || action.includes('deactivated')) return 'bad'
-  if (action.includes('locked') || action.includes('blocked')) return 'attention'
-  if (action.startsWith('user.')) return 'brand'
-  return 'neutral'
-}
+type Filter = '' | 'auth.login' | 'auth.password' | 'auth.account' | 'user.'
 
 function describe(e: AuditEntry): string {
   const d = e.details as Record<string, unknown>
+  const names = (codes: unknown[]) => codes.map((c) => ROLE_LABELS[String(c)] ?? String(c)).join(', ')
   const parts: string[] = []
   if (typeof d.employee_id === 'string') parts.push(d.employee_id)
-  const names = (codes: unknown[]) => codes.map((c) => ROLE_LABELS[String(c)] ?? String(c)).join(', ')
-  if (Array.isArray(d.roles)) parts.push(`roles: ${names(d.roles)}`)
+  if (Array.isArray(d.roles)) parts.push(names(d.roles))
   if (Array.isArray(d.before) && Array.isArray(d.after)) parts.push(`${names(d.before)} to ${names(d.after)}`)
   if (typeof d.reason === 'string') parts.push(d.reason.replaceAll('_', ' '))
   if (d.first_login === true) parts.push('first sign-in')
-  return parts.join('; ')
+  if (typeof d.minutes === 'number') parts.push(`for ${d.minutes} minutes`)
+  return parts.join(', ')
 }
 
 export function AuditPage() {
-  const [action, setAction] = useState('')
+  const [filter, setFilter] = useState<Filter>('')
   const [actor, setActor] = useState('')
   const [actorInput, setActorInput] = useState('')
   const [page, setPage] = useState(1)
 
   const audit = useQuery({
-    queryKey: ['audit', { action, actor, page }],
-    queryFn: () => adminApi.listAudit({ action, actor, page, page_size: PAGE_SIZE }),
+    queryKey: ['audit', { filter, actor, page }],
+    queryFn: () => adminApi.listAudit({ action: filter, actor, page, page_size: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   })
   const totalPages = audit.data ? Math.max(1, Math.ceil(audit.data.total / PAGE_SIZE)) : 1
 
+  const groups: { day: string; items: AuditEntry[] }[] = []
+  for (const e of audit.data?.items ?? []) {
+    const day = dayLabel(e.occurred_at)
+    if (groups.at(-1)?.day !== day) groups.push({ day, items: [] })
+    groups.at(-1)!.items.push(e)
+  }
+
   return (
     <>
-      <PageHeader title="Audit log" description="Sign-ins, password events and account changes, newest first. Entries can’t be edited or deleted." />
+      <PageHeader title="Audit log" description="Sign-ins, password events and account changes, newest first. Entries can’t be edited or deleted. Times are in IST." />
 
-      <form
-        className="mb-4 flex flex-wrap items-end gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          setPage(1)
-          setActor(actorInput)
-        }}
-      >
-        <select aria-label="Event type" value={action} onChange={(e) => { setAction(e.target.value); setPage(1) }}
-          className="h-10 rounded-md border border-line-strong bg-surface px-3">
-          {ACTION_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
-        </select>
-        <label className="sr-only" htmlFor="actor">Done by (Employee ID)</label>
-        <input id="actor" value={actorInput} onChange={(e) => setActorInput(e.target.value)} placeholder="Done by, e.g. YIS0001"
-          className="tabular h-10 w-52 rounded-md border border-line-strong bg-surface px-3 uppercase placeholder:normal-case" />
-        <Button type="submit" variant="secondary">Filter</Button>
-      </form>
-
-      {audit.isPending ? (
-        <Spinner label="Loading the audit log" />
-      ) : audit.isError ? (
-        <Banner kind="bad" title="Couldn’t load the audit log">{audit.error instanceof ApiError ? audit.error.message : 'Try again.'}</Banner>
-      ) : audit.data.items.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line-strong bg-surface p-8 text-center">
-          <p className="font-medium">No events match</p>
-          <p className="mt-1 text-muted">Try another event type, or clear the Employee ID.</p>
+      <Card>
+        <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
+          <Segmented<Filter>
+            label="Filter by event type"
+            value={filter}
+            onChange={(v) => { setFilter(v); setPage(1) }}
+            options={[
+              { value: '', label: 'All events' },
+              { value: 'auth.login', label: 'Sign-ins' },
+              { value: 'auth.password', label: 'Passwords' },
+              { value: 'auth.account', label: 'Lockouts' },
+              { value: 'user.', label: 'User changes' },
+            ]}
+          />
+          <form className="relative lg:w-64" onSubmit={(e) => { e.preventDefault(); setPage(1); setActor(actorInput) }}>
+            <label className="sr-only" htmlFor="actor">Done by (Employee ID)</label>
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
+            <input
+              id="actor"
+              value={actorInput}
+              onChange={(e) => setActorInput(e.target.value)}
+              onBlur={() => { if (actorInput !== actor) { setPage(1); setActor(actorInput) } }}
+              placeholder="Done by, e.g. YIS0001"
+              className="tabular h-10 w-full rounded-[10px] border border-line-2 bg-surface pr-3 pl-9 text-[14px] uppercase outline-none placeholder:normal-case focus:border-brand focus:ring-4 focus:ring-brand/15"
+            />
+          </form>
         </div>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-          <table className="w-full min-w-[760px] text-left text-[14.5px]">
-            <thead className="border-b border-line bg-sunk text-sm whitespace-nowrap text-muted">
-              <tr>
-                <th scope="col" className="px-4 py-2.5 font-medium">When (IST)</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Event</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Done by</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Details</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">IP address</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {audit.data.items.map((e) => (
-                <tr key={e.id}>
-                  <td className="tabular px-4 py-2.5 text-sm whitespace-nowrap text-muted">{formatDateTime(e.occurred_at)}</td>
-                  <td className="px-4 py-2.5"><Badge tone={tone(e.action)}>{actionLabel(e.action)}</Badge></td>
-                  <td className="px-4 py-2.5">
-                    {e.actor_employee_id ? (
-                      <>
-                        <span className="tabular font-medium">{e.actor_employee_id}</span>
-                        <span className="text-muted"> {e.actor_name}</span>
-                      </>
-                    ) : (
-                      <span className="text-muted">System or unknown</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 text-sm">{describe(e) || <span className="text-muted">—</span>}</td>
-                  <td className="tabular px-4 py-2.5 text-sm text-muted">{e.ip ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
 
-      {audit.data && audit.data.total > PAGE_SIZE && (
-        <nav aria-label="Pages" className="mt-4 flex items-center justify-between text-sm text-muted">
-          <span>Page {page} of {totalPages}</span>
-          <span className="flex gap-2">
-            <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
-            <Button size="sm" variant="secondary" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Next</Button>
-          </span>
-        </nav>
-      )}
+        {audit.isPending ? (
+          <div className="flex flex-col gap-4 p-5">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12" />)}</div>
+        ) : audit.isError ? (
+          <div className="p-5">
+            <Banner kind="bad" title="Couldn’t load the audit log">{audit.error instanceof ApiError ? audit.error.message : 'Try again.'}</Banner>
+          </div>
+        ) : groups.length === 0 ? (
+          <EmptyState icon={ScrollText} title="No events match">Try another event type, or clear the Employee ID.</EmptyState>
+        ) : (
+          <div className="px-5 pb-2">
+            {groups.map((g) => (
+              <section key={g.day} aria-label={g.day}>
+                <h2 className="sticky top-16 z-10 -mx-5 bg-surface/95 px-5 pt-4 pb-2 text-[13px] font-bold text-ink-3 backdrop-blur">{g.day}</h2>
+                <ol className="relative ml-4 border-l border-line">
+                  {g.items.map((e) => {
+                    const { icon: Icon, tone } = eventIcon(e.action)
+                    const detail = describe(e)
+                    return (
+                      <li key={e.id} className="relative flex gap-4 py-3 pl-7">
+                        <span className={cx('absolute top-3 -left-4 flex size-8 items-center justify-center rounded-full ring-4 ring-surface', tone)}>
+                          <Icon aria-hidden className="size-4" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[14.5px]">
+                            <span className="font-semibold">{actionLabel(e.action)}</span>
+                            {detail && <span className="text-ink-2">: {detail}</span>}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-3">
+                            {e.actor_employee_id ? (
+                              <span className="flex items-center gap-1.5">
+                                <Avatar name={e.actor_name ?? e.actor_employee_id} seed={e.actor_employee_id} size={20} />
+                                <span className="font-medium text-ink-2">{e.actor_name}</span>
+                                <span className="tabular">{e.actor_employee_id}</span>
+                              </span>
+                            ) : (
+                              <span>System or unknown user</span>
+                            )}
+                            {e.ip && <span className="tabular">IP {e.ip}</span>}
+                          </div>
+                        </div>
+                        <time dateTime={e.occurred_at} title={formatDateTime(e.occurred_at)} className="tabular shrink-0 pt-0.5 text-[13px] text-ink-3">
+                          {timeOfDay(e.occurred_at)}
+                        </time>
+                      </li>
+                    )
+                  })}
+                </ol>
+              </section>
+            ))}
+          </div>
+        )}
+
+        {audit.data && audit.data.total > PAGE_SIZE && (
+          <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[13.5px] text-ink-3">
+            <span>Page {page} of {totalPages}</span>
+            <span className="flex gap-2">
+              <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Newer</Button>
+              <Button size="sm" variant="secondary" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Older</Button>
+            </span>
+          </div>
+        )}
+      </Card>
     </>
   )
 }
