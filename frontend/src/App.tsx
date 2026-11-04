@@ -1,0 +1,69 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+
+import { ApiError } from '@/api/client'
+import { AuditPage } from '@/features/admin/AuditPage'
+import { RolesPage } from '@/features/admin/RolesPage'
+import { UsersPage } from '@/features/admin/UsersPage'
+import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
+import { LoginPage } from '@/features/auth/LoginPage'
+import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from '@/features/auth/PasswordPages'
+import { HomePage } from '@/features/home/HomePage'
+import { AppShell } from '@/features/shell/AppShell'
+import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
+import { PLACEHOLDERS } from '@/features/shell/nav'
+import { NotFound, OnboardingPending, Placeholder } from '@/features/shell/StatusPages'
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      // Don't retry what the server refused on purpose.
+      retry: (count, err) => !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
+    },
+  },
+})
+
+function OnboardingRoute() {
+  const { me } = useAuth()
+  if (me?.onboarding_status === 'active') return <Navigate to="/" replace />
+  return <OnboardingPending />
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <AuthProvider>
+          <Routes>
+            <Route element={<PublicOnly />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+            </Route>
+            <Route path="/change-password" element={<RequireSignedIn><ChangePasswordPage /></RequireSignedIn>} />
+            <Route path="/onboarding" element={<RequireSignedIn><OnboardingRoute /></RequireSignedIn>} />
+
+            <Route element={<RequireAuth />}>
+              <Route element={<AppShell />}>
+                <Route index element={<HomePage />} />
+                <Route path="/admin/users" element={<RequirePermission permission="users.read"><UsersPage /></RequirePermission>} />
+                <Route path="/admin/roles" element={<RequirePermission permission="roles.read"><RolesPage /></RequirePermission>} />
+                <Route path="/admin/audit" element={<RequirePermission permission="audit.read"><AuditPage /></RequirePermission>} />
+                {PLACEHOLDERS.map((item) => (
+                  <Route
+                    key={item.to}
+                    path={item.to}
+                    element={item.permission ? <RequirePermission permission={item.permission}><Placeholder item={item} /></RequirePermission> : <Placeholder item={item} />}
+                  />
+                ))}
+                <Route path="*" element={<NotFound />} />
+              </Route>
+            </Route>
+          </Routes>
+        </AuthProvider>
+      </BrowserRouter>
+    </QueryClientProvider>
+  )
+}

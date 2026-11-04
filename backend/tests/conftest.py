@@ -1,0 +1,84 @@
+import os
+
+os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres@localhost:5432/yuva_hrms_test")
+os.environ["ENVIRONMENT"] = "test"
+os.environ["EMAIL_BACKEND"] = "memory"
+os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-123"
+os.environ["LOGIN_MAX_ATTEMPTS"] = "3"
+
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from app.core.db import SessionLocal, engine  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.main import app  # noqa: E402
+from app.schemas.admin import UserCreateIn  # noqa: E402
+from app.seed import sync_roles  # noqa: E402
+from app.services import email as email_service  # noqa: E402
+from app.services import users as user_service  # noqa: E402
+
+PASSWORD = "Correct-horse-9battery"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema():
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
+    cfg = Config(os.path.join(os.path.dirname(__file__), "..", "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(os.path.dirname(__file__), "..", "alembic"))
+    command.upgrade(cfg, "head")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    with engine.begin() as conn:
+        conn.execute(text(
+            "TRUNCATE audit_logs, email_logs, password_reset_tokens, refresh_tokens, user_roles, users, employees, "
+            "role_permissions, roles, permissions RESTART IDENTITY CASCADE; ALTER SEQUENCE employee_number_seq RESTART WITH 1;"
+        ))
+    with SessionLocal() as db:
+        sync_roles(db)
+    email_service.OUTBOX.clear()
+    yield
+
+
+@pytest.fixture
+def db():
+    with SessionLocal() as session:
+        yield session
+
+
+@pytest.fixture
+def client():
+    with TestClient(app, base_url="http://testserver") as c:
+        yield c
+
+
+def make_user(roles: list[str], name: str = "Test Person", email: str | None = None, active_password: bool = True):
+    """Create a user. With active_password the account already has a real password (PASSWORD)."""
+    with SessionLocal() as db:
+        n = len(email_service.OUTBOX)
+        data = UserCreateIn(full_name=name, personal_email=email or f"{name.replace(' ', '.').lower()}@example.com",
+                            roles=roles)
+        user, _, temp = user_service.create_user(db, data, actor=None, meta=None, send_invite=False)
+        if active_password:
+            user.password_hash = hash_password(PASSWORD)
+            user.must_change_password = False
+            user.temp_password_expires_at = None
+            db.commit()
+        del email_service.OUTBOX[n:]
+        return user.username, (PASSWORD if active_password else temp), user.id
+
+
+def login(client: TestClient, employee_id: str, password: str = PASSWORD) -> dict:
+    r = client.post("/api/v1/auth/login", json={"employee_id": employee_id, "password": password})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}

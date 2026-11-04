@@ -1,0 +1,77 @@
+from datetime import datetime
+from typing import Generic, TypeVar
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+T = TypeVar("T")
+
+
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    page: int
+    page_size: int
+
+
+class UserCreateIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    personal_email: EmailStr
+    mobile: str | None = Field(default=None, max_length=20)
+    roles: list[str] = Field(min_length=1)
+
+    @field_validator("full_name")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Enter the full name.")
+        return v
+
+    @field_validator("mobile")
+    @classmethod
+    def _mobile(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        digits = v.replace(" ", "").replace("-", "")
+        if not digits.lstrip("+").isdigit() or not 8 <= len(digits.lstrip("+")) <= 15:
+            raise ValueError("Enter a valid mobile number.")
+        return digits
+
+
+class UserRolesIn(BaseModel):
+    roles: list[str] = Field(min_length=1)
+
+
+class UserOut(BaseModel):
+    id: str
+    employee_id: str
+    full_name: str
+    personal_email: str
+    mobile: str | None
+    roles: list[str]
+    is_active: bool
+    is_locked: bool
+    must_change_password: bool
+    temp_password_expires_at: datetime | None
+    last_login_at: datetime | None
+    created_at: datetime
+    last_invite_status: str | None = None
+
+
+class RoleOut(BaseModel):
+    code: str
+    name: str
+    description: str
+    permissions: list[str]
+
+
+class AuditOut(BaseModel):
+    id: int
+    occurred_at: datetime
+    actor_employee_id: str | None
+    actor_name: str | None
+    action: str
+    entity_type: str | None
+    entity_id: str | None
+    ip: str | None
+    details: dict

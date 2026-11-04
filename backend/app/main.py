@@ -1,0 +1,53 @@
+import logging
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+
+from app.api.v1 import admin, auth
+from app.core.config import get_settings
+from app.core.db import engine
+from app.core.errors import register_error_handlers
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    app = FastAPI(
+        title=f"{s.app_name} API",
+        version="0.1.0",
+        docs_url=None if s.is_production else "/api/docs",
+        openapi_url=None if s.is_production else "/api/openapi.json",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=s.cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
+
+    register_error_handlers(app)
+    app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(auth.me_router, prefix="/api/v1")
+    app.include_router(admin.router, prefix="/api/v1")
+
+    @app.get("/api/health", tags=["health"])
+    def health():
+        with engine.connect() as conn:
+            conn.execute(text("select 1"))
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()

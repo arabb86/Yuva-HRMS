@@ -1,0 +1,54 @@
+# Decision log
+
+Business rules and architecture choices, with their status. **Confirmed** = decided by YUVA.
+**Proposed** = recommended, in use as a configurable default until confirmed. **Open** = not decided;
+the code does not assume an answer.
+
+## Confirmed (4 Nov 2026)
+
+| Topic | Decision |
+| --- | --- |
+| Scope | Single organization, not multi-tenant |
+| Roles | Super Admin, HR Admin, Manager, Employee |
+| Username | The Employee ID, format `YIS0001`, sequential, never reused |
+| Invite | Email with Employee ID, a temporary password and the portal link |
+| First sign-in | Temporary password must be replaced before anything else |
+| Email | Sent through SMTP |
+| Documents | Configurable document types; which are mandatory and who verifies them is decided later |
+| Onboarding reminder | One reminder at a configurable offset from the joining date; HR can also flag manually |
+| Offboarding | In scope |
+| Leave | One approval level, reporting manager as approver |
+| Payroll | Monthly; everything configurable |
+| Training | Internal only |
+| Attendance | Check-in only from an approved office network |
+| Stack | React + TypeScript frontend, FastAPI + PostgreSQL backend, modular monolith |
+
+## Proposed (in use as defaults)
+
+| Topic | Default | Where to change |
+| --- | --- | --- |
+| Temporary password lifetime | 72 hours | `TEMP_PASSWORD_HOURS` |
+| Password rules | 10+ characters, letters and numbers, not containing the Employee ID | `PASSWORD_MIN_LENGTH`, `app/core/security.py` |
+| Lockout | 5 failed attempts, 15 minutes | `LOGIN_MAX_ATTEMPTS`, `LOCKOUT_MINUTES` |
+| Session | 15-minute access token, 7-day refresh | `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` |
+| Reset link lifetime | 30 minutes | `RESET_TOKEN_MINUTES` |
+| Phase 1 accounts | Created with onboarding already complete (staff who need access before the onboarding module exists) | `app/services/users.py` |
+| Duplicate accounts | Two active employees can't share a personal email | `app/services/users.py` |
+| Super Admin role | All permissions except payroll; only a Super Admin can grant it; at least one must stay active | `app/core/permissions.py` |
+| Leave fallback approver | HR Admin when there is no available manager | Phase 6 |
+| Hosting | Docker on Google Cloud Run | Phase 11 |
+
+## Open
+
+| Topic | Needed by |
+| --- | --- |
+| Payroll reviewer and approver (no role has payroll access until decided) | Phase 8 |
+| Whether Super Admin may see salaries | Phase 8 |
+| Mandatory documents and their verifiers | Phase 3 |
+| Reminder offset value | Phase 3 |
+| Payslip access after exit; record retention period | Phase 4 |
+| Check-out on office network too? Office locations and static IPs; VPN allowed? | Phase 5 |
+| Shifts, grace period, breaks, weekly offs, holidays; WFH/travel attendance types | Phase 5 |
+| Leave types, allocations, carry-forward, cancellation rules | Phase 6 |
+| Timesheet categories and discrepancy threshold | Phase 7 |
+| Entire payroll discovery checklist (salary basis, proration, statutory deductions) | Phase 8 |

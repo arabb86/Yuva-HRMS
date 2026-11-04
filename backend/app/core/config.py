@@ -1,0 +1,85 @@
+"""Application settings, read from environment variables (or a .env file).
+
+Every security-relevant number here is a *default*, not a confirmed business
+rule. Change them per environment without touching code.
+"""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # --- General -----------------------------------------------------------
+    app_name: str = "YUVA HRMS"
+    environment: Literal["development", "test", "production"] = "development"
+    organization_name: str = "YUVA Intelli Solutions"
+    frontend_url: str = "http://localhost:5173"
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+
+    # --- Database ----------------------------------------------------------
+    database_url: str = "postgresql+psycopg://postgres@localhost:5432/yuva_hrms"
+
+    # --- Tokens ------------------------------------------------------------
+    jwt_secret: str = "change-me-in-every-environment"
+    jwt_algorithm: str = "HS256"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    refresh_cookie_name: str = "yuva_refresh"
+    refresh_cookie_path: str = "/api/v1/auth"
+    cookie_secure: bool = False  # must be True in production (HTTPS)
+
+    # --- Passwords and login ----------------------------------------------
+    password_min_length: int = 10
+    temp_password_hours: int = 72
+    login_max_attempts: int = 5
+    lockout_minutes: int = 15
+    reset_token_minutes: int = 30
+
+    # --- Employee IDs -----------------------------------------------------
+    employee_id_prefix: str = "YIS"
+    employee_id_digits: int = 4
+
+    # --- Email (SMTP) ------------------------------------------------------
+    email_backend: Literal["smtp", "console", "memory"] = "console"
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_starttls: bool = False
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: int = 15
+    email_from: str = "YUVA HRMS <no-reply@localhost>"
+    email_max_attempts: int = 3
+
+    # --- First Super Admin (used only by the seed command) ---------------
+    seed_superadmin_name: str = "System Administrator"
+    seed_superadmin_email: str = "admin@example.com"
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value):
+        if isinstance(value, str):
+            return [v.strip() for v in value.split(",") if v.strip()]
+        return value
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    settings = Settings()
+    if settings.is_production:
+        if settings.jwt_secret == "change-me-in-every-environment" or len(settings.jwt_secret) < 32:
+            raise RuntimeError("JWT_SECRET must be set to a random value of at least 32 characters in production")
+        if not settings.cookie_secure:
+            raise RuntimeError("COOKIE_SECURE must be true in production")
+        if settings.email_backend != "smtp":
+            raise RuntimeError("EMAIL_BACKEND must be smtp in production")
+    return settings

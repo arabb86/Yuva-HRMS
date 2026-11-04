@@ -1,0 +1,125 @@
+@import 'tailwindcss';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-sans/700.css';
+
+/* Design tokens. Light by default, dark follows the system setting. */
+:root {
+  --paper: #f5f7fa;
+  --surface: #ffffff;
+  --surface-sunk: #eef1f6;
+  --ink: #17213a;
+  --ink-muted: #56617a;
+  --line: #d9dfe8;
+  --line-strong: #b9c2d1;
+  --brand: #2348b8;
+  --brand-hover: #1c3a96;
+  --brand-tint: #e8eefb;
+  --on-brand: #ffffff;
+  --rail: #17213a;
+  --rail-ink: #c9d2e6;
+  --rail-ink-active: #ffffff;
+  --rail-active: #263356;
+  --attention: #9a6a06;
+  --attention-tint: #fdf3dc;
+  --attention-line: #e8c46d;
+  --good: #1e7a4f;
+  --good-tint: #e3f4eb;
+  --bad: #b3261e;
+  --bad-tint: #fbe7e5;
+  --focus: #2348b8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1524;
+    --surface: #161e31;
+    --surface-sunk: #1c2640;
+    --ink: #e6eaf3;
+    --ink-muted: #9aa6bf;
+    --line: #2a3552;
+    --line-strong: #3a4768;
+    --brand: #7f9cf0;
+    --brand-hover: #9bb2f4;
+    --brand-tint: #1f2c52;
+    --on-brand: #0f1524;
+    --rail: #0b1020;
+    --rail-ink: #a7b2cc;
+    --rail-ink-active: #ffffff;
+    --rail-active: #1c2640;
+    --attention: #e8b447;
+    --attention-tint: #33280e;
+    --attention-line: #6b5216;
+    --good: #5fcf98;
+    --good-tint: #12301f;
+    --bad: #f08b84;
+    --bad-tint: #3a1715;
+    --focus: #9bb2f4;
+  }
+}
+
+@theme inline {
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunk: var(--surface-sunk);
+  --color-ink: var(--ink);
+  --color-muted: var(--ink-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-tint: var(--brand-tint);
+  --color-on-brand: var(--on-brand);
+  --color-rail: var(--rail);
+  --color-rail-ink: var(--rail-ink);
+  --color-rail-ink-active: var(--rail-ink-active);
+  --color-rail-active: var(--rail-active);
+  --color-attention: var(--attention);
+  --color-attention-tint: var(--attention-tint);
+  --color-attention-line: var(--attention-line);
+  --color-good: var(--good);
+  --color-good-tint: var(--good-tint);
+  --color-bad: var(--bad);
+  --color-bad-tint: var(--bad-tint);
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--paper);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+dialog::backdrop {
+  background: rgb(10 15 30 / 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

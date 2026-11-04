@@ -1,0 +1,70 @@
+"""Seed roles, permissions and the first Super Admin.
+
+    python -m app.seed
+
+Safe to run repeatedly: it adds missing permissions and resets the built-in
+roles to their default permission sets. It creates a Super Admin only if none
+exists, and prints that account's temporary password once.
+"""
+
+import sys
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.core.permissions import PERMISSIONS, ROLES
+from app.models import Permission, Role, User
+from app.schemas.admin import UserCreateIn
+from app.services import users as user_service
+from app.services.email import deliver
+
+
+def sync_roles(db: Session) -> None:
+    existing = {p.code: p for p in db.scalars(select(Permission)).all()}
+    for code, description in PERMISSIONS.items():
+        if code in existing:
+            existing[code].description = description
+        else:
+            existing[code] = Permission(code=code, description=description)
+            db.add(existing[code])
+    db.flush()
+    for code, spec in ROLES.items():
+        role = db.scalar(select(Role).where(Role.code == code))
+        if role is None:
+            role = Role(code=code, name=spec["name"], description=spec["description"])
+            db.add(role)
+        role.name = spec["name"]
+        role.description = spec["description"]
+        role.permissions = [existing[p] for p in sorted(spec["permissions"])]
+    db.commit()
+
+
+def ensure_super_admin(db: Session) -> None:
+    s = get_settings()
+    has_admin = db.scalar(select(User.id).join(User.roles).where(Role.code == "super_admin").limit(1))
+    if has_admin:
+        print("A Super Admin already exists; none created.")
+        return
+    data = UserCreateIn(full_name=s.seed_superadmin_name, personal_email=s.seed_superadmin_email, roles=["super_admin"])
+    user, outgoing, temp = user_service.create_user(db, data, actor=None, meta=None)
+    if outgoing is not None:
+        deliver(outgoing)
+    print("Created the first Super Admin.")
+    print(f"  Employee ID:        {user.username}")
+    print(f"  Temporary password: {temp}")
+    print(f"  Expires in:         {s.temp_password_hours} hours. Change it at first sign-in.")
+    print("  This password is shown only now; it is also emailed to", s.seed_superadmin_email)
+
+
+def main() -> int:
+    with SessionLocal() as db:
+        sync_roles(db)
+        print(f"Synced {len(PERMISSIONS)} permissions and {len(ROLES)} roles.")
+        ensure_super_admin(db)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

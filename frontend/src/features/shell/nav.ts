@@ -1,0 +1,82 @@
+import {
+  BookOpen,
+  CalendarCheck,
+  CalendarDays,
+  ClipboardList,
+  Clock,
+  FileText,
+  Home,
+  IdCard,
+  LayoutDashboard,
+  LogOut as Exit,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  UserPlus,
+  UserRound,
+  Users,
+  UsersRound,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react'
+
+/**
+ * Navigation. `permission` only decides what is shown; the server enforces
+ * every request regardless. `phase` marks screens not built yet.
+ */
+export type NavItem = { to: string; label: string; icon: LucideIcon; permission?: string; phase?: number }
+export type NavGroup = { label: string; items: NavItem[] }
+
+export const NAV: NavGroup[] = [
+  {
+    label: 'Me',
+    items: [
+      { to: '/', label: 'Home', icon: Home },
+      { to: '/me/profile', label: 'My profile', icon: IdCard, permission: 'me.profile', phase: 2 },
+      { to: '/me/attendance', label: 'My attendance', icon: Clock, permission: 'me.attendance', phase: 5 },
+      { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave', phase: 6 },
+      { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets', phase: 7 },
+      { to: '/me/payslips', label: 'My payslips', icon: FileText, permission: 'me.payslips', phase: 8 },
+      { to: '/me/training', label: 'My training', icon: BookOpen, permission: 'me.training', phase: 9 },
+    ],
+  },
+  {
+    label: 'My team',
+    items: [
+      { to: '/team', label: 'Team', icon: UsersRound, permission: 'team.read', phase: 2 },
+      { to: '/team/approvals', label: 'Approvals', icon: CalendarCheck, permission: 'leave.approve.team', phase: 6 },
+    ],
+  },
+  {
+    label: 'HR',
+    items: [
+      { to: '/hr', label: 'HR dashboard', icon: LayoutDashboard, permission: 'dashboard.hr', phase: 10 },
+      { to: '/hr/employees', label: 'Employees', icon: Users, permission: 'employees.read', phase: 2 },
+      { to: '/hr/onboarding', label: 'Onboarding', icon: UserPlus, permission: 'onboarding.manage', phase: 3 },
+      { to: '/hr/offboarding', label: 'Offboarding', icon: Exit, permission: 'offboarding.manage', phase: 4 },
+      { to: '/hr/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.manage', phase: 5 },
+      { to: '/hr/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.manage', phase: 6 },
+      { to: '/hr/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'timesheets.manage', phase: 7 },
+      { to: '/hr/payroll', label: 'Payroll', icon: Wallet, permission: 'payroll.read', phase: 8 },
+      { to: '/hr/training', label: 'Training', icon: BookOpen, permission: 'training.manage', phase: 9 },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { to: '/admin/users', label: 'Users', icon: UserRound, permission: 'users.read' },
+      { to: '/admin/roles', label: 'Roles', icon: ShieldCheck, permission: 'roles.read' },
+      { to: '/admin/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.read' },
+      { to: '/admin/settings', label: 'Settings', icon: Settings, permission: 'settings.manage', phase: 5 },
+    ],
+  },
+]
+
+export const PLACEHOLDERS: NavItem[] = NAV.flatMap((g) => g.items).filter((i) => i.phase !== undefined)
+
+export const ROLE_LABELS: Record<string, string> = {
+  super_admin: 'Super Admin',
+  hr_admin: 'HR Admin',
+  manager: 'Manager',
+  employee: 'Employee',
+}

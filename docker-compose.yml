@@ -1,0 +1,50 @@
+# Local development stack: PostgreSQL, a mail catcher, the API and the web app.
+#   docker compose up --build
+# Web app:      http://localhost:5173
+# API docs:     http://localhost:8000/api/docs
+# Caught email: http://localhost:8025   (no real email is sent in development)
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: yuva
+      POSTGRES_PASSWORD: yuva-dev-only
+      POSTGRES_DB: yuva_hrms
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yuva -d yuva_hrms"]
+      interval: 3s
+      retries: 20
+
+  mail:
+    image: axllent/mailpit:latest
+    ports: ["8025:8025", "1025:1025"]
+
+  api:
+    build: ./backend
+    env_file: ./backend/.env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://yuva:yuva-dev-only@db:5432/yuva_hrms
+      EMAIL_BACKEND: smtp
+      SMTP_HOST: mail
+      SMTP_PORT: 1025
+    depends_on:
+      db: { condition: service_healthy }
+      mail: { condition: service_started }
+    ports: ["8000:8000"]
+    command: sh -c "alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    volumes: ["./frontend:/app", "/app/node_modules"]
+    environment:
+      VITE_PROXY_TARGET: http://api:8000
+    command: sh -c "npm ci && npx vite --host 0.0.0.0 --port 5173"
+    ports: ["5173:5173"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
