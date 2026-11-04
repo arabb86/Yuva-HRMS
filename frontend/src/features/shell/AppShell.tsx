@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, LogOut, Menu as MenuIcon, Monitor, Moon, Search, Sun, X } from 'lucide-react'
+import { KeyRound, LogOut, Menu as MenuIcon, Search, X } from 'lucide-react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 
+import { ThemeSwitch } from '@/components/ThemeSwitch'
 import { Avatar, Menu } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { cx } from '@/lib/cx'
-import { applyTheme, getTheme, type ThemeChoice } from '@/lib/theme'
 import { CommandPalette } from './CommandPalette'
 import { NAV, ROLE_LABELS } from './nav'
 
@@ -74,16 +74,11 @@ function Brand() {
   )
 }
 
-const THEME_ICON = { system: Monitor, light: Sun, dark: Moon }
-const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: 'light', light: 'dark', dark: 'system' }
-const THEME_LABEL = { system: 'Theme: match system', light: 'Theme: light', dark: 'Theme: dark' }
-
 export function AppShell() {
   const { me, signOut } = useAuth()
   const navigate = useNavigate()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [theme, setTheme] = useState<ThemeChoice>(getTheme)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -100,14 +95,8 @@ export function AppShell() {
     await signOut()
     navigate('/login', { replace: true })
   }
-  const cycleTheme = () => {
-    const next = NEXT_THEME[theme]
-    applyTheme(next)
-    setTheme(next)
-  }
 
   const roleLabel = me?.roles.map((r) => ROLE_LABELS[r] ?? r).join(', ')
-  const ThemeIcon = THEME_ICON[theme]
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   return (
@@ -151,9 +140,7 @@ export function AppShell() {
           </button>
 
           <div className="ml-auto flex items-center gap-1">
-            <button onClick={cycleTheme} aria-label={THEME_LABEL[theme]} title={THEME_LABEL[theme]} className="rounded-lg p-2.5 text-ink-2 hover:bg-surface-2 hover:text-ink">
-              <ThemeIcon aria-hidden className="size-[18px]" />
-            </button>
+            <ThemeSwitch className="mr-2 hidden sm:inline-flex" />
             {me && (
               <Menu
                 label="Account"

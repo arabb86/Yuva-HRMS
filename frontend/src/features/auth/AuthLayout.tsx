@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import { ThemeSwitch } from '@/components/ThemeSwitch'
 import { LogoMark } from '@/features/shell/AppShell'
 
 /** The badge every YUVA employee carries, drawn large as the sign-in hero. */
@@ -39,6 +40,7 @@ export function AuthCard({ heading, subheading, children, footer }: { heading: s
         <div className="flex items-center gap-3">
           <LogoMark />
           <span className="text-[15.5px] font-bold tracking-[-0.01em]">YUVA HRMS</span>
+          <ThemeSwitch className="ml-auto" />
         </div>
         <div className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-10">
           <h1 className="text-[30px] leading-tight font-bold tracking-[-0.025em]">{heading}</h1>
