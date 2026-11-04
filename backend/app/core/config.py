@@ -5,10 +5,10 @@ rule. Change them per environment without touching code.
 """
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -19,7 +19,8 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     organization_name: str = "YUVA Intelli Solutions"
     frontend_url: str = "http://localhost:5173"
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    # Comma-separated in the environment: CORS_ORIGINS=http://localhost:5173,https://hrms.example.com
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:5173"])
 
     # --- Database ----------------------------------------------------------
     database_url: str = "postgresql+psycopg://postgres@localhost:5432/yuva_hrms"
