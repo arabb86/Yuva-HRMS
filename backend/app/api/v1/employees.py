@@ -1,0 +1,226 @@
+import uuid
+from urllib.parse import quote
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.deps import current_user, require, require_any
+from app.core.errors import bad_request, forbidden, not_found
+from app.models import DocumentCategory, EmploymentType, User
+from app.schemas.admin import Page
+from app.schemas.employees import (
+    DocumentOut,
+    EmergencyContactsIn,
+    EmployeeCreateIn,
+    EmployeeDetail,
+    EmployeeListItem,
+    EmployeeUpdateIn,
+    HistoryItem,
+    OrgItemIn,
+    OrgItemOut,
+    OrgItemPatch,
+    SelfUpdateIn,
+)
+from app.services import employees as svc
+from app.services.audit import RequestMeta
+from app.services.email import deliver
+
+router = APIRouter(tags=["employees"])
+
+
+# ---------------------------------------------------------------- organisation lists
+
+def _org_routes(kind: str) -> None:
+    model = svc.ORG_MODELS[kind]
+
+    @router.get(f"/{kind}", response_model=list[OrgItemOut], name=f"list_{kind}")
+    def list_items(include_inactive: bool = True,
+                   _: User = Depends(require_any("employees.read", "settings.manage")), db: Session = Depends(get_db)):
+        return svc.list_org(db, model, include_inactive=include_inactive)
+
+    @router.post(f"/{kind}", response_model=OrgItemOut, status_code=status.HTTP_201_CREATED, name=f"create_{kind}")
+    def create_item(body: OrgItemIn, request: Request, actor: User = Depends(require("settings.manage")),
+                    db: Session = Depends(get_db)):
+        return svc.create_org(db, kind, body, actor, RequestMeta.from_request(request))
+
+    @router.patch(f"/{kind}/{{item_id}}", response_model=OrgItemOut, name=f"update_{kind}")
+    def update_item(item_id: uuid.UUID, body: OrgItemPatch, request: Request,
+                    actor: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+        return svc.patch_org(db, kind, item_id, body, actor, RequestMeta.from_request(request))
+
+
+for _kind in svc.ORG_MODELS:
+    _org_routes(_kind)
+
+
+# ---------------------------------------------------------------- directory
+
+def _list(db: Session, only_reports_of, q, department_id, designation_id, location_id, manager_id, employment_type,
+          status_filter, page, page_size, sort) -> Page[EmployeeListItem]:
+    rows, total = svc.list_employees(
+        db, q=q, department_id=department_id, designation_id=designation_id, location_id=location_id, manager_id=manager_id,
+        employment_type=employment_type, status=status_filter, page=page, page_size=page_size, sort=sort,
+        only_reports_of=only_reports_of,
+    )
+    return Page(items=[svc.to_list_item(e) for e in rows], total=total, page=page, page_size=page_size)
+
+
+@router.get("/employees", response_model=Page[EmployeeListItem])
+def list_employees(
+    q: str | None = Query(default=None, max_length=100),
+    department_id: uuid.UUID | None = None,
+    designation_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    manager_id: uuid.UUID | None = None,
+    employment_type: EmploymentType | None = None,
+    status_filter: str | None = Query(default="active", alias="status", pattern="^(active|exited|all)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    sort: str = Query(default="id", pattern="^(id|name|joining)$"),
+    _: User = Depends(require("employees.read")),
+    db: Session = Depends(get_db),
+):
+    return _list(db, None, q, department_id, designation_id, location_id, manager_id, employment_type,
+                 status_filter, page, page_size, sort)
+
+
+@router.get("/team", response_model=Page[EmployeeListItem])
+def my_team(
+    q: str | None = Query(default=None, max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    viewer: User = Depends(require("team.read")),
+    db: Session = Depends(get_db),
+):
+    """Direct reports of the signed-in manager. Nobody else's."""
+    return _list(db, viewer.employee_id, q, None, None, None, None, None, "active", page, page_size, "name")
+
+
+@router.post("/employees", response_model=EmployeeDetail, status_code=status.HTTP_201_CREATED)
+def create_employee(body: EmployeeCreateIn, request: Request, background: BackgroundTasks,
+                    actor: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    emp, outgoing = svc.create_employee(db, body, actor, RequestMeta.from_request(request))
+    if outgoing is not None:
+        background.add_task(deliver, outgoing)
+    return svc.to_detail(db, emp, actor, "hr")
+
+
+# ---------------------------------------------------------------- one employee
+
+@router.get("/employees/{employee_id}", response_model=EmployeeDetail)
+def get_employee(employee_id: uuid.UUID, viewer: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, viewer, employee_id)
+    return svc.to_detail(db, emp, viewer, rel)
+
+
+@router.patch("/employees/{employee_id}", response_model=EmployeeDetail)
+def update_employee(employee_id: uuid.UUID, body: EmployeeUpdateIn, request: Request,
+                    actor: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, actor, employee_id)
+    svc.update_employee(db, emp, body, actor, RequestMeta.from_request(request))
+    return svc.to_detail(db, emp, actor, rel)
+
+
+@router.put("/employees/{employee_id}/emergency-contacts", response_model=EmployeeDetail)
+def set_emergency_contacts(employee_id: uuid.UUID, body: EmergencyContactsIn, request: Request,
+                           actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, actor, employee_id)
+    if not svc.viewer_caps(actor, emp, rel).can_edit_emergency:
+        raise forbidden()
+    svc.set_emergency_contacts(db, emp, body.contacts, actor, RequestMeta.from_request(request))
+    return svc.to_detail(db, emp, actor, rel)
+
+
+@router.post("/employees/{employee_id}/pan/reveal")
+def reveal_pan(employee_id: uuid.UUID, request: Request, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, actor, employee_id)
+    if not svc.viewer_caps(actor, emp, rel).can_reveal_pan:
+        raise forbidden()
+    pan = svc.reveal_pan(db, emp, actor, RequestMeta.from_request(request))
+    return JSONResponse({"pan": pan}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/employees/{employee_id}/history", response_model=Page[HistoryItem])
+def employee_history(employee_id: uuid.UUID, page: int = Query(default=1, ge=1), page_size: int = Query(default=30, ge=1, le=100),
+                     actor: User = Depends(require("employees.read")), db: Session = Depends(get_db)):
+    emp, _ = svc.get_visible(db, actor, employee_id)
+    items, total = svc.history(db, emp, page, page_size)
+    return Page(items=items, total=total, page=page, page_size=page_size)
+
+
+# ---------------------------------------------------------------- documents
+
+def _doc_access(db: Session, actor: User, employee_id: uuid.UUID, manage: bool):
+    emp, rel = svc.get_visible(db, actor, employee_id)
+    caps = svc.viewer_caps(actor, emp, rel)
+    if not (caps.can_manage_documents if manage else caps.can_view_documents):
+        raise not_found("Employee not found.") if rel == "manager" else forbidden()
+    return emp
+
+
+@router.get("/employees/{employee_id}/documents", response_model=list[DocumentOut])
+def list_documents(employee_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return svc.list_documents(db, _doc_access(db, actor, employee_id, manage=False))
+
+
+@router.post("/employees/{employee_id}/documents", response_model=list[DocumentOut], status_code=status.HTTP_201_CREATED)
+async def upload_document(
+    employee_id: uuid.UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    category: DocumentCategory = Form(...),
+    title: str | None = Form(default=None, max_length=150),
+    actor: User = Depends(require("employees.write")),
+    db: Session = Depends(get_db),
+):
+    emp = _doc_access(db, actor, employee_id, manage=True)
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.", {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    svc.upload_document(db, emp, data=data, filename=file.filename, category=category, title=title, actor=actor,
+                        meta=RequestMeta.from_request(request))
+    return svc.list_documents(db, emp)
+
+
+@router.delete("/employees/{employee_id}/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_document(employee_id: uuid.UUID, doc_id: uuid.UUID, request: Request,
+                    actor: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    emp = _doc_access(db, actor, employee_id, manage=True)
+    svc.remove_document(db, emp, doc_id, actor, RequestMeta.from_request(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/employees/{employee_id}/documents/{doc_id}/download")
+def download_document(employee_id: uuid.UUID, doc_id: uuid.UUID, request: Request,
+                      actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp = _doc_access(db, actor, employee_id, manage=False)
+    doc, data = svc.download_document(db, emp, doc_id, actor, RequestMeta.from_request(request))
+    return Response(
+        content=data,
+        media_type=doc.content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(doc.original_filename)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# ---------------------------------------------------------------- my profile
+
+@router.get("/me/profile", response_model=EmployeeDetail)
+def my_profile(viewer: User = Depends(require("me.profile")), db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, viewer, viewer.employee_id)
+    return svc.to_detail(db, emp, viewer, rel)
+
+
+@router.patch("/me/profile", response_model=EmployeeDetail)
+def update_my_profile(body: SelfUpdateIn, request: Request, viewer: User = Depends(require("me.profile")),
+                      db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, viewer, viewer.employee_id)
+    svc.update_self(db, emp, body, viewer, RequestMeta.from_request(request))
+    return svc.to_detail(db, emp, viewer, rel)

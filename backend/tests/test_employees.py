@@ -1,0 +1,266 @@
+"""Phase 2: employee records, organisation lists, scoped access, documents, history."""
+
+from sqlalchemy import select, text
+
+from app.core.db import SessionLocal, engine
+from app.models import AuditLog, Employee
+from app.services import email as email_service
+from tests.conftest import auth, login, make_user
+
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def _hr(client):
+    code, _, user_id = make_user(["hr_admin"], "Hema Rao", "hema@example.com")
+    return auth(login(client, code)["access_token"]), user_id
+
+
+def _org(client, h, kind, name):
+    r = client.post(f"/api/v1/{kind}", headers=h, json={"name": name})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _employee(client, h, name, **extra):
+    body = {"full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
+            "date_of_joining": "2026-11-02", "employment_type": "full_time", **extra}
+    r = client.post("/api/v1/employees", headers=h, json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _employee_id_of(user_id):
+    with SessionLocal() as db:
+        return str(db.scalar(select(Employee.id).join(Employee.user).where(Employee.user.has(id=user_id))))
+
+
+# ---------------------------------------------------------------- organisation lists
+
+def test_org_lists_are_managed_by_hr_with_unique_names(client):
+    h, _ = _hr(client)
+    eng = _org(client, h, "departments", "Engineering")
+    dup = client.post("/api/v1/departments", headers=h, json={"name": "  engineering "})
+    assert dup.status_code == 409 and dup.json()["details"]["name"]
+    _org(client, h, "locations", "Hyderabad office")
+    r = client.patch(f"/api/v1/departments/{eng}", headers=h, json={"is_active": False})
+    assert r.status_code == 200 and r.json()["is_active"] is False
+    assert [d["name"] for d in client.get("/api/v1/departments", headers=h, params={"include_inactive": False}).json()] == []
+
+    emp_code, _, _ = make_user(["employee"], "Plain Person")
+    eh = auth(login(client, emp_code)["access_token"])
+    assert client.get("/api/v1/departments", headers=eh).status_code == 403
+    assert client.post("/api/v1/departments", headers=eh, json={"name": "Sales"}).status_code == 403
+
+
+def test_inactive_department_cannot_be_assigned(client):
+    h, _ = _hr(client)
+    dep = _org(client, h, "departments", "Old team")
+    client.patch(f"/api/v1/departments/{dep}", headers=h, json={"is_active": False})
+    r = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "New Person", "personal_email": "new@example.com", "date_of_joining": "2026-11-02",
+        "employment_type": "intern", "department_id": dep})
+    assert r.status_code == 400 and "department_id" in r.json()["details"]
+
+
+# ---------------------------------------------------------------- create and directory
+
+def test_hr_adds_employee_with_employment_details_and_invite(client):
+    h, _ = _hr(client)
+    dep = _org(client, h, "departments", "Engineering")
+    des = _org(client, h, "designations", "Software Engineer")
+    loc = _org(client, h, "locations", "Hyderabad")
+    lead = _employee(client, h, "Lakshmi Iyer", department_id=dep)
+    emp = _employee(client, h, "Arjun Mehta", department_id=dep, designation_id=des, location_id=loc, manager_id=lead["id"],
+                    work_email="arjun@yuva.example")
+
+    assert emp["employee_id"] == "YIS0003"
+    assert emp["department"]["name"] == "Engineering" and emp["designation"]["name"] == "Software Engineer"
+    assert emp["manager"]["employee_id"] == lead["employee_id"]
+    assert emp["employment_type"] == "full_time" and emp["has_login"] is True
+    assert any(m["To"] == "arjun@example.com" for m in email_service.OUTBOX)
+
+    listed = client.get("/api/v1/employees", headers=h, params={"department_id": dep, "sort": "name"}).json()
+    assert [e["full_name"] for e in listed["items"]] == ["Arjun Mehta", "Lakshmi Iyer"]
+    found = client.get("/api/v1/employees", headers=h, params={"q": "yuva.example"}).json()
+    assert [e["employee_id"] for e in found["items"]] == ["YIS0003"]
+    deps = client.get("/api/v1/departments", headers=h).json()
+    assert deps[0]["employee_count"] == 2
+    lead_detail = client.get(f"/api/v1/employees/{lead['id']}", headers=h).json()
+    assert [r["employee_id"] for r in lead_detail["direct_reports"]] == ["YIS0003"]
+
+
+# ---------------------------------------------------------------- scoped access
+
+def test_each_role_sees_only_what_it_should(client):
+    h, _ = _hr(client)
+    mgr_code, _, mgr_user = make_user(["manager"], "Manoj Nair", "manoj@example.com")
+    mgr_emp = _employee_id_of(mgr_user)
+    report = _employee(client, h, "Ritu Das", manager_id=mgr_emp)
+    other = _employee(client, h, "Omar Khan")
+    client.patch(f"/api/v1/employees/{report['id']}", headers=h,
+                 json={"pan": "ABCDE1234F", "city": "Hyderabad", "postal_code": "500081", "date_of_birth": "1995-04-12"})
+
+    mh = auth(login(client, mgr_code)["access_token"])
+    team = client.get("/api/v1/team", headers=mh).json()
+    assert [e["full_name"] for e in team["items"]] == ["Ritu Das"]
+    seen = client.get(f"/api/v1/employees/{report['id']}", headers=mh).json()
+    assert seen["viewer"]["relation"] == "manager"
+    assert seen["address"] is None and seen["pan_masked"] is None and seen["date_of_birth"] is None
+    assert seen["emergency_contacts"] is None
+    assert client.get(f"/api/v1/employees/{other['id']}", headers=mh).status_code == 404
+    assert client.get("/api/v1/employees", headers=mh).status_code == 403
+    assert client.get(f"/api/v1/employees/{report['id']}/documents", headers=mh).status_code == 404
+
+    full = client.get(f"/api/v1/employees/{report['id']}", headers=h).json()
+    assert full["pan_masked"] == "XXXXX1234X" and full["address"]["city"] == "Hyderabad"
+    assert full["viewer"]["can_edit_employment"] is True and full["viewer"]["can_view_history"] is True
+
+    # An employee without the Manager role has no team view.
+    rh = auth(login(client, report["employee_id"], _temp_password_for(report["employee_id"]))["access_token"])
+    client.post("/api/v1/auth/change-password", headers=rh,
+                json={"current_password": _temp_password_for(report["employee_id"]), "new_password": "Ritu-new-pass42"})
+    rh = auth(login(client, report["employee_id"], "Ritu-new-pass42")["access_token"])
+    assert client.get("/api/v1/team", headers=rh).status_code == 403
+    assert client.get(f"/api/v1/employees/{other['id']}", headers=rh).status_code == 404
+    mine = client.get("/api/v1/me/profile", headers=rh).json()
+    assert mine["viewer"]["relation"] == "self" and mine["pan_masked"] == "XXXXX1234X"
+    assert mine["viewer"]["can_edit_employment"] is False and mine["viewer"]["can_view_history"] is False
+
+
+def _temp_password_for(code: str) -> str:
+    for msg in reversed(email_service.OUTBOX):
+        body = msg.get_body(("plain",)).get_content()
+        if f"(username): {code}" in body:
+            return body.split("Temporary password: ")[1].split("\n")[0]
+    raise AssertionError(f"no invite for {code}")
+
+
+def _employee_session(client, h, name):
+    emp = _employee(client, h, name)
+    temp = _temp_password_for(emp["employee_id"])
+    t = auth(login(client, emp["employee_id"], temp)["access_token"])
+    client.post("/api/v1/auth/change-password", headers=t, json={"current_password": temp, "new_password": "Brand-new-pass42"})
+    return emp, auth(login(client, emp["employee_id"], "Brand-new-pass42")["access_token"])
+
+
+def test_employees_edit_only_their_own_contact_details(client):
+    h, _ = _hr(client)
+    emp, eh = _employee_session(client, h, "Sana Ali")
+    r = client.patch("/api/v1/me/profile", headers=eh,
+                     json={"mobile": "98765 43210", "city": "Pune", "postal_code": "411001", "full_name": "Hacked Name"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mobile"] == "9876543210" and body["address"]["city"] == "Pune"
+    assert body["full_name"] == "Sana Ali"  # not a self-editable field: ignored
+    assert client.patch(f"/api/v1/employees/{emp['id']}", headers=eh, json={"full_name": "X"}).status_code == 403
+    bad_pin = client.patch("/api/v1/me/profile", headers=eh, json={"postal_code": "12345"})
+    assert bad_pin.status_code == 400 and "postal_code" in bad_pin.json()["details"]
+
+    ok = client.put(f"/api/v1/employees/{emp['id']}/emergency-contacts", headers=eh, json={"contacts": [
+        {"name": "Imran Ali", "relationship": "Father", "phone": "+91 98480 22338"},
+        {"name": "Zoya Ali", "relationship": "Sister", "phone": "9000000001"}]})
+    assert ok.status_code == 200 and [c["name"] for c in ok.json()["emergency_contacts"]] == ["Imran Ali", "Zoya Ali"]
+    too_many = client.put(f"/api/v1/employees/{emp['id']}/emergency-contacts", headers=eh,
+                          json={"contacts": [{"name": f"P {i}x", "relationship": "Friend", "phone": "9000000001"} for i in range(4)]})
+    assert too_many.status_code == 422
+
+
+# ---------------------------------------------------------------- HR edits, PAN, history
+
+def test_hr_edits_are_tracked_and_pan_is_encrypted(client):
+    h, _ = _hr(client)
+    dep = _org(client, h, "departments", "Finance")
+    emp = _employee(client, h, "Kavya Reddy")
+    r = client.patch(f"/api/v1/employees/{emp['id']}", headers=h,
+                     json={"department_id": dep, "pan": "abcde1234f", "employment_type": "contract"})
+    assert r.status_code == 200 and r.json()["pan_masked"] == "XXXXX1234X"
+
+    with engine.connect() as conn:
+        raw = conn.execute(text("select pan_encrypted from employees where id = :id"), {"id": emp["id"]}).scalar()
+    assert raw and "ABCDE1234F" not in raw
+
+    revealed = client.post(f"/api/v1/employees/{emp['id']}/pan/reveal", headers=h)
+    assert revealed.json() == {"pan": "ABCDE1234F"} and revealed.headers["cache-control"] == "no-store"
+
+    hist = client.get(f"/api/v1/employees/{emp['id']}/history", headers=h).json()
+    actions = [i["action"] for i in hist["items"]]
+    assert actions[:2] == ["employee.pan.viewed", "employee.updated"]
+    changes = {c["field"]: c for c in hist["items"][1]["changes"]}
+    assert changes["Department"]["after"] == "Finance"
+    assert changes["Employment type"] == {"field": "Employment type", "before": "full time", "after": "contract"}
+    assert changes["PAN"]["after"] == "XXXXX1234X"
+    with SessionLocal() as db:
+        assert "ABCDE1234F" not in str(db.scalars(select(AuditLog.details)).all())
+
+    required = client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"full_name": None})
+    assert required.status_code == 400 and "full_name" in required.json()["details"]
+    bad_pan = client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"pan": "12345"})
+    assert bad_pan.status_code == 422 and "pan" in bad_pan.json()["details"]
+
+
+def test_reporting_lines_cannot_loop(client):
+    h, _ = _hr(client)
+    a = _employee(client, h, "Anil Kumar")
+    b = _employee(client, h, "Bina Shah", manager_id=a["id"])
+    c = _employee(client, h, "Chetan Rao", manager_id=b["id"])
+    loop = client.patch(f"/api/v1/employees/{a['id']}", headers=h, json={"manager_id": c["id"]})
+    assert loop.status_code == 400 and loop.json()["code"] == "manager_loop"
+    self_mgr = client.patch(f"/api/v1/employees/{a['id']}", headers=h, json={"manager_id": a["id"]})
+    assert self_mgr.status_code == 400 and "manager_id" in self_mgr.json()["details"]
+    cleared = client.patch(f"/api/v1/employees/{c['id']}", headers=h, json={"manager_id": None})
+    assert cleared.status_code == 200 and cleared.json()["manager"] is None
+
+
+def test_hr_cannot_change_their_own_employment_details(client):
+    h, hr_user = _hr(client)
+    me = client.get("/api/v1/me/profile", headers=h).json()
+    blocked = client.patch(f"/api/v1/employees/{me['id']}", headers=h, json={"employment_type": "consultant"})
+    assert blocked.status_code == 403 and blocked.json()["code"] == "self_change_not_allowed"
+    allowed = client.patch(f"/api/v1/employees/{me['id']}", headers=h, json={"mobile": "9123456789"})
+    assert allowed.status_code == 200 and allowed.json()["viewer"]["can_edit_employment"] is False
+
+
+# ---------------------------------------------------------------- documents
+
+def test_documents_are_checked_stored_and_permissioned(client):
+    h, _ = _hr(client)
+    emp, eh = _employee_session(client, h, "Divya Menon")
+    other, oh = _employee_session(client, h, "Farhan Qureshi")
+    url = f"/api/v1/employees/{emp['id']}/documents"
+
+    up = client.post(url, headers=h, data={"category": "id_proof", "title": "PAN card"},
+                     files={"file": ("../../etc/pan card.pdf", PDF, "application/pdf")})
+    assert up.status_code == 201, up.text
+    doc = up.json()[0]
+    assert doc["title"] == "PAN card" and doc["original_filename"] == "pan card.pdf" and doc["content_type"] == "application/pdf"
+
+    fake = client.post(url, headers=h, data={"category": "other"}, files={"file": ("x.pdf", b"MZ\x90\x00 not a pdf", "application/pdf")})
+    assert fake.status_code == 400 and fake.json()["code"] == "unsupported_file"
+    img = client.post(url, headers=h, data={"category": "photo"}, files={"file": ("me.png", PNG, "image/png")})
+    assert img.status_code == 201 and len(img.json()) == 2
+
+    # The employee sees and downloads their own documents but can't upload or remove.
+    mine = client.get(url, headers=eh).json()
+    assert {d["title"] for d in mine} == {"PAN card", "me"}
+    dl = client.get(f"{url}/{doc['id']}/download", headers=eh)
+    assert dl.status_code == 200 and dl.content == PDF
+    assert "attachment" in dl.headers["content-disposition"] and dl.headers["x-content-type-options"] == "nosniff"
+    assert client.post(url, headers=eh, data={"category": "other"}, files={"file": ("a.pdf", PDF, "application/pdf")}).status_code == 403
+
+    # Another employee can't see that anyone exists here.
+    assert client.get(url, headers=oh).status_code == 404
+    assert client.get(f"{url}/{doc['id']}/download", headers=oh).status_code == 404
+
+    assert client.delete(f"{url}/{doc['id']}", headers=h).status_code == 204
+    assert [d["title"] for d in client.get(url, headers=h).json()] == ["me"]
+    with SessionLocal() as db:
+        actions = db.scalars(select(AuditLog.action).where(AuditLog.entity_id == emp["id"])).all()
+    assert {"employee.document.uploaded", "employee.document.downloaded", "employee.document.removed"} <= set(actions)
+
+
+def test_history_is_hr_only(client):
+    h, _ = _hr(client)
+    emp, eh = _employee_session(client, h, "Gita Pillai")
+    assert client.get(f"/api/v1/employees/{emp['id']}/history", headers=h).status_code == 200
+    assert client.get(f"/api/v1/employees/{emp['id']}/history", headers=eh).status_code == 403

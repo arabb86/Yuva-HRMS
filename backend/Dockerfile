@@ -10,7 +10,9 @@ COPY alembic.ini pyproject.toml ./
 COPY alembic ./alembic
 COPY app ./app
 
-RUN useradd --create-home --uid 10001 appuser
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /data/files && chown appuser:appuser /data/files
+ENV FILE_STORAGE_DIR=/data/files
 USER appuser
 
 EXPOSE 8000

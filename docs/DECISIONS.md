@@ -37,6 +37,14 @@ the code does not assume an answer.
 | Super Admin role | All permissions except payroll; only a Super Admin can grant it; at least one must stay active | `app/core/permissions.py` |
 | Leave fallback approver | HR Admin when there is no available manager | Phase 6 |
 | Hosting | Docker on Google Cloud Run | Phase 11 |
+| Employment types | Full-time, Intern, Contract, Consultant | `EmploymentType` in `app/models/employee.py` |
+| Employee self-edit | Mobile, address, emergency contacts (up to 3); everything else HR-only | `SELF_FIELDS` in `app/services/employees.py` |
+| HR editing themselves | May edit their own contact details, never their own employment details | `app/services/employees.py` |
+| Manager view of reports | Work details and contact only: no date of birth, address, PAN, emergency contacts or documents | `app/services/employees.py` |
+| Departments, designations, locations | Start empty; HR adds them. Items in use are switched off, never deleted | Organisation page |
+| PAN | Optional; stored encrypted, shown masked (`XXXXX1234X`); full value only for HR and the employee, and every reveal is logged | `app/core/crypto.py` |
+| Aadhaar | Not collected until the legal basis is confirmed | — |
+| Documents | PDF, JPG or PNG up to 10 MB, checked by file content; removal hides the file but keeps it until a retention rule is set | `MAX_UPLOAD_MB`, `app/services/employees.py` |
 
 ## Open
 
@@ -45,6 +53,8 @@ the code does not assume an answer.
 | Payroll reviewer and approver (no role has payroll access until decided) | Phase 8 |
 | Whether Super Admin may see salaries | Phase 8 |
 | Mandatory documents and their verifiers | Phase 3 |
+| Whether Aadhaar is collected, and on what legal basis | Phase 3 |
+| Whether employees may upload their own documents (now HR-only) | Phase 3 |
 | Reminder offset value | Phase 3 |
 | Payslip access after exit; record retention period | Phase 4 |
 | Check-out on office network too? Office locations and static IPs; VPN allowed? | Phase 5 |

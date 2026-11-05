@@ -73,21 +73,23 @@ type Options = {
   noRetry?: boolean
 }
 
-export async function api<T>(path: string, opts: Options = {}): Promise<T> {
+async function request(path: string, opts: Options): Promise<Response> {
   const url = new URL(BASE + path, window.location.origin)
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
   }
+  const isForm = opts.body instanceof FormData
 
   const send = () =>
     fetch(url, {
       method: opts.method ?? 'GET',
       credentials: 'include',
       headers: {
-        ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        // For FormData the browser sets the multipart boundary itself.
+        ...(opts.body !== undefined && !isForm ? { 'Content-Type': 'application/json' } : {}),
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body: opts.body === undefined ? undefined : isForm ? (opts.body as FormData) : JSON.stringify(opts.body),
     })
 
   let res: Response
@@ -107,6 +109,27 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   }
 
   if (!res.ok) throw await parseError(res)
+  return res
+}
+
+export async function api<T>(path: string, opts: Options = {}): Promise<T> {
+  const res = await request(path, opts)
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
+}
+
+/** Download a protected file (the request carries the access token) and save it with its own name. */
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+  const res = await request(path, {})
+  const disposition = res.headers.get('content-disposition') ?? ''
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+  const name = match ? decodeURIComponent(match[1]) : fallbackName
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

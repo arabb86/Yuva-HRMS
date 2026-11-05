@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Building2,
   CalendarCheck,
   CalendarDays,
   ClipboardList,
@@ -32,7 +33,7 @@ export const NAV: NavGroup[] = [
     label: 'Me',
     items: [
       { to: '/', label: 'Home', icon: Home },
-      { to: '/me/profile', label: 'My profile', icon: IdCard, permission: 'me.profile', phase: 2 },
+      { to: '/me/profile', label: 'My profile', icon: IdCard, permission: 'me.profile' },
       { to: '/me/attendance', label: 'My attendance', icon: Clock, permission: 'me.attendance', phase: 5 },
       { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave', phase: 6 },
       { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets', phase: 7 },
@@ -43,7 +44,7 @@ export const NAV: NavGroup[] = [
   {
     label: 'My team',
     items: [
-      { to: '/team', label: 'Team', icon: UsersRound, permission: 'team.read', phase: 2 },
+      { to: '/team', label: 'My team', icon: UsersRound, permission: 'team.read' },
       { to: '/team/approvals', label: 'Approvals', icon: CalendarCheck, permission: 'leave.approve.team', phase: 6 },
     ],
   },
@@ -51,7 +52,8 @@ export const NAV: NavGroup[] = [
     label: 'HR',
     items: [
       { to: '/hr', label: 'HR dashboard', icon: LayoutDashboard, permission: 'dashboard.hr', phase: 10 },
-      { to: '/hr/employees', label: 'Employees', icon: Users, permission: 'employees.read', phase: 2 },
+      { to: '/hr/employees', label: 'Employees', icon: Users, permission: 'employees.read' },
+      { to: '/hr/organisation', label: 'Organisation', icon: Building2, permission: 'settings.manage' },
       { to: '/hr/onboarding', label: 'Onboarding', icon: UserPlus, permission: 'onboarding.manage', phase: 3 },
       { to: '/hr/offboarding', label: 'Offboarding', icon: Exit, permission: 'offboarding.manage', phase: 4 },
       { to: '/hr/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.manage', phase: 5 },
@@ -79,4 +81,11 @@ export const ROLE_LABELS: Record<string, string> = {
   hr_admin: 'HR Admin',
   manager: 'Manager',
   employee: 'Employee',
+}
+
+const ROLE_ORDER = ['super_admin', 'hr_admin', 'manager', 'employee']
+
+/** Role names, most senior first, e.g. ["Manager", "Employee"]. */
+export function roleNames(roles: string[]): string[] {
+  return [...roles].sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b)).map((r) => ROLE_LABELS[r] ?? r)
 }

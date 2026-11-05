@@ -38,6 +38,18 @@ const ACTION_LABELS: Record<string, string> = {
   'user.activated': 'User reactivated',
   'user.invite.resent': 'Invite resent',
   'user.unlocked': 'Account unlocked',
+  'employee.created': 'Employee added',
+  'employee.updated': 'Employee record updated',
+  'employee.pan.viewed': 'PAN revealed',
+  'employee.document.uploaded': 'Document uploaded',
+  'employee.document.downloaded': 'Document downloaded',
+  'employee.document.removed': 'Document removed',
+  'org.department.created': 'Department added',
+  'org.department.updated': 'Department changed',
+  'org.designation.created': 'Designation added',
+  'org.designation.updated': 'Designation changed',
+  'org.location.created': 'Location added',
+  'org.location.updated': 'Location changed',
 }
 
 export function actionLabel(action: string): string {

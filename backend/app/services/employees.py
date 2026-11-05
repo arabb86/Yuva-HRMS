@@ -1,0 +1,584 @@
+"""Employee records: who may see and change what, validation, and change history.
+
+Access is decided per request from the viewer's permissions and their relation to
+the employee, never from what the screen shows:
+
+- HR (employees.read): every employee, every field. PAN shown masked unless revealed (audited).
+- Self: their own record; may edit contact details, address and emergency contacts.
+- Manager (team.read): direct reports only, work details and contact only.
+- Anyone else: the employee "doesn't exist" (404), so IDs can't be probed.
+"""
+
+import re
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import PurePath
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.core import storage
+from app.core.config import get_settings
+from app.core.crypto import decrypt, encrypt, mask_pan
+from app.core.errors import AppError, bad_request, conflict, not_found
+from app.models import (
+    AuditLog,
+    Department,
+    Designation,
+    DocumentCategory,
+    EmergencyContact,
+    Employee,
+    EmployeeDocument,
+    EmploymentStatus,
+    Location,
+    User,
+)
+from app.schemas.admin import UserCreateIn
+from app.schemas.employees import (
+    Address,
+    ChangeOut,
+    DocumentOut,
+    EmergencyContactIn,
+    EmergencyContactOut,
+    EmployeeCreateIn,
+    EmployeeDetail,
+    EmployeeListItem,
+    EmployeeUpdateIn,
+    HistoryItem,
+    OrgItemIn,
+    OrgItemOut,
+    OrgItemPatch,
+    PersonRef,
+    Ref,
+    SelfUpdateIn,
+    Viewer,
+)
+from app.services import audit
+from app.services import users as user_service
+from app.services.audit import RequestMeta
+from app.services.email import OutgoingEmail
+
+ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
+ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
+
+EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "manager_id"}
+SELF_FIELDS = {"mobile", "address_line1", "address_line2", "city", "state", "postal_code", "country"}
+
+FIELD_LABELS = {
+    "full_name": "Full name",
+    "personal_email": "Personal email",
+    "work_email": "Work email",
+    "mobile": "Mobile",
+    "date_of_birth": "Date of birth",
+    "gender": "Gender",
+    "address_line1": "Address line 1",
+    "address_line2": "Address line 2",
+    "city": "City",
+    "state": "State",
+    "postal_code": "PIN code",
+    "country": "Country",
+    "pan": "PAN",
+    "employment_type": "Employment type",
+    "date_of_joining": "Joining date",
+    "department_id": "Department",
+    "designation_id": "Designation",
+    "location_id": "Work location",
+    "manager_id": "Reporting manager",
+    "emergency_contacts": "Emergency contacts",
+}
+
+
+# ---------------------------------------------------------------- organisation lists
+
+def list_org(db: Session, model, *, include_inactive: bool = True) -> list[OrgItemOut]:
+    fk = ORG_FK[model]
+    counts = dict(
+        db.execute(
+            select(fk, func.count(Employee.id))
+            .where(fk.is_not(None), Employee.employment_status == EmploymentStatus.active)
+            .group_by(fk)
+        ).all()
+    )
+    stmt = select(model).order_by(func.lower(model.name))
+    if not include_inactive:
+        stmt = stmt.where(model.is_active.is_(True))
+    return [
+        OrgItemOut(id=i.id, name=i.name, is_active=i.is_active, address=getattr(i, "address", None),
+                   employee_count=counts.get(i.id, 0))
+        for i in db.scalars(stmt).all()
+    ]
+
+
+def _org_name_taken(db: Session, model, name: str, exclude: uuid.UUID | None = None) -> bool:
+    stmt = select(model.id).where(func.lower(model.name) == name.lower())
+    if exclude:
+        stmt = stmt.where(model.id != exclude)
+    return db.scalar(stmt) is not None
+
+
+def create_org(db: Session, kind: str, data: OrgItemIn, actor: User, meta: RequestMeta) -> OrgItemOut:
+    model = ORG_MODELS[kind]
+    if _org_name_taken(db, model, data.name):
+        raise conflict("name_taken", "That name is already in the list.", {"name": "Already in the list."})
+    item = model(name=data.name, is_active=True)
+    if model is Location:
+        item.address = data.address
+    db.add(item)
+    db.flush()
+    audit.record(db, f"org.{kind[:-1]}.created", actor_id=actor.id, meta=meta, entity_type=kind[:-1], entity_id=item.id,
+                 details={"name": item.name})
+    db.commit()
+    return next(o for o in list_org(db, model) if o.id == item.id)
+
+
+def patch_org(db: Session, kind: str, item_id: uuid.UUID, data: OrgItemPatch, actor: User, meta: RequestMeta) -> OrgItemOut:
+    model = ORG_MODELS[kind]
+    item = db.get(model, item_id)
+    if item is None:
+        raise not_found()
+    changes = {}
+    if data.name is not None and data.name != item.name:
+        if _org_name_taken(db, model, data.name, exclude=item.id):
+            raise conflict("name_taken", "That name is already in the list.", {"name": "Already in the list."})
+        changes["name"] = [item.name, data.name]
+        item.name = data.name
+    if model is Location and "address" in data.model_fields_set and data.address != item.address:
+        changes["address"] = [item.address, data.address]
+        item.address = data.address
+    if data.is_active is not None and data.is_active != item.is_active:
+        changes["is_active"] = [item.is_active, data.is_active]
+        item.is_active = data.is_active
+    if changes:
+        audit.record(db, f"org.{kind[:-1]}.updated", actor_id=actor.id, meta=meta, entity_type=kind[:-1], entity_id=item.id,
+                     details={"name": item.name, "changes": changes})
+        db.commit()
+    return next(o for o in list_org(db, model) if o.id == item.id)
+
+
+# ---------------------------------------------------------------- access
+
+def relation(viewer: User, emp: Employee) -> str | None:
+    perms = viewer.permission_codes
+    if "employees.read" in perms:
+        return "hr"
+    if viewer.employee_id == emp.id and "me.profile" in perms:
+        return "self"
+    if "team.read" in perms and emp.manager_id == viewer.employee_id:
+        return "manager"
+    return None
+
+
+def get_visible(db: Session, viewer: User, employee_id: uuid.UUID) -> tuple[Employee, str]:
+    emp = db.get(Employee, employee_id)
+    rel = relation(viewer, emp) if emp else None
+    if emp is None or rel is None:
+        raise not_found("Employee not found.")
+    return emp, rel
+
+
+def viewer_caps(viewer: User, emp: Employee, rel: str) -> Viewer:
+    perms = viewer.permission_codes
+    is_self = viewer.employee_id == emp.id
+    hr_write = rel == "hr" and "employees.write" in perms
+    return Viewer(
+        relation=rel,
+        # Nobody changes their own employment details, HR included.
+        can_edit_employment=hr_write and not is_self,
+        can_edit_personal=hr_write,
+        can_edit_contact=hr_write or is_self,
+        can_edit_emergency=hr_write or is_self,
+        can_reveal_pan=rel == "hr" or is_self,
+        can_view_documents=rel == "hr" or is_self,
+        can_manage_documents=hr_write,
+        can_view_history=rel == "hr",
+    )
+
+
+# ---------------------------------------------------------------- serialising
+
+def _ref(item) -> Ref | None:
+    return Ref(id=item.id, name=item.name) if item else None
+
+
+def _person(emp: Employee | None) -> PersonRef | None:
+    if emp is None:
+        return None
+    return PersonRef(id=emp.id, employee_id=emp.employee_code, full_name=emp.full_name,
+                     designation=emp.designation.name if emp.designation else None)
+
+
+def to_list_item(emp: Employee) -> EmployeeListItem:
+    return EmployeeListItem(
+        id=emp.id,
+        employee_id=emp.employee_code,
+        full_name=emp.full_name,
+        personal_email=emp.personal_email,
+        work_email=emp.work_email,
+        mobile=emp.mobile,
+        designation=_ref(emp.designation),
+        department=_ref(emp.department),
+        location=_ref(emp.location),
+        manager=_person(emp.manager),
+        employment_type=emp.employment_type,
+        date_of_joining=emp.date_of_joining,
+        employment_status=emp.employment_status,
+    )
+
+
+def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDetail:
+    caps = viewer_caps(viewer, emp, rel)
+    reports = db.scalars(
+        select(Employee).where(Employee.manager_id == emp.id, Employee.employment_status == EmploymentStatus.active)
+        .order_by(Employee.full_name)
+    ).unique().all()
+    private = rel in ("hr", "self")
+    return EmployeeDetail(
+        **to_list_item(emp).model_dump(),
+        onboarding_status=emp.onboarding_status.value,
+        has_login=emp.user is not None,
+        direct_reports=[_person(r) for r in reports],
+        date_of_birth=emp.date_of_birth if private else None,
+        gender=emp.gender if private else None,
+        address=Address(
+            address_line1=emp.address_line1, address_line2=emp.address_line2, city=emp.city,
+            state=emp.state, postal_code=emp.postal_code, country=emp.country,
+        ) if private else None,
+        pan_masked=mask_pan(decrypt(emp.pan_encrypted)) if private else None,
+        emergency_contacts=[
+            EmergencyContactOut(name=c.name, relationship=c.relationship_, phone=c.phone) for c in emp.emergency_contacts
+        ] if private else None,
+        viewer=caps,
+    )
+
+
+# ---------------------------------------------------------------- listing
+
+def list_employees(
+    db: Session, *, q: str | None, department_id, designation_id, location_id, manager_id,
+    employment_type, status: str | None, page: int, page_size: int, sort: str, only_reports_of: uuid.UUID | None = None,
+) -> tuple[list[Employee], int]:
+    stmt = select(Employee)
+    if only_reports_of is not None:
+        stmt = stmt.where(Employee.manager_id == only_reports_of)
+    if q:
+        like = f"%{q.strip().lower()}%"
+        stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like),
+                              func.lower(Employee.personal_email).like(like), func.lower(Employee.work_email).like(like)))
+    for col, val in ((Employee.department_id, department_id), (Employee.designation_id, designation_id),
+                     (Employee.location_id, location_id), (Employee.manager_id, manager_id),
+                     (Employee.employment_type, employment_type)):
+        if val:
+            stmt = stmt.where(col == val)
+    if status in ("active", "exited"):
+        stmt = stmt.where(Employee.employment_status == EmploymentStatus(status))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    order = {
+        "name": func.lower(Employee.full_name),
+        "joining": Employee.date_of_joining.desc().nulls_last(),
+        "id": Employee.employee_code,
+    }.get(sort, Employee.employee_code)
+    rows = db.scalars(stmt.order_by(order, Employee.employee_code).offset((page - 1) * page_size).limit(page_size)).unique().all()
+    return list(rows), total
+
+
+# ---------------------------------------------------------------- validation
+
+def _active_org(db: Session, model, item_id, field: str):
+    if item_id is None:
+        return None
+    item = db.get(model, item_id)
+    if item is None or not item.is_active:
+        raise bad_request("invalid_choice", "Choose from the list.", {field: "Choose an active option from the list."})
+    return item
+
+
+def _validate_manager(db: Session, employee_id: uuid.UUID | None, manager_id: uuid.UUID | None) -> Employee | None:
+    """The manager must be an active employee, and the reporting line must not loop back."""
+    if manager_id is None:
+        return None
+    if manager_id == employee_id:
+        raise bad_request("invalid_manager", "Someone can’t report to themselves.", {"manager_id": "Choose someone else."})
+    manager = db.get(Employee, manager_id)
+    if manager is None or manager.employment_status != EmploymentStatus.active:
+        raise bad_request("invalid_manager", "Choose an active employee.", {"manager_id": "Choose an active employee."})
+    if employee_id is not None:
+        seen, cur = set(), manager
+        while cur.manager_id is not None and cur.id not in seen:
+            seen.add(cur.id)
+            if cur.manager_id == employee_id:
+                raise bad_request(
+                    "manager_loop",
+                    "That would create a reporting loop.",
+                    {"manager_id": f"{manager.full_name} already reports, directly or indirectly, to this person."},
+                )
+            cur = db.get(Employee, cur.manager_id)
+    return manager
+
+
+def _check_pin(country: str | None, pin: str | None) -> None:
+    if pin and (country or "India").strip().lower() == "india" and not (pin.isdigit() and len(pin) == 6):
+        raise bad_request("invalid_pin", "Check the PIN code.", {"postal_code": "Enter a 6-digit PIN code."})
+
+
+# ---------------------------------------------------------------- display values for history
+
+def _display(db: Session, field: str, value) -> str | None:
+    if value is None or value == "":
+        return None
+    if field == "department_id":
+        item = db.get(Department, value)
+        return item.name if item else str(value)
+    if field == "designation_id":
+        item = db.get(Designation, value)
+        return item.name if item else str(value)
+    if field == "location_id":
+        item = db.get(Location, value)
+        return item.name if item else str(value)
+    if field == "manager_id":
+        m = db.get(Employee, value)
+        return f"{m.full_name} ({m.employee_code})" if m else str(value)
+    if field == "pan":
+        return mask_pan(value)
+    if hasattr(value, "value"):
+        return str(value.value).replace("_", " ")
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value)
+
+
+# ---------------------------------------------------------------- create and update
+
+def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: RequestMeta) -> tuple[Employee, OutgoingEmail | None]:
+    _active_org(db, Department, data.department_id, "department_id")
+    _active_org(db, Designation, data.designation_id, "designation_id")
+    _active_org(db, Location, data.location_id, "location_id")
+    _validate_manager(db, None, data.manager_id)
+    fields = {
+        "work_email": data.work_email.lower() if data.work_email else None,
+        "date_of_joining": data.date_of_joining,
+        "employment_type": data.employment_type,
+        "department_id": data.department_id,
+        "designation_id": data.designation_id,
+        "location_id": data.location_id,
+        "manager_id": data.manager_id,
+    }
+    user, outgoing, _ = user_service.create_user(
+        db,
+        UserCreateIn(full_name=data.full_name, personal_email=data.personal_email, mobile=data.mobile, roles=["employee"]),
+        actor, meta, employee_fields=fields,
+    )
+    emp = user.employee
+    audit.record(db, "employee.created", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code})
+    db.commit()
+    return emp, outgoing
+
+
+def _apply(db: Session, emp: Employee, values: dict) -> list[ChangeOut]:
+    changes: list[ChangeOut] = []
+    for field, new in values.items():
+        if field == "pan":
+            old_plain = decrypt(emp.pan_encrypted)
+            if old_plain != new:
+                changes.append(ChangeOut(field=FIELD_LABELS[field], before=mask_pan(old_plain), after=mask_pan(new)))
+                emp.pan_encrypted = encrypt(new) if new else None
+            continue
+        old = getattr(emp, field)
+        if field in ("personal_email", "work_email") and new:
+            new = new.lower()
+        if old != new:
+            changes.append(ChangeOut(field=FIELD_LABELS[field], before=_display(db, field, old), after=_display(db, field, new)))
+            setattr(emp, field, new)
+    return changes
+
+
+def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: User, meta: RequestMeta) -> Employee:
+    values = data.model_dump(include=data.model_fields_set)
+    for required in ("full_name", "personal_email", "employment_type", "date_of_joining"):
+        if required in values and values[required] is None:
+            raise bad_request("required", "Some fields need attention.", {required: "This can’t be empty."})
+    if actor.employee_id == emp.id:
+        blocked = EMPLOYMENT_FIELDS & set(values)
+        if blocked:
+            raise AppError(403, "self_change_not_allowed", "You can’t change your own employment details. Ask another HR admin.")
+    if "personal_email" in values:
+        email = values["personal_email"].lower()
+        dup = db.scalar(select(Employee).where(func.lower(Employee.personal_email) == email, Employee.id != emp.id,
+                                               Employee.employment_status == EmploymentStatus.active))
+        if dup is not None:
+            raise conflict("email_in_use", "An active employee already uses this email.",
+                           {"personal_email": f"Already used by {dup.employee_code}."})
+    if "department_id" in values:
+        _active_org(db, Department, values["department_id"], "department_id")
+    if "designation_id" in values:
+        _active_org(db, Designation, values["designation_id"], "designation_id")
+    if "location_id" in values:
+        _active_org(db, Location, values["location_id"], "location_id")
+    if "manager_id" in values:
+        _validate_manager(db, emp.id, values["manager_id"])
+    _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
+    return _save(db, emp, values, actor, meta, self_service=False)
+
+
+def update_self(db: Session, emp: Employee, data: SelfUpdateIn, actor: User, meta: RequestMeta) -> Employee:
+    values = {k: v for k, v in data.model_dump(include=data.model_fields_set).items() if k in SELF_FIELDS}
+    _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
+    return _save(db, emp, values, actor, meta, self_service=True)
+
+
+def _save(db: Session, emp: Employee, values: dict, actor: User, meta: RequestMeta, *, self_service: bool) -> Employee:
+    changes = _apply(db, emp, values)
+    if changes:
+        audit.record(db, "employee.updated", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "self_service": self_service,
+                              "changes": [c.model_dump() for c in changes]})
+    db.commit()
+    db.refresh(emp)
+    return emp
+
+
+def set_emergency_contacts(db: Session, emp: Employee, contacts: list[EmergencyContactIn], actor: User, meta: RequestMeta) -> Employee:
+    before = ", ".join(f"{c.name} ({c.relationship_})" for c in emp.emergency_contacts) or None
+    emp.emergency_contacts = [
+        EmergencyContact(position=i, name=c.name, relationship_=c.relationship, phone=c.phone) for i, c in enumerate(contacts)
+    ]
+    after = ", ".join(f"{c.name} ({c.relationship})" for c in contacts) or None
+    if before != after:
+        audit.record(db, "employee.updated", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "self_service": actor.employee_id == emp.id,
+                              "changes": [{"field": FIELD_LABELS["emergency_contacts"], "before": before, "after": after}]})
+    db.commit()
+    db.refresh(emp)
+    return emp
+
+
+def reveal_pan(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> str | None:
+    pan = decrypt(emp.pan_encrypted)
+    if pan:
+        audit.record(db, "employee.pan.viewed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code})
+        db.commit()
+    return pan
+
+
+# ---------------------------------------------------------------- documents
+
+_SIGNATURES = (
+    (b"%PDF-", "application/pdf", ".pdf"),
+    (b"\x89PNG\r\n\x1a\n", "image/png", ".png"),
+    (b"\xff\xd8\xff", "image/jpeg", ".jpg"),
+)
+
+
+def _sniff(data: bytes) -> tuple[str, str] | None:
+    for sig, ctype, ext in _SIGNATURES:
+        if data.startswith(sig):
+            return ctype, ext
+    return None
+
+
+def _safe_filename(name: str | None) -> str:
+    base = PurePath(name or "document").name
+    base = re.sub(r"[^\w.\- ()]+", "_", base).strip(" .") or "document"
+    return base[:200]
+
+
+def list_documents(db: Session, emp: Employee) -> list[DocumentOut]:
+    rows = db.execute(
+        select(EmployeeDocument, Employee.full_name)
+        .outerjoin(User, User.id == EmployeeDocument.uploaded_by_id)
+        .outerjoin(Employee, Employee.id == User.employee_id)
+        .where(EmployeeDocument.employee_id == emp.id, EmployeeDocument.deleted_at.is_(None))
+        .order_by(EmployeeDocument.uploaded_at.desc())
+    ).all()
+    return [
+        DocumentOut(id=d.id, category=d.category, title=d.title, original_filename=d.original_filename,
+                    content_type=d.content_type, size_bytes=d.size_bytes, uploaded_at=d.uploaded_at, uploaded_by=name)
+        for d, name in rows
+    ]
+
+
+def upload_document(db: Session, emp: Employee, *, data: bytes, filename: str | None, category: DocumentCategory,
+                    title: str | None, actor: User, meta: RequestMeta) -> EmployeeDocument:
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    if len(data) == 0:
+        raise bad_request("empty_file", "The file is empty.", {"file": "Choose a file that isn’t empty."})
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.", {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    sniffed = _sniff(data)
+    if sniffed is None:
+        raise bad_request("unsupported_file", "That file type isn’t allowed.", {"file": "Upload a PDF, JPG or PNG."})
+    ctype, ext = sniffed
+    clean_name = _safe_filename(filename)
+    clean_title = " ".join((title or "").split())[:150] or PurePath(clean_name).stem[:150]
+    key = storage.save(data, f"employees/{emp.id}", ext)
+    doc = EmployeeDocument(employee_id=emp.id, category=category, title=clean_title, original_filename=clean_name,
+                           content_type=ctype, size_bytes=len(data), storage_key=key, uploaded_by_id=actor.id)
+    db.add(doc)
+    db.flush()
+    audit.record(db, "employee.document.uploaded", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "title": clean_title, "category": category.value})
+    db.commit()
+    return doc
+
+
+def _get_document(db: Session, emp: Employee, doc_id: uuid.UUID) -> EmployeeDocument:
+    doc = db.get(EmployeeDocument, doc_id)
+    if doc is None or doc.employee_id != emp.id or doc.deleted_at is not None:
+        raise not_found("Document not found.")
+    return doc
+
+
+def remove_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, meta: RequestMeta) -> None:
+    """Hidden from everyone; the file is kept until a retention rule is decided."""
+    doc = _get_document(db, emp, doc_id)
+    doc.deleted_at = datetime.now(timezone.utc)
+    audit.record(db, "employee.document.removed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "title": doc.title})
+    db.commit()
+
+
+def download_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, meta: RequestMeta) -> tuple[EmployeeDocument, bytes]:
+    doc = _get_document(db, emp, doc_id)
+    try:
+        data = storage.read(doc.storage_key)
+    except FileNotFoundError:
+        raise AppError(410, "file_missing", "This file is no longer available. Ask HR to upload it again.") from None
+    audit.record(db, "employee.document.downloaded", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "title": doc.title})
+    db.commit()
+    return doc, data
+
+
+# ---------------------------------------------------------------- history
+
+_HISTORY_NOTES = {
+    "employee.created": "Record created",
+    "employee.pan.viewed": "PAN revealed",
+    "employee.document.uploaded": "Document uploaded",
+    "employee.document.removed": "Document removed",
+    "employee.document.downloaded": "Document downloaded",
+}
+
+
+def history(db: Session, emp: Employee, page: int, page_size: int) -> tuple[list[HistoryItem], int]:
+    stmt = (
+        select(AuditLog, User.username, Employee.full_name)
+        .outerjoin(User, User.id == AuditLog.actor_user_id)
+        .outerjoin(Employee, Employee.id == User.employee_id)
+        .where(AuditLog.entity_type == "employee", AuditLog.entity_id == str(emp.id))
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(AuditLog.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    items = []
+    for a, code, name in rows:
+        note = _HISTORY_NOTES.get(a.action)
+        if a.details.get("title"):
+            note = f"{note}: {a.details['title']}"
+        if a.details.get("self_service"):
+            note = "Updated by the employee"
+        items.append(HistoryItem(
+            id=a.id, occurred_at=a.occurred_at, action=a.action, actor_employee_id=code, actor_name=name,
+            changes=[ChangeOut(**c) for c in a.details.get("changes", []) if isinstance(c, dict)], note=note,
+        ))
+    return items, total

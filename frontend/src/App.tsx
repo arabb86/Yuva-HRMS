@@ -9,6 +9,8 @@ import { UsersPage } from '@/features/admin/UsersPage'
 import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from '@/features/auth/PasswordPages'
+import { EmployeesPage } from '@/features/employees/EmployeesPage'
+import { EmployeeProfilePage, MyProfilePage, OrganisationPage, TeamMemberPage, TeamPage } from '@/features/employees/pages'
 import { HomePage } from '@/features/home/HomePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
@@ -53,6 +55,12 @@ export default function App() {
                 <Route path="/admin/users" element={<RequirePermission permission="users.read"><UsersPage /></RequirePermission>} />
                 <Route path="/admin/roles" element={<RequirePermission permission="roles.read"><RolesPage /></RequirePermission>} />
                 <Route path="/admin/audit" element={<RequirePermission permission="audit.read"><AuditPage /></RequirePermission>} />
+                <Route path="/hr/employees" element={<RequirePermission permission="employees.read"><EmployeesPage /></RequirePermission>} />
+                <Route path="/hr/employees/:id" element={<RequirePermission permission="employees.read"><EmployeeProfilePage /></RequirePermission>} />
+                <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
+                <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
+                <Route path="/team" element={<RequirePermission permission="team.read"><TeamPage /></RequirePermission>} />
+                <Route path="/team/:id" element={<RequirePermission permission="team.read"><TeamMemberPage /></RequirePermission>} />
                 {PLACEHOLDERS.map((item) => (
                   <Route
                     key={item.to}

@@ -30,9 +30,11 @@ services:
       EMAIL_BACKEND: smtp
       SMTP_HOST: mail
       SMTP_PORT: 1025
+      FILE_STORAGE_DIR: /data/files
     depends_on:
       db: { condition: service_healthy }
       mail: { condition: service_started }
+    volumes: [files:/data/files]
     ports: ["8000:8000"]
     command: sh -c "alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
@@ -48,3 +50,4 @@ services:
 
 volumes:
   pgdata:
+  files:

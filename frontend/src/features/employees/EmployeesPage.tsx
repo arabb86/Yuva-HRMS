@@ -1,0 +1,390 @@
+import { useState } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Building2, Search, UserPlus, Users } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { z } from 'zod'
+
+import * as empApi from '@/api/employees'
+import { ApiError } from '@/api/client'
+import type { EmployeeListItem, EmploymentType, OrgItem } from '@/api/types'
+import { Avatar, Banner, Button, Card, Drawer, EmptyState, PageHeader, Select, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { useToast } from '@/components/toast'
+import { useAuth } from '@/features/auth/AuthProvider'
+import { applyServerErrors } from '@/lib/forms'
+import { EMPLOYMENT_TYPES, formatDate } from '@/lib/labels'
+import { cx } from '@/lib/cx'
+
+const PAGE_SIZE = 25
+
+export function useOrgLists(activeOnly = false) {
+  const opts = (kind: 'departments' | 'designations' | 'locations') => ({
+    queryKey: ['org', kind, activeOnly],
+    queryFn: () => empApi.listOrg(kind, !activeOnly),
+    staleTime: 60_000,
+  })
+  const departments = useQuery(opts('departments'))
+  const designations = useQuery(opts('designations'))
+  const locations = useQuery(opts('locations'))
+  return { departments: departments.data ?? [], designations: designations.data ?? [], locations: locations.data ?? [] }
+}
+
+/** People-first row content shared by the directory and My team. */
+export function PersonCell({ e }: { e: EmployeeListItem }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar name={e.full_name} seed={e.employee_id} />
+      <div className="min-w-0">
+        <p className="truncate font-semibold">{e.full_name}</p>
+        <p className="truncate text-[13px] text-ink-3">{e.designation?.name ?? 'No designation yet'}</p>
+      </div>
+    </div>
+  )
+}
+
+export function EmployeesPage() {
+  const { can } = useAuth()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const canWrite = can('employees.write')
+  const [params, setParams] = useSearchParams()
+  const [q, setQ] = useState(params.get('q') ?? '')
+  const [creating, setCreating] = useState(false)
+  const org = useOrgLists()
+
+  const filters = {
+    q: params.get('q') ?? '',
+    department_id: params.get('department') ?? '',
+    location_id: params.get('location') ?? '',
+    employment_type: params.get('type') ?? '',
+    status: (params.get('status') ?? 'active') as 'active' | 'exited' | 'all',
+    sort: (params.get('sort') ?? 'name') as 'id' | 'name' | 'joining',
+    page: Number(params.get('page') ?? 1),
+  }
+  const setFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    if (key !== 'page') next.delete('page')
+    setParams(next, { replace: true })
+  }
+
+  const employees = useQuery({
+    queryKey: ['employees', filters],
+    queryFn: () => empApi.listEmployees({ ...filters, page_size: PAGE_SIZE }),
+    placeholderData: keepPreviousData,
+  })
+  const anyFilter = !!(filters.q || filters.department_id || filters.location_id || filters.employment_type || filters.status !== 'active')
+  const totalPages = employees.data ? Math.max(1, Math.ceil(employees.data.total / PAGE_SIZE)) : 1
+  const noOrgYet = org.departments.length === 0 && org.designations.length === 0
+
+  return (
+    <>
+      <PageHeader
+        title="Employees"
+        description="Everyone at YUVA Intelli Solutions: their role, team and reporting line."
+        actions={canWrite && <Button onClick={() => setCreating(true)}><UserPlus aria-hidden className="size-[18px]" /> Add employee</Button>}
+      />
+
+      {canWrite && can('settings.manage') && noOrgYet && (
+        <div className="mb-5">
+          <Banner kind="info" title="Set up your organisation first">
+            Add departments, designations and work locations so you can place people in them.{' '}
+            <Link to="/hr/organisation" className="font-semibold text-brand underline">Open Organisation</Link>
+          </Banner>
+        </div>
+      )}
+
+      <Card>
+        <div className="flex flex-col gap-3 border-b border-line p-4 xl:flex-row xl:items-center">
+          <form role="search" className="relative min-w-0 flex-1" onSubmit={(e) => { e.preventDefault(); setFilter('q', q.trim()) }}>
+            <label htmlFor="emp-search" className="sr-only">Search employees</label>
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
+            <input
+              id="emp-search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onBlur={() => { if (q.trim() !== filters.q) setFilter('q', q.trim()) }}
+              placeholder="Search by name, Employee ID or email"
+              className="h-10 w-full rounded-[10px] border border-line-2 bg-surface pr-3 pl-9 text-[14px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15"
+            />
+          </form>
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <Select label="Department" value={filters.department_id} onChange={(e) => setFilter('department', e.target.value)} className="sm:w-44">
+              <option value="">All departments</option>
+              {org.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </Select>
+            <Select label="Location" value={filters.location_id} onChange={(e) => setFilter('location', e.target.value)} className="sm:w-40">
+              <option value="">All locations</option>
+              {org.locations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </Select>
+            <Select label="Employment type" value={filters.employment_type} onChange={(e) => setFilter('type', e.target.value)} className="sm:w-36">
+              <option value="">All types</option>
+              {Object.entries(EMPLOYMENT_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+            <Select label="Status" value={filters.status} onChange={(e) => setFilter('status', e.target.value === 'active' ? '' : e.target.value)} className="sm:w-32">
+              <option value="active">Current</option>
+              <option value="exited">Exited</option>
+              <option value="all">Everyone</option>
+            </Select>
+          </div>
+        </div>
+
+        {employees.isPending ? (
+          <div className="divide-y divide-line">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-4 px-5 py-4">
+                <Skeleton className="size-9 rounded-full" />
+                <div className="flex-1 space-y-2"><Skeleton className="h-3.5 w-44" /><Skeleton className="h-3 w-28" /></div>
+                <Skeleton className="hidden h-3.5 w-24 md:block" />
+              </div>
+            ))}
+          </div>
+        ) : employees.isError ? (
+          <div className="p-5">
+            <Banner kind="bad" title="Couldn’t load employees">{employees.error instanceof ApiError ? employees.error.message : 'Try again.'}</Banner>
+          </div>
+        ) : employees.data.items.length === 0 ? (
+          <EmptyState
+            icon={Users}
+            title={anyFilter ? 'No one matches' : 'No employees yet'}
+            action={anyFilter ? (
+              <Button variant="secondary" onClick={() => { setQ(''); setParams({}, { replace: true }) }}>Clear filters</Button>
+            ) : canWrite ? <Button onClick={() => setCreating(true)}>Add the first employee</Button> : undefined}
+          >
+            {anyFilter ? 'Try a different search or filter.' : 'Add people here, or they appear when you create users.'}
+          </EmptyState>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[14.5px] md:min-w-[860px]">
+              <thead>
+                <tr className="text-[12.5px] font-semibold text-ink-3">
+                  <th scope="col" className="px-5 pt-4 pb-2 font-semibold">
+                    <SortButton label="Person" active={filters.sort === 'name'} onClick={() => setFilter('sort', 'name')} />
+                  </th>
+                  <th scope="col" className="hidden px-3 pt-4 pb-2 md:table-cell">
+                    <SortButton label="Employee ID" active={filters.sort === 'id'} onClick={() => setFilter('sort', 'id')} />
+                  </th>
+                  <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold lg:table-cell">Department</th>
+                  <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold lg:table-cell">Reports to</th>
+                  <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold md:table-cell">Type</th>
+                  <th scope="col" className="hidden px-3 pt-4 pb-2 md:table-cell">
+                    <SortButton label="Joined" active={filters.sort === 'joining'} onClick={() => setFilter('sort', 'joining')} />
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {employees.data.items.map((e) => (
+                  <tr
+                    key={e.id}
+                    onClick={() => navigate(`/hr/employees/${e.id}`)}
+                    className={cx('cursor-pointer border-t border-line transition-colors hover:bg-surface-2/60', e.employment_status === 'exited' && 'opacity-60')}
+                  >
+                    <td className="px-5 py-3.5">
+                      <Link to={`/hr/employees/${e.id}`} onClick={(ev) => ev.stopPropagation()} className="block rounded-lg outline-offset-4">
+                        <PersonCell e={e} />
+                      </Link>
+                      <p className="tabular mt-1.5 ml-12 text-[13px] font-semibold text-ink-2 md:hidden">{e.employee_id}</p>
+                    </td>
+                    <td className="tabular hidden px-3 py-3.5 font-semibold tracking-[0.03em] text-ink-2 md:table-cell">{e.employee_id}</td>
+                    <td className="hidden px-3 py-3.5 lg:table-cell">{e.department?.name ?? <span className="text-ink-3">—</span>}</td>
+                    <td className="hidden px-3 py-3.5 lg:table-cell">
+                      {e.manager ? (
+                        <span className="flex items-center gap-2">
+                          <Avatar name={e.manager.full_name} seed={e.manager.employee_id} size={24} />
+                          <span className="truncate">{e.manager.full_name}</span>
+                        </span>
+                      ) : <span className="text-ink-3">—</span>}
+                    </td>
+                    <td className="hidden px-3 py-3.5 md:table-cell">
+                      {e.employment_status === 'exited' ? <StatusPill tone="neutral">Exited</StatusPill> : e.employment_type ? <Tag>{EMPLOYMENT_TYPES[e.employment_type]}</Tag> : <span className="text-ink-3">—</span>}
+                    </td>
+                    <td className="hidden px-3 py-3.5 text-[13.5px] whitespace-nowrap text-ink-2 md:table-cell">{formatDate(e.date_of_joining)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {employees.data && employees.data.total > 0 && (
+          <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[13.5px] text-ink-3">
+            <span className="tabular">
+              {(filters.page - 1) * PAGE_SIZE + 1}–{Math.min(filters.page * PAGE_SIZE, employees.data.total)} of {employees.data.total}
+            </span>
+            {employees.data.total > PAGE_SIZE && (
+              <span className="flex gap-2">
+                <Button size="sm" variant="secondary" disabled={filters.page <= 1} onClick={() => setFilter('page', String(filters.page - 1))}>Previous</Button>
+                <Button size="sm" variant="secondary" disabled={filters.page >= totalPages} onClick={() => setFilter('page', String(filters.page + 1))}>Next</Button>
+              </span>
+            )}
+          </div>
+        )}
+      </Card>
+
+      <AddEmployeeDrawer
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(e) => {
+          setCreating(false)
+          toast('good', `${e.full_name} added as ${e.employee_id}. Their invite is on its way to ${e.personal_email}.`)
+          navigate(`/hr/employees/${e.id}`)
+        }}
+      />
+    </>
+  )
+}
+
+function SortButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active} className={cx('font-semibold hover:text-ink', active && 'text-ink')}>
+      {label}
+      {active && <span aria-hidden> ↓</span>}
+    </button>
+  )
+}
+
+/* ---------------- Add employee ---------------- */
+
+const createSchema = z.object({
+  full_name: z.string().trim().min(2, 'Enter the full name.'),
+  personal_email: z.string().trim().email('Enter a valid email address.'),
+  work_email: z.union([z.literal(''), z.string().trim().email('Enter a valid email address.')]),
+  mobile: z.string().trim(),
+  date_of_joining: z.string().min(1, 'Choose the joining date.'),
+  employment_type: z.string().min(1, 'Choose the employment type.'),
+  department_id: z.string(),
+  designation_id: z.string(),
+  location_id: z.string(),
+  manager_id: z.string(),
+})
+type CreateValues = z.infer<typeof createSchema>
+
+export function OrgSelect({ label, items, error, ...rest }: { label: string; items: OrgItem[]; error?: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+  const id = `sel-${label.replace(/\s+/g, '-').toLowerCase()}`
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-[13.5px] font-semibold">{label}</label>
+      <select
+        id={id}
+        aria-invalid={!!error || undefined}
+        className={cx('h-11 w-full cursor-pointer rounded-[10px] border bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15', error ? 'border-bad' : 'border-line-2 hover:border-ink-3')}
+        {...rest}
+      >
+        <option value="">Not set</option>
+        {items.filter((i) => i.is_active).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+      </select>
+      {error && <p className="text-[13px] font-medium text-bad">{error}</p>}
+    </div>
+  )
+}
+
+export function ManagerSelect({ value, onChange, error, excludeId }: { value: string; onChange: (v: string) => void; error?: string; excludeId?: string }) {
+  const people = useQuery({ queryKey: ['employees', 'all-active'], queryFn: () => empApi.listEmployees({ status: 'active', sort: 'name', page_size: 100 }), staleTime: 30_000 })
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor="sel-manager" className="text-[13.5px] font-semibold">Reporting manager</label>
+      <select
+        id="sel-manager"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={!!error || undefined}
+        className={cx('h-11 w-full cursor-pointer rounded-[10px] border bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15', error ? 'border-bad' : 'border-line-2 hover:border-ink-3')}
+      >
+        <option value="">No manager</option>
+        {people.data?.items.filter((p) => p.id !== excludeId).map((p) => (
+          <option key={p.id} value={p.id}>{p.full_name} ({p.employee_id}){p.designation ? `, ${p.designation.name}` : ''}</option>
+        ))}
+      </select>
+      {error && <p className="text-[13px] font-medium text-bad">{error}</p>}
+    </div>
+  )
+}
+
+function AddEmployeeDrawer({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (e: EmployeeListItem) => void }) {
+  const queryClient = useQueryClient()
+  const org = useOrgLists(true)
+  const [formError, setFormError] = useState<string | null>(null)
+  const today = new Date().toISOString().slice(0, 10)
+  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '', location_id: '', manager_id: '' }
+  const { register, handleSubmit, setError, reset, watch, setValue, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
+  const close = () => { reset(blank); setFormError(null); onClose() }
+
+  const onSubmit = handleSubmit(async (v) => {
+    setFormError(null)
+    try {
+      const emp = await empApi.createEmployee({
+        full_name: v.full_name,
+        personal_email: v.personal_email,
+        work_email: v.work_email || null,
+        mobile: v.mobile || null,
+        date_of_joining: v.date_of_joining,
+        employment_type: v.employment_type as EmploymentType,
+        department_id: v.department_id || null,
+        designation_id: v.designation_id || null,
+        location_id: v.location_id || null,
+        manager_id: v.manager_id || null,
+      })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['employees'] }),
+        queryClient.invalidateQueries({ queryKey: ['users'] }),
+        queryClient.invalidateQueries({ queryKey: ['summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['org'] }),
+      ])
+      reset(blank)
+      onCreated(emp)
+    } catch (err) {
+      setFormError(applyServerErrors(err, setError, {
+        full_name: 'full_name', personal_email: 'personal_email', work_email: 'work_email', mobile: 'mobile',
+        date_of_joining: 'date_of_joining', employment_type: 'employment_type', department_id: 'department_id',
+        designation_id: 'designation_id', location_id: 'location_id', manager_id: 'manager_id',
+      }))
+    }
+  })
+
+  return (
+    <Drawer
+      open={open}
+      onClose={close}
+      title="Add employee"
+      description="Creates their record and sign-in. They’ll get an email with their Employee ID and a temporary password."
+      footer={<><Button variant="secondary" onClick={close}>Cancel</Button><Button type="submit" form="add-employee" busy={formState.isSubmitting}>Add employee and send invite</Button></>}
+    >
+      <form id="add-employee" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+        {formError && <Banner kind="bad">{formError}</Banner>}
+        <section className="flex flex-col gap-4">
+          <h3 className="text-[13px] font-bold text-ink-3">Person</h3>
+          <TextField label="Full name" autoFocus error={formState.errors.full_name?.message} {...register('full_name')} />
+          <TextField label="Personal email" type="email" hint="The invite is sent here." error={formState.errors.personal_email?.message} {...register('personal_email')} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label="Work email (optional)" type="email" error={formState.errors.work_email?.message} {...register('work_email')} />
+            <TextField label="Mobile (optional)" type="tel" error={formState.errors.mobile?.message} {...register('mobile')} />
+          </div>
+        </section>
+        <section className="flex flex-col gap-4 border-t border-line pt-5">
+          <h3 className="text-[13px] font-bold text-ink-3">Employment</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label="Joining date" type="date" error={formState.errors.date_of_joining?.message} {...register('date_of_joining')} />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="sel-type" className="text-[13.5px] font-semibold">Employment type</label>
+              <select id="sel-type" className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15" {...register('employment_type')}>
+                {Object.entries(EMPLOYMENT_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <OrgSelect label="Department" items={org.departments} error={formState.errors.department_id?.message} {...register('department_id')} />
+          <OrgSelect label="Designation" items={org.designations} error={formState.errors.designation_id?.message} {...register('designation_id')} />
+          <OrgSelect label="Work location" items={org.locations} error={formState.errors.location_id?.message} {...register('location_id')} />
+          <ManagerSelect value={watch('manager_id')} onChange={(v) => setValue('manager_id', v)} error={formState.errors.manager_id?.message} />
+          {org.departments.length === 0 && (
+            <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">
+              <Building2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+              Departments, designations and locations come from the Organisation page.
+            </p>
+          )}
+        </section>
+      </form>
+    </Drawer>
+  )
+}

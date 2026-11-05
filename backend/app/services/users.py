@@ -84,8 +84,15 @@ def _issue_temp_password(user: User) -> str:
 
 
 def create_user(
-    db: Session, data: UserCreateIn, actor: User | None, meta: RequestMeta | None, *, send_invite: bool = True
+    db: Session,
+    data: UserCreateIn,
+    actor: User | None,
+    meta: RequestMeta | None,
+    *,
+    send_invite: bool = True,
+    employee_fields: dict | None = None,
 ) -> tuple[User, OutgoingEmail | None, str]:
+    """Create an employee record and its login together, so neither can exist without the other."""
     email = data.personal_email.lower()
     duplicate = db.scalar(
         select(Employee).where(func.lower(Employee.personal_email) == email,
@@ -103,6 +110,7 @@ def create_user(
         mobile=data.mobile,
         onboarding_status=OnboardingStatus.active,
         employment_status=EmploymentStatus.active,
+        **(employee_fields or {}),
     )
     db.add(employee)
     db.flush()

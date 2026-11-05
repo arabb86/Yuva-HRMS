@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowRight, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import * as adminApi from '@/api/admin'
-import { Avatar, Card, Skeleton, Tag } from '@/components/ui'
+import { Avatar, Button, Card, Skeleton, Tag } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { NAV, ROLE_LABELS } from '@/features/shell/nav'
+import { NAV, roleNames } from '@/features/shell/nav'
 import { actionLabel, timeAgo, todayLong } from '@/lib/format'
 import { cx } from '@/lib/cx'
 import { eventIcon } from '@/features/admin/auditMeta'
@@ -65,7 +65,7 @@ export function HomePage() {
   const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   if (!me) return null
 
-  const roleNames = me.roles.map((r) => ROLE_LABELS[r] ?? r)
+  const myRoles = roleNames(me.roles)
   const coming = NAV.flatMap((g) => g.items)
     .filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
     .sort((a, b) => (a.phase ?? 0) - (b.phase ?? 0))
@@ -89,7 +89,7 @@ export function HomePage() {
             {greeting()}, {me.full_name.split(' ')[0]}
           </h1>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {roleNames.map((r) => <Tag key={r}>{r}</Tag>)}
+            {myRoles.map((r) => <Tag key={r}>{r}</Tag>)}
             <span className="text-[14px] text-ink-3">{me.email}</span>
           </div>
         </div>
@@ -157,10 +157,12 @@ export function HomePage() {
 
           {!canUsers && !canAudit && (
             <Card className="p-6">
-              <h2 className="text-[17px] font-bold tracking-[-0.01em]">Your HR space is being set up</h2>
+              <h2 className="text-[17px] font-bold tracking-[-0.01em]">Keep your profile up to date</h2>
               <p className="mt-2 text-ink-2">
-                Your profile, attendance, leave, timesheets, payslips and training will appear here as each part goes live.
+                Check your contact details, address and emergency contacts. Attendance, leave, timesheets, payslips and training
+                appear here as each part goes live.
               </p>
+              <Link to="/me/profile" className="mt-4 inline-flex"><Button variant="secondary">Open my profile</Button></Link>
             </Card>
           )}
         </div>
@@ -173,6 +175,8 @@ export function HomePage() {
               {canUsers && <QuickAction to="/admin/users" icon={Users} label="View all users" />}
               {can('roles.read') && <QuickAction to="/admin/roles" icon={ShieldCheck} label="Review roles" />}
               {canAudit && <QuickAction to="/admin/audit" icon={ScrollText} label="Open the audit log" />}
+              {can('employees.write') && <QuickAction to="/hr/employees" icon={Users} label="Open the employee directory" />}
+              {can('me.profile') && <QuickAction to="/me/profile" icon={IdCard} label="View my profile" />}
               <QuickAction to="/change-password" icon={KeyRound} label="Change my password" />
             </div>
           </Card>

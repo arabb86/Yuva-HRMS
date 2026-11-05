@@ -5,7 +5,7 @@ description = "YUVA HRMS backend API"
 requires-python = ">=3.12"
 
 [tool.ruff]
-line-length = 130
+line-length = 150
 target-version = "py312"
 
 [tool.ruff.lint]

@@ -74,3 +74,14 @@ def require(*permissions: str) -> Callable[..., User]:
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def require_any(*permissions: str) -> Callable[..., User]:
+    """Require at least ONE of the listed permissions."""
+
+    def dependency(user: User = Depends(current_user)) -> User:
+        if not set(permissions) & user.permission_codes:
+            raise forbidden()
+        return user
+
+    return dependency

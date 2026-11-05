@@ -7,7 +7,7 @@ import { Avatar, Menu } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { cx } from '@/lib/cx'
 import { CommandPalette } from './CommandPalette'
-import { NAV, ROLE_LABELS } from './nav'
+import { NAV, roleNames } from './nav'
 
 export function LogoMark({ size = 32 }: { size?: number }) {
   return (
@@ -96,7 +96,7 @@ export function AppShell() {
     navigate('/login', { replace: true })
   }
 
-  const roleLabel = me?.roles.map((r) => ROLE_LABELS[r] ?? r).join(', ')
+  const roleLabel = me ? roleNames(me.roles).join(', ') : ''
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   return (

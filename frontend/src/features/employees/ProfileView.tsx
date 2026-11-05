@@ -1,0 +1,593 @@
+import { useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Briefcase, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Mail, MapPin, Pencil, Phone, Plus, ShieldAlert, Trash2,
+  Upload, UserRound, Users,
+} from 'lucide-react'
+import { Link } from 'react-router-dom'
+
+import * as empApi from '@/api/employees'
+import { ApiError } from '@/api/client'
+import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { useToast } from '@/components/toast'
+import { cx } from '@/lib/cx'
+import { timeAgo } from '@/lib/format'
+import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, formatBytes, formatDate } from '@/lib/labels'
+import { ManagerSelect, OrgSelect, useOrgLists } from './EmployeesPage'
+
+type Tab = 'overview' | 'documents' | 'history'
+type Section = 'employment' | 'contact' | 'personal' | 'address' | 'emergency'
+
+/** Where a person's profile links to, depending on who is looking. */
+export type ProfileLinks = { person: (id: string) => string | null }
+
+export function ProfileSkeleton() {
+  return (
+    <div className="flex flex-col gap-6">
+      <Skeleton className="h-40 rounded-2xl" />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Skeleton className="h-56 rounded-2xl" />
+        <Skeleton className="h-56 rounded-2xl" />
+      </div>
+    </div>
+  )
+}
+
+export function ProfileView({ emp, links, back }: { emp: EmployeeDetail; links: ProfileLinks; back?: ReactNode }) {
+  const v = emp.viewer
+  const [tab, setTab] = useState<Tab>('overview')
+  const [editing, setEditing] = useState<Section | null>(null)
+  const isSelf = v.relation === 'self'
+  const tabs: { value: Tab; label: string }[] = [{ value: 'overview', label: 'Overview' }]
+  if (v.can_view_documents) tabs.push({ value: 'documents', label: 'Documents' })
+  if (v.can_view_history) tabs.push({ value: 'history', label: 'Change history' })
+
+  return (
+    <div className="flex flex-col gap-6">
+      {back}
+      <Card className="p-6 sm:p-7">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+          <Avatar name={emp.full_name} seed={emp.employee_id} size={76} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em]">{emp.full_name}</h1>
+              {emp.employment_status === 'exited' ? <StatusPill tone="neutral">Exited</StatusPill> : <StatusPill tone="good">Active</StatusPill>}
+              {isSelf && <Tag>You</Tag>}
+            </div>
+            <p className="mt-1 text-[15px] text-ink-2">
+              {[emp.designation?.name, emp.department?.name].filter(Boolean).join(' in ') || 'No designation or department yet'}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[14px] text-ink-2">
+              <span className="flex items-center gap-1.5"><Mail aria-hidden className="size-4 text-ink-3" />{emp.work_email ?? emp.personal_email}</span>
+              {emp.mobile && <span className="tabular flex items-center gap-1.5"><Phone aria-hidden className="size-4 text-ink-3" />{emp.mobile}</span>}
+              {emp.location && <span className="flex items-center gap-1.5"><MapPin aria-hidden className="size-4 text-ink-3" />{emp.location.name}</span>}
+            </div>
+          </div>
+          <div className="rounded-xl bg-surface-2 px-5 py-3 sm:text-right">
+            <p className="text-[12.5px] font-semibold text-ink-3">Employee ID</p>
+            <p className="tabular text-[22px] font-bold tracking-[0.05em]">{emp.employee_id}</p>
+          </div>
+        </div>
+        {tabs.length > 1 && (
+          <div className="mt-6 border-t border-line pt-5">
+            <Segmented<Tab> label="Profile sections" value={tab} onChange={setTab} options={tabs} />
+          </div>
+        )}
+      </Card>
+
+      {tab === 'overview' && <Overview emp={emp} links={links} onEdit={setEditing} />}
+      {tab === 'documents' && <DocumentsTab emp={emp} />}
+      {tab === 'history' && <HistoryTab emp={emp} />}
+
+      <EditDrawer emp={emp} section={editing} onClose={() => setEditing(null)} />
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- overview */
+
+function InfoCard({ icon: Icon, title, onEdit, children, note }: { icon: typeof Briefcase; title: string; onEdit?: () => void; children: ReactNode; note?: string }) {
+  return (
+    <Card className="p-6">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2.5 text-[16px] font-bold tracking-[-0.01em]">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-brand-soft text-brand-ink"><Icon aria-hidden className="size-4" /></span>
+          {title}
+        </h2>
+        {onEdit && <Button variant="ghost" size="sm" onClick={onEdit}><Pencil aria-hidden className="size-3.5" /> Edit</Button>}
+      </div>
+      {children}
+      {note && <p className="mt-4 text-[13px] text-ink-3">{note}</p>}
+    </Card>
+  )
+}
+
+function Fields({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="grid gap-x-6 gap-y-3.5 sm:grid-cols-2">
+      {rows.map(([label, value]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-[13px] font-medium text-ink-3">{label}</dt>
+          <dd className="mt-0.5 truncate font-medium">{value ?? <span className="text-ink-3">Not added</span>}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function PersonLink({ p, links }: { p: { id: string; full_name: string; employee_id: string; designation?: string | null }; links: ProfileLinks }) {
+  const to = links.person(p.id)
+  const inner = (
+    <span className="flex items-center gap-2.5">
+      <Avatar name={p.full_name} seed={p.employee_id} size={30} />
+      <span className="min-w-0">
+        <span className="block truncate font-semibold">{p.full_name}</span>
+        {p.designation && <span className="block truncate text-[12.5px] text-ink-3">{p.designation}</span>}
+      </span>
+    </span>
+  )
+  return to ? <Link to={to} className="-m-1 inline-block rounded-lg p-1 hover:bg-surface-2">{inner}</Link> : inner
+}
+
+function PanValue({ emp }: { emp: EmployeeDetail }) {
+  const [shown, setShown] = useState<string | null>(null)
+  const reveal = useMutation({ mutationFn: () => empApi.revealPan(emp.id), onSuccess: (r) => setShown(r.pan) })
+  if (!emp.pan_masked) return null
+  return (
+    <span className="flex items-center gap-2">
+      <span className="tabular tracking-[0.06em]">{shown ?? emp.pan_masked}</span>
+      {emp.viewer.can_reveal_pan && (
+        <button
+          type="button"
+          onClick={() => (shown ? setShown(null) : reveal.mutate())}
+          className="rounded-md p-1 text-ink-3 hover:bg-surface-2 hover:text-ink"
+          aria-label={shown ? 'Hide PAN' : 'Show full PAN (this is logged)'}
+          title={shown ? 'Hide PAN' : 'Show full PAN. This is recorded in the change history.'}
+        >
+          {shown ? <EyeOff aria-hidden className="size-4" /> : <Eye aria-hidden className="size-4" />}
+        </button>
+      )}
+    </span>
+  )
+}
+
+function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileLinks; onEdit: (s: Section) => void }) {
+  const v = emp.viewer
+  const isSelf = v.relation === 'self'
+  const a = emp.address
+  const hasAddress = !!a && !!(a.address_line1 || a.address_line2 || a.city || a.state || a.postal_code)
+  const addressText = hasAddress
+    ? [a.address_line1, a.address_line2, [a.city, a.state].filter(Boolean).join(', '), [a.postal_code, a.country].filter(Boolean).join(', ')]
+        .filter(Boolean).join('\n')
+    : null
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <InfoCard icon={Briefcase} title="Employment" onEdit={v.can_edit_employment ? () => onEdit('employment') : undefined}
+        note={isSelf ? 'To change these, contact HR.' : undefined}>
+        <Fields rows={[
+          ['Designation', emp.designation?.name],
+          ['Department', emp.department?.name],
+          ['Work location', emp.location?.name],
+          ['Employment type', emp.employment_type ? EMPLOYMENT_TYPES[emp.employment_type] : null],
+          ['Joined', emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
+          ['Reports to', emp.manager ? <PersonLink p={emp.manager} links={links} /> : null],
+        ]} />
+      </InfoCard>
+
+      <InfoCard icon={Mail} title="Contact" onEdit={v.can_edit_contact ? () => onEdit('contact') : undefined}>
+        <Fields rows={[
+          ['Work email', emp.work_email],
+          ['Personal email', emp.personal_email],
+          ['Mobile', emp.mobile ? <span className="tabular">{emp.mobile}</span> : null],
+        ]} />
+      </InfoCard>
+
+      {v.relation !== 'manager' && (
+        <InfoCard icon={IdCard} title="Personal details" onEdit={v.can_edit_personal ? () => onEdit('personal') : undefined}
+          note={isSelf && !v.can_edit_personal ? 'Something wrong here? Ask HR to correct it.' : undefined}>
+          <Fields rows={[
+            ['Date of birth', emp.date_of_birth ? formatDate(emp.date_of_birth) : null],
+            ['Gender', emp.gender ? GENDERS[emp.gender] : null],
+            ['PAN', emp.pan_masked ? <PanValue emp={emp} /> : null],
+          ]} />
+        </InfoCard>
+      )}
+
+      {v.relation !== 'manager' && (
+        <InfoCard icon={MapPin} title="Address" onEdit={v.can_edit_contact ? () => onEdit('address') : undefined}>
+          {addressText ? <p className="font-medium whitespace-pre-line">{addressText}</p> : <p className="text-ink-3">No address added yet.</p>}
+        </InfoCard>
+      )}
+
+      {v.relation !== 'manager' && (
+        <InfoCard icon={ShieldAlert} title="Emergency contacts" onEdit={v.can_edit_emergency ? () => onEdit('emergency') : undefined}>
+          {emp.emergency_contacts?.length ? (
+            <ul className="flex flex-col gap-3">
+              {emp.emergency_contacts.map((c, i) => (
+                <li key={i} className="flex items-center gap-3">
+                  <Avatar name={c.name} size={32} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{c.name}</p>
+                    <p className="text-[13px] text-ink-3">{c.relationship}</p>
+                  </div>
+                  <a href={`tel:${c.phone}`} className="tabular text-[14px] font-medium text-brand hover:underline">{c.phone}</a>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-ink-3">{isSelf ? 'Add someone HR can call in an emergency.' : 'None added yet.'}</p>}
+        </InfoCard>
+      )}
+
+      {emp.direct_reports.length > 0 && (
+        <InfoCard icon={Users} title={`Direct reports (${emp.direct_reports.length})`}>
+          <ul className="flex flex-col gap-2">
+            {emp.direct_reports.map((r) => <li key={r.id}><PersonLink p={r} links={links} /></li>)}
+          </ul>
+        </InfoCard>
+      )}
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- editing */
+
+function useSave(emp: EmployeeDetail) {
+  const qc = useQueryClient()
+  return async (updated: EmployeeDetail) => {
+    qc.setQueryData(['employee', emp.id], updated)
+    if (emp.viewer.relation === 'self') qc.setQueryData(['me-profile'], updated)
+    await qc.invalidateQueries({ queryKey: ['employees'] })
+    await qc.invalidateQueries({ queryKey: ['org'] })
+  }
+}
+
+const SECTION_TITLES: Record<Section, string> = {
+  employment: 'Edit employment',
+  contact: 'Edit contact details',
+  personal: 'Edit personal details',
+  address: 'Edit address',
+  emergency: 'Edit emergency contacts',
+}
+
+function EditDrawer({ emp, section, onClose }: { emp: EmployeeDetail; section: Section | null; onClose: () => void }) {
+  if (!section) return <Drawer open={false} onClose={onClose} title=""><span /></Drawer>
+  return <EditDrawerOpen key={section} emp={emp} section={section} onClose={onClose} />
+}
+
+function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; section: Section; onClose: () => void }) {
+  const toast = useToast()
+  const save = useSave(emp)
+  const isSelf = emp.viewer.relation === 'self'
+  const hrEdit = emp.viewer.can_edit_personal // HR with write access
+  const org = useOrgLists(true)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const initial: Record<string, string> = {
+    department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '', location_id: emp.location?.id ?? '',
+    manager_id: emp.manager?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
+    full_name: emp.full_name, personal_email: emp.personal_email, work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
+    date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
+    address_line1: emp.address?.address_line1 ?? '', address_line2: emp.address?.address_line2 ?? '', city: emp.address?.city ?? '',
+    state: emp.address?.state ?? '', postal_code: emp.address?.postal_code ?? '', country: emp.address?.country ?? 'India',
+  }
+  const [values, setValues] = useState(initial)
+  const [contacts, setContacts] = useState<EmergencyContact[]>(emp.emergency_contacts?.length ? emp.emergency_contacts : [{ name: '', relationship: '', phone: '' }])
+  const set = (k: string) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [k]: e.target.value }))
+  const field = (k: string, label: string, props: Omit<React.ComponentProps<typeof TextField>, 'label' | 'value' | 'onChange'> = {}) => (
+    <TextField label={label} value={values[k]} onChange={set(k)} error={errors[k]} {...props} />
+  )
+
+  const FIELDS: Record<Exclude<Section, 'emergency'>, string[]> = {
+    employment: ['designation_id', 'department_id', 'location_id', 'manager_id', 'employment_type', 'date_of_joining'],
+    contact: isSelf && !hrEdit ? ['mobile'] : ['work_email', 'personal_email', 'mobile'],
+    personal: ['full_name', 'date_of_birth', 'gender', 'pan'],
+    address: ['address_line1', 'address_line2', 'city', 'state', 'postal_code', 'country'],
+  }
+
+  const submit = async () => {
+    setErrors({})
+    setFormError(null)
+    setBusy(true)
+    try {
+      let updated: EmployeeDetail
+      if (section === 'emergency') {
+        const filled = contacts.filter((c) => c.name.trim() || c.phone.trim() || c.relationship.trim())
+        updated = await empApi.setEmergencyContacts(emp.id, filled)
+      } else {
+        const body: Record<string, unknown> = {}
+        for (const k of FIELDS[section]) {
+          if (k === 'pan' && !values.pan.trim()) continue // blank means "keep the current PAN"
+          if (values[k] !== initial[k]) body[k] = values[k] === '' ? null : values[k]
+        }
+        if (Object.keys(body).length === 0) { onClose(); return }
+        updated = isSelf && !hrEdit ? await empApi.updateMyProfile(body) : await empApi.updateEmployee(emp.id, body)
+      }
+      await save(updated)
+      toast('good', 'Saved.')
+      onClose()
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const details = { ...err.details }
+        // Emergency contact errors come back as contacts.0.phone etc.
+        setErrors(details)
+        const placed = Object.keys(details).some((k) => FIELDS[section as keyof typeof FIELDS]?.includes(k) || k.startsWith('contacts'))
+        setFormError(placed ? null : err.message)
+      } else setFormError('Something went wrong. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Drawer
+      open
+      onClose={onClose}
+      title={SECTION_TITLES[section]}
+      description={`${emp.full_name} (${emp.employee_id})`}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button busy={busy} onClick={submit}>Save changes</Button></>}
+    >
+      <form onSubmit={(e) => { e.preventDefault(); submit() }} noValidate className="flex flex-col gap-4">
+        {formError && <Banner kind="bad">{formError}</Banner>}
+
+        {section === 'employment' && (
+          <>
+            <OrgSelect label="Designation" items={org.designations} value={values.designation_id} onChange={set('designation_id')} error={errors.designation_id} />
+            <OrgSelect label="Department" items={org.departments} value={values.department_id} onChange={set('department_id')} error={errors.department_id} />
+            <OrgSelect label="Work location" items={org.locations} value={values.location_id} onChange={set('location_id')} error={errors.location_id} />
+            <ManagerSelect value={values.manager_id} onChange={(m) => setValues((v) => ({ ...v, manager_id: m }))} error={errors.manager_id} excludeId={emp.id} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ed-type" className="text-[13.5px] font-semibold">Employment type</label>
+                <select id="ed-type" value={values.employment_type} onChange={set('employment_type')} className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+                  {Object.entries(EMPLOYMENT_TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              </div>
+              {field('date_of_joining', 'Joining date', { type: 'date' })}
+            </div>
+          </>
+        )}
+
+        {section === 'contact' && (
+          <>
+            {FIELDS.contact.includes('work_email') && field('work_email', 'Work email', { type: 'email' })}
+            {FIELDS.contact.includes('personal_email') && field('personal_email', 'Personal email', { type: 'email', hint: 'Sign-in emails and password resets go here.' })}
+            {field('mobile', 'Mobile', { type: 'tel', autoFocus: true })}
+            {isSelf && !hrEdit && <p className="text-[13.5px] text-ink-3">To change your email addresses, contact HR.</p>}
+          </>
+        )}
+
+        {section === 'personal' && (
+          <>
+            {field('full_name', 'Full name')}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {field('date_of_birth', 'Date of birth', { type: 'date' })}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ed-gender" className="text-[13.5px] font-semibold">Gender</label>
+                <select id="ed-gender" value={values.gender} onChange={set('gender')} className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+                  <option value="">Not set</option>
+                  {(Object.entries(GENDERS) as [Gender, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              </div>
+            </div>
+            {field('pan', emp.pan_masked ? `PAN (current ${emp.pan_masked})` : 'PAN', {
+              placeholder: 'ABCDE1234F', autoComplete: 'off', inputClassName: 'tabular uppercase tracking-[0.06em]',
+              hint: emp.pan_masked ? 'Leave empty to keep the current PAN. Stored encrypted.' : 'Stored encrypted. Only HR and the employee can see it.',
+            })}
+          </>
+        )}
+
+        {section === 'address' && (
+          <>
+            {field('address_line1', 'Address line 1', { autoFocus: true, autoComplete: 'address-line1' })}
+            {field('address_line2', 'Address line 2 (optional)', { autoComplete: 'address-line2' })}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {field('city', 'City', { autoComplete: 'address-level2' })}
+              {field('state', 'State', { autoComplete: 'address-level1' })}
+              {field('postal_code', 'PIN code', { inputMode: 'numeric', autoComplete: 'postal-code' })}
+              {field('country', 'Country', { autoComplete: 'country-name' })}
+            </div>
+          </>
+        )}
+
+        {section === 'emergency' && (
+          <>
+            <p className="text-[14px] text-ink-2">Up to three people HR can contact in an emergency.</p>
+            {contacts.map((c, i) => (
+              <fieldset key={i} className="flex flex-col gap-3 rounded-xl border border-line p-4">
+                <div className="flex items-center justify-between">
+                  <legend className="text-[13.5px] font-bold">Contact {i + 1}</legend>
+                  <Button variant="danger-ghost" size="sm" onClick={() => setContacts((cs) => cs.filter((_, j) => j !== i))} aria-label={`Remove contact ${i + 1}`}>
+                    <Trash2 aria-hidden className="size-3.5" /> Remove
+                  </Button>
+                </div>
+                <TextField label="Name" value={c.name} error={errors[`contacts.${i}.name`]}
+                  onChange={(e) => setContacts((cs) => cs.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <TextField label="Relationship" placeholder="e.g. Mother" value={c.relationship} error={errors[`contacts.${i}.relationship`]}
+                    onChange={(e) => setContacts((cs) => cs.map((x, j) => (j === i ? { ...x, relationship: e.target.value } : x)))} />
+                  <TextField label="Phone" type="tel" value={c.phone} error={errors[`contacts.${i}.phone`]}
+                    onChange={(e) => setContacts((cs) => cs.map((x, j) => (j === i ? { ...x, phone: e.target.value } : x)))} />
+                </div>
+              </fieldset>
+            ))}
+            {contacts.length < 3 && (
+              <Button variant="secondary" onClick={() => setContacts((cs) => [...cs, { name: '', relationship: '', phone: '' }])}>
+                <Plus aria-hidden className="size-4" /> Add a contact
+              </Button>
+            )}
+          </>
+        )}
+        <button type="submit" hidden />
+      </form>
+    </Drawer>
+  )
+}
+
+/* ---------------------------------------------------------------- documents */
+
+function DocIcon({ type }: { type: string }) {
+  const Icon = type.startsWith('image/') ? ImageIcon : FileText
+  return <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink-2"><Icon aria-hidden className="size-5" /></span>
+}
+
+function DocumentsTab({ emp }: { emp: EmployeeDetail }) {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const canManage = emp.viewer.can_manage_documents
+  const docs = useQuery({ queryKey: ['documents', emp.id], queryFn: () => empApi.listDocuments(emp.id) })
+  const [uploading, setUploading] = useState(false)
+  const [removing, setRemoving] = useState<EmployeeDocument | null>(null)
+  const remove = useMutation({
+    mutationFn: (d: EmployeeDocument) => empApi.removeDocument(emp.id, d.id),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['documents', emp.id] }); setRemoving(null); toast('good', 'Document removed.') },
+  })
+  const download = async (d: EmployeeDocument) => {
+    try { await empApi.downloadDocument(emp.id, d) } catch (e) { toast('bad', e instanceof ApiError ? e.message : 'Download failed.') }
+  }
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-4">
+        <div>
+          <h2 className="text-[16px] font-bold">Documents</h2>
+          <p className="text-[13.5px] text-ink-3">
+            {canManage ? 'PDF, JPG or PNG, up to 10 MB. Only HR and this employee can open them.' : 'Your documents on file. To add or replace one, send it to HR.'}
+          </p>
+        </div>
+        {canManage && <Button onClick={() => setUploading(true)}><Upload aria-hidden className="size-4" /> Upload</Button>}
+      </div>
+      {docs.isPending ? (
+        <div className="flex flex-col gap-3 p-6">{[0, 1].map((i) => <Skeleton key={i} className="h-14" />)}</div>
+      ) : docs.isError ? (
+        <div className="p-6"><Banner kind="bad">{docs.error instanceof ApiError ? docs.error.message : 'Couldn’t load documents.'}</Banner></div>
+      ) : docs.data.length === 0 ? (
+        <EmptyState icon={FileText} title="No documents yet" action={canManage && <Button variant="secondary" onClick={() => setUploading(true)}>Upload the first one</Button>}>
+          ID proof, certificates and other files appear here.
+        </EmptyState>
+      ) : (
+        <ul className="divide-y divide-line">
+          {docs.data.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-4 px-6 py-4">
+              <DocIcon type={d.content_type} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{d.title}</p>
+                <p className="text-[13px] text-ink-3">
+                  {DOCUMENT_CATEGORIES[d.category]}, {formatBytes(d.size_bytes)}, added {timeAgo(d.uploaded_at)}{d.uploaded_by ? ` by ${d.uploaded_by}` : ''}
+                </p>
+              </div>
+              <div className="flex gap-1">
+                <Button variant="secondary" size="sm" onClick={() => download(d)}><Download aria-hidden className="size-3.5" /> Download</Button>
+                {canManage && <Button variant="danger-ghost" size="icon" onClick={() => setRemoving(d)} aria-label={`Remove ${d.title}`}><Trash2 aria-hidden className="size-4" /></Button>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canManage && <UploadDialog emp={emp} open={uploading} onClose={() => setUploading(false)} />}
+      <Dialog open={!!removing} onClose={() => setRemoving(null)} title="Remove this document?"
+        description={removing ? `“${removing.title}” will no longer be visible to anyone. The removal is recorded in the change history.` : undefined}>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setRemoving(null)}>Cancel</Button>
+          <Button variant="danger" busy={remove.isPending} onClick={() => removing && remove.mutate(removing)}>Remove</Button>
+        </div>
+      </Dialog>
+    </Card>
+  )
+}
+
+function UploadDialog({ emp, open, onClose }: { emp: EmployeeDetail; open: boolean; onClose: () => void }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [file, setFile] = useState<File | null>(null)
+  const [category, setCategory] = useState<DocumentCategory>('id_proof')
+  const [title, setTitle] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const upload = useMutation({
+    mutationFn: () => empApi.uploadDocument(emp.id, file!, category, title),
+    onSuccess: async (list) => {
+      qc.setQueryData(['documents', emp.id], list)
+      toast('good', 'Document uploaded.')
+      close()
+    },
+    onError: (e) => setError(e instanceof ApiError ? (e.details.file ?? e.message) : 'Upload failed. Try again.'),
+  })
+  const close = () => { setFile(null); setTitle(''); setCategory('id_proof'); setError(null); upload.reset(); onClose() }
+  return (
+    <Dialog open={open} onClose={close} title="Upload a document" description={`For ${emp.full_name}. PDF, JPG or PNG, up to 10 MB.`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (file) upload.mutate(); else setError('Choose a file.') }}>
+        {error && <Banner kind="bad">{error}</Banner>}
+        <label className={cx('flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors hover:bg-surface-2', file ? 'border-brand bg-brand-soft' : 'border-line-2')}>
+          <Upload aria-hidden className="size-6 text-ink-3" />
+          <span className="font-semibold">{file ? file.name : 'Choose a file'}</span>
+          <span className="text-[13px] text-ink-3">{file ? formatBytes(file.size) : 'PDF, JPG or PNG'}</span>
+          <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only"
+            onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setError(null); if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, '')) }} />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="up-cat" className="text-[13.5px] font-semibold">Type</label>
+            <select id="up-cat" value={category} onChange={(e) => setCategory(e.target.value as DocumentCategory)} className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+              {(Object.entries(DOCUMENT_CATEGORIES) as [DocumentCategory, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </div>
+          <TextField label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. PAN card" />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={close}>Cancel</Button>
+          <Button type="submit" busy={upload.isPending}>Upload</Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+/* ---------------------------------------------------------------- history */
+
+const showValue = (v: string | null) => (v === null ? 'empty' : /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v) : v)
+
+function HistoryTab({ emp }: { emp: EmployeeDetail }) {
+  const hist = useQuery({ queryKey: ['history', emp.id], queryFn: () => empApi.getHistory(emp.id) })
+  return (
+    <Card className="p-6">
+      <h2 className="text-[16px] font-bold">Change history</h2>
+      <p className="mb-4 text-[13.5px] text-ink-3">Every change to this record, who made it and when. Newest first.</p>
+      {hist.isPending ? (
+        <div className="flex flex-col gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div>
+      ) : hist.isError ? (
+        <Banner kind="bad">{hist.error instanceof ApiError ? hist.error.message : 'Couldn’t load the history.'}</Banner>
+      ) : hist.data.items.length === 0 ? (
+        <EmptyState icon={History} title="No changes recorded yet" />
+      ) : (
+        <ol className="relative ml-4 border-l border-line">
+          {hist.data.items.map((h) => (
+            <li key={h.id} className="relative py-3 pl-7">
+              <span className="absolute top-3.5 -left-[13px] flex size-6 items-center justify-center rounded-full bg-surface-2 ring-4 ring-surface">
+                <UserRound aria-hidden className="size-3.5 text-ink-2" />
+              </span>
+              <p className="text-[14.5px]">
+                <span className="font-semibold">{h.note ?? (h.changes.length ? 'Updated' : h.action)}</span>
+                <span className="text-ink-3"> by {h.actor_name ?? 'the system'}, {timeAgo(h.occurred_at)}</span>
+              </p>
+              {h.changes.length > 0 && (
+                <ul className="mt-2 flex flex-col gap-1 rounded-xl bg-surface-2 px-3.5 py-2.5 text-[13.5px]">
+                  {h.changes.map((c, i) => (
+                    <li key={i} className="flex flex-wrap gap-x-2">
+                      <span className="font-semibold">{c.field}</span>
+                      <span className="text-ink-3 line-through">{showValue(c.before)}</span>
+                      <span aria-hidden className="text-ink-3">to</span>
+                      <span className="font-medium">{showValue(c.after)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </Card>
+  )
+}

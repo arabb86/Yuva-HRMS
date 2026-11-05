@@ -1,0 +1,259 @@
+import re
+import uuid
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.models import DocumentCategory, EmploymentStatus, EmploymentType, Gender
+
+PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+
+
+def _clean(v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = " ".join(v.split())
+    return v or None
+
+
+def _mobile(v: str | None) -> str | None:
+    v = _clean(v)
+    if v is None:
+        return None
+    digits = v.replace(" ", "").replace("-", "")
+    if not digits.lstrip("+").isdigit() or not 8 <= len(digits.lstrip("+")) <= 15:
+        raise ValueError("Enter a valid phone number.")
+    return digits
+
+
+# ---------------- Organisation lists ----------------
+
+class OrgItemIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    address: str | None = Field(default=None, max_length=300)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = _clean(v) or ""
+        if not v:
+            raise ValueError("Enter a name.")
+        return v
+
+    clean_addr = field_validator("address")(classmethod(lambda cls, v: _clean(v)))
+
+
+class OrgItemPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    address: str | None = Field(default=None, max_length=300)
+    is_active: bool | None = None
+
+    clean_name = field_validator("name", "address")(classmethod(lambda cls, v: _clean(v)))
+
+
+class OrgItemOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    is_active: bool
+    address: str | None = None
+    employee_count: int
+
+
+# ---------------- References ----------------
+
+class Ref(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class PersonRef(BaseModel):
+    id: uuid.UUID
+    employee_id: str
+    full_name: str
+    designation: str | None = None
+
+
+# ---------------- Emergency contacts ----------------
+
+class EmergencyContactIn(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    relationship: str = Field(min_length=2, max_length=60)
+    phone: str = Field(min_length=6, max_length=20)
+
+    clean_n = field_validator("name", "relationship")(classmethod(lambda cls, v: _clean(v)))
+    clean_p = field_validator("phone")(classmethod(lambda cls, v: _mobile(v)))
+
+
+class EmergencyContactsIn(BaseModel):
+    contacts: list[EmergencyContactIn] = Field(max_length=3)
+
+
+class EmergencyContactOut(BaseModel):
+    name: str
+    relationship: str
+    phone: str
+
+
+# ---------------- Employees ----------------
+
+class EmployeeListItem(BaseModel):
+    id: uuid.UUID
+    employee_id: str
+    full_name: str
+    personal_email: str
+    work_email: str | None
+    mobile: str | None
+    designation: Ref | None
+    department: Ref | None
+    location: Ref | None
+    manager: PersonRef | None
+    employment_type: EmploymentType | None
+    date_of_joining: date | None
+    employment_status: EmploymentStatus
+
+
+class Address(BaseModel):
+    address_line1: str | None = None
+    address_line2: str | None = None
+    city: str | None = None
+    state: str | None = None
+    postal_code: str | None = None
+    country: str | None = None
+
+
+class Viewer(BaseModel):
+    """What the person viewing this profile may do. The server enforces each of these anyway."""
+
+    relation: Literal["hr", "self", "manager"]
+    can_edit_employment: bool
+    can_edit_personal: bool
+    can_edit_contact: bool
+    can_edit_emergency: bool
+    can_reveal_pan: bool
+    can_view_documents: bool
+    can_manage_documents: bool
+    can_view_history: bool
+
+
+class EmployeeDetail(EmployeeListItem):
+    onboarding_status: str
+    has_login: bool
+    direct_reports: list[PersonRef]
+    # Present only for HR and the employee themselves:
+    date_of_birth: date | None = None
+    gender: Gender | None = None
+    address: Address | None = None
+    pan_masked: str | None = None
+    emergency_contacts: list[EmergencyContactOut] | None = None
+    viewer: Viewer
+
+
+class _AddressFields(BaseModel):
+    address_line1: str | None = Field(default=None, max_length=200)
+    address_line2: str | None = Field(default=None, max_length=200)
+    city: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    postal_code: str | None = Field(default=None, max_length=12)
+    country: str | None = Field(default=None, max_length=80)
+
+    clean_addr = field_validator("address_line1", "address_line2", "city", "state", "postal_code", "country")(
+        classmethod(lambda cls, v: _clean(v))
+    )
+
+    @field_validator("postal_code")
+    @classmethod
+    def _pin_format(cls, v: str | None) -> str | None:
+        return v.replace(" ", "") if v else v
+
+
+class EmployeeCreateIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    personal_email: EmailStr
+    work_email: EmailStr | None = None
+    mobile: str | None = Field(default=None, max_length=20)
+    date_of_joining: date
+    employment_type: EmploymentType
+    department_id: uuid.UUID | None = None
+    designation_id: uuid.UUID | None = None
+    location_id: uuid.UUID | None = None
+    manager_id: uuid.UUID | None = None
+
+    clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
+    clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
+
+
+class EmployeeUpdateIn(_AddressFields):
+    """HR edit. Only the fields sent are changed; send null to clear an optional field."""
+
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    personal_email: EmailStr | None = None
+    work_email: EmailStr | None = None
+    mobile: str | None = Field(default=None, max_length=20)
+    date_of_birth: date | None = None
+    gender: Gender | None = None
+    pan: str | None = Field(default=None, max_length=10)
+    employment_type: EmploymentType | None = None
+    date_of_joining: date | None = None
+    department_id: uuid.UUID | None = None
+    designation_id: uuid.UUID | None = None
+    location_id: uuid.UUID | None = None
+    manager_id: uuid.UUID | None = None
+
+    clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
+    clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
+
+    @field_validator("pan")
+    @classmethod
+    def _pan(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        v = v.strip().upper()
+        if not PAN_RE.match(v):
+            raise ValueError("Enter a valid PAN, e.g. ABCDE1234F.")
+        return v
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _dob(cls, v: date | None) -> date | None:
+        if v and v >= date.today():
+            raise ValueError("Date of birth must be in the past.")
+        return v
+
+
+
+class SelfUpdateIn(_AddressFields):
+    """What employees may change themselves."""
+
+    mobile: str | None = Field(default=None, max_length=20)
+
+    clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
+
+
+# ---------------- Documents and history ----------------
+
+class DocumentOut(BaseModel):
+    id: uuid.UUID
+    category: DocumentCategory
+    title: str
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_at: datetime
+    uploaded_by: str | None
+
+
+class ChangeOut(BaseModel):
+    field: str
+    before: str | None
+    after: str | None
+
+
+class HistoryItem(BaseModel):
+    id: int
+    occurred_at: datetime
+    action: str
+    actor_employee_id: str | None
+    actor_name: str | None
+    changes: list[ChangeOut]
+    note: str | None = None

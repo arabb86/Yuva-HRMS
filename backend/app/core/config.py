@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     email_from: str = "YUVA HRMS <no-reply@localhost>"
     email_max_attempts: int = 3
 
+    # --- Sensitive fields and files ----------------------------------------
+    # Fernet key for encrypting ID numbers (PAN). Generate one per environment:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Losing it makes stored ID numbers unreadable, so back it up with the database backups.
+    field_encryption_key: str = "dev-only-insecure-key-change-me"
+    file_storage_dir: str = "./storage"
+    max_upload_mb: int = 10
+
     # --- First Super Admin (used only by the seed command) ---------------
     seed_superadmin_name: str = "System Administrator"
     seed_superadmin_email: str = "admin@example.com"
@@ -81,6 +89,8 @@ def get_settings() -> Settings:
             raise RuntimeError("JWT_SECRET must be set to a random value of at least 32 characters in production")
         if not settings.cookie_secure:
             raise RuntimeError("COOKIE_SECURE must be true in production")
+        if settings.field_encryption_key == "dev-only-insecure-key-change-me":
+            raise RuntimeError("FIELD_ENCRYPTION_KEY must be set in production")
         if settings.email_backend != "smtp":
             raise RuntimeError("EMAIL_BACKEND must be smtp in production")
     return settings

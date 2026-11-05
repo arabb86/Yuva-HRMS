@@ -79,3 +79,86 @@ export type AdminSummary = {
   sign_ins_24h: number
   failed_sign_ins_24h: number
 }
+
+/* ---------------- Phase 2: employees ---------------- */
+
+export type EmploymentType = 'full_time' | 'intern' | 'contract' | 'consultant'
+export type Gender = 'female' | 'male' | 'non_binary' | 'prefer_not_to_say'
+export type DocumentCategory = 'id_proof' | 'address_proof' | 'education' | 'experience' | 'photo' | 'other'
+export type OrgKind = 'departments' | 'designations' | 'locations'
+
+export type OrgItem = { id: string; name: string; is_active: boolean; address: string | null; employee_count: number }
+export type Ref = { id: string; name: string }
+export type PersonRef = { id: string; employee_id: string; full_name: string; designation: string | null }
+
+export type EmployeeListItem = {
+  id: string
+  employee_id: string
+  full_name: string
+  personal_email: string
+  work_email: string | null
+  mobile: string | null
+  designation: Ref | null
+  department: Ref | null
+  location: Ref | null
+  manager: PersonRef | null
+  employment_type: EmploymentType | null
+  date_of_joining: string | null
+  employment_status: 'active' | 'exited'
+}
+
+export type Address = {
+  address_line1: string | null
+  address_line2: string | null
+  city: string | null
+  state: string | null
+  postal_code: string | null
+  country: string | null
+}
+
+export type Viewer = {
+  relation: 'hr' | 'self' | 'manager'
+  can_edit_employment: boolean
+  can_edit_personal: boolean
+  can_edit_contact: boolean
+  can_edit_emergency: boolean
+  can_reveal_pan: boolean
+  can_view_documents: boolean
+  can_manage_documents: boolean
+  can_view_history: boolean
+}
+
+export type EmergencyContact = { name: string; relationship: string; phone: string }
+
+export type EmployeeDetail = EmployeeListItem & {
+  onboarding_status: OnboardingStatus
+  has_login: boolean
+  direct_reports: PersonRef[]
+  date_of_birth: string | null
+  gender: Gender | null
+  address: Address | null
+  pan_masked: string | null
+  emergency_contacts: EmergencyContact[] | null
+  viewer: Viewer
+}
+
+export type EmployeeDocument = {
+  id: string
+  category: DocumentCategory
+  title: string
+  original_filename: string
+  content_type: string
+  size_bytes: number
+  uploaded_at: string
+  uploaded_by: string | null
+}
+
+export type HistoryItem = {
+  id: number
+  occurred_at: string
+  action: string
+  actor_employee_id: string | null
+  actor_name: string | null
+  changes: { field: string; before: string | null; after: string | null }[]
+  note: string | null
+}
