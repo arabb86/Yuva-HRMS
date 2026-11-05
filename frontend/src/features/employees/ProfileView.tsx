@@ -11,6 +11,7 @@ import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { ExitPanel } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
@@ -53,7 +54,8 @@ export function ProfileView({ emp, links, back }: { emp: EmployeeDetail; links: 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em]">{emp.full_name}</h1>
-              {emp.employment_status === 'exited' ? <StatusPill tone="neutral">Exited</StatusPill> : <StatusPill tone="good">Active</StatusPill>}
+              {emp.employment_status === 'exited' ? <StatusPill tone="neutral">Left{emp.date_of_exit ? ` ${formatDate(emp.date_of_exit)}` : ''}</StatusPill>
+                : emp.date_of_exit ? <StatusPill tone="attention">Leaving {formatDate(emp.date_of_exit)}</StatusPill> : <StatusPill tone="good">Active</StatusPill>}
               {isSelf && <Tag>You</Tag>}
             </div>
             <p className="mt-1 text-[15px] text-ink-2">
@@ -78,6 +80,7 @@ export function ProfileView({ emp, links, back }: { emp: EmployeeDetail; links: 
       </Card>
 
       {v.relation === 'hr' && <OnboardingStrip emp={emp} />}
+      <ExitPanel emp={emp} />
 
       {tab === 'overview' && <Overview emp={emp} links={links} onEdit={setEditing} />}
       {tab === 'documents' && <DocumentsTab emp={emp} />}

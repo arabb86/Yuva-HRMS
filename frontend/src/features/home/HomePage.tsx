@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, ClipboardCheck, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ClipboardCheck, DoorOpen, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import * as adminApi from '@/api/admin'
 import * as onbApi from '@/api/onboarding'
+import * as offApi from '@/api/offboarding'
 import { Avatar, Button, Card, Skeleton, Tag } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV, roleNames } from '@/features/shell/nav'
@@ -65,6 +66,8 @@ export function HomePage() {
   const summary = useQuery({ queryKey: ['summary'], queryFn: adminApi.getSummary, enabled: canUsers })
   const canOnboard = can('onboarding.manage')
   const onb = useQuery({ queryKey: ['onboarding', 'summary'], queryFn: onbApi.summary, enabled: canOnboard })
+  const canOffboard = can('offboarding.manage')
+  const off = useQuery({ queryKey: ['exits', 'summary'], queryFn: offApi.summary, enabled: canOffboard })
   const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   if (!me) return null
 
@@ -102,7 +105,7 @@ export function HomePage() {
         </div>
       </Card>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           {canOnboard && (
             <Card className="p-6">
@@ -123,6 +126,30 @@ export function HomePage() {
                 <ul className="mt-4">
                   <AttentionRow icon={ClipboardCheck} count={onb.data!.submitted}
                     text={onb.data!.submitted === 1 ? 'onboarding is waiting for your review' : 'onboardings are waiting for your review'} to="/hr/onboarding" />
+                </ul>
+              )}
+            </Card>
+          )}
+
+          {canOffboard && (
+            <Card className="p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-[17px] font-bold tracking-[-0.01em]">Offboarding</h2>
+                  <p className="text-[13px] text-ink-3">People on their way out.</p>
+                </div>
+                <Link to="/hr/offboarding" className="text-[14px] font-semibold text-brand hover:underline">Open offboarding</Link>
+              </div>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Stat label="Resignations to review" value={off.data?.requested} loading={off.isPending} tone="attention" />
+                <Stat label="Serving notice" value={off.data?.scheduled} loading={off.isPending} />
+                <Stat label="Leaving in 30 days" value={off.data?.leaving_in_30_days} loading={off.isPending} />
+                <Stat label="Left in last 30 days" value={off.data?.completed_last_30_days} loading={off.isPending} />
+              </div>
+              {(off.data?.requested ?? 0) > 0 && (
+                <ul className="mt-4">
+                  <AttentionRow icon={DoorOpen} count={off.data!.requested}
+                    text={off.data!.requested === 1 ? 'resignation is waiting for you' : 'resignations are waiting for you'} to="/hr/offboarding" />
                 </ul>
               )}
             </Card>

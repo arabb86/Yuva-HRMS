@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.permissions import PERMISSIONS, ROLES
-from app.models import DocumentCategory, DocumentType, Permission, Role, User
+from app.models import ChecklistOwner, DocumentCategory, DocumentType, ExitChecklistTemplate, Permission, Role, User
 from app.schemas.admin import UserCreateIn
 from app.services import users as user_service
 from app.services.email import deliver
@@ -60,6 +60,26 @@ def ensure_document_types(db: Session) -> None:
     print(f"Added {len(DEFAULT_DOCUMENT_TYPES)} default onboarding document types.")
 
 
+# Standard exit tasks copied onto every new exit. HR can change, add or switch off items.
+DEFAULT_EXIT_CHECKLIST = [
+    ("Knowledge handover", "Hand over ongoing work, documents and contacts.", ChecklistOwner.manager),
+    ("Return laptop and equipment", "Laptop, charger, accessories and any other company equipment.", ChecklistOwner.hr),
+    ("Return ID card", "Office ID or access card.", ChecklistOwner.hr),
+    ("Remove system access", "Email, tools and shared accounts. HRMS sign-in ends automatically after the last day.", ChecklistOwner.hr),
+    ("Exit interview", "A short conversation about their time here.", ChecklistOwner.hr),
+    ("Final settlement to payroll", "Send the exit to payroll for final settlement.", ChecklistOwner.hr),
+]
+
+
+def ensure_exit_checklist(db: Session) -> None:
+    if db.scalar(select(ExitChecklistTemplate.id).limit(1)) is not None:
+        return
+    for i, (title, description, owner) in enumerate(DEFAULT_EXIT_CHECKLIST):
+        db.add(ExitChecklistTemplate(title=title, description=description, owner=owner, position=i))
+    db.commit()
+    print(f"Added {len(DEFAULT_EXIT_CHECKLIST)} default exit checklist items.")
+
+
 def ensure_super_admin(db: Session) -> None:
     s = get_settings()
     has_admin = db.scalar(select(User.id).join(User.roles).where(Role.code == "super_admin").limit(1))
@@ -82,6 +102,7 @@ def main() -> int:
         sync_roles(db)
         print(f"Synced {len(PERMISSIONS)} permissions and {len(ROLES)} roles.")
         ensure_document_types(db)
+        ensure_exit_checklist(db)
         ensure_super_admin(db)
     return 0
 

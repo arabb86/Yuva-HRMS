@@ -44,3 +44,26 @@ export const ONBOARDING_STATUS: Record<OnboardingStatus, { label: string; tone: 
   returned: { label: 'Sent back', tone: 'bad' },
   active: { label: 'Complete', tone: 'good' },
 }
+
+export const EXIT_TYPES: Record<import('@/api/types').ExitType, string> = {
+  resignation: 'Resignation',
+  termination: 'Termination',
+  contract_end: 'End of contract',
+  other: 'Other',
+}
+
+export const EXIT_STATUS: Record<import('@/api/types').ExitStatus, { label: string; tone: 'neutral' | 'brand' | 'attention' | 'good' | 'bad' }> = {
+  requested: { label: 'Waiting for HR', tone: 'attention' },
+  scheduled: { label: 'Serving notice', tone: 'brand' },
+  completed: { label: 'Left', tone: 'neutral' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+}
+
+/** "in 12 days", "tomorrow", "today", "3 days ago" for a last working day. */
+export function daysLeftLabel(days: number | null | undefined): string {
+  if (days === null || days === undefined) return ''
+  if (days === 0) return 'Last day today'
+  if (days === 1) return 'Last day tomorrow'
+  if (days > 1) return `${days} days to go`
+  return days === -1 ? 'Last day was yesterday' : `Last day was ${-days} days ago`
+}

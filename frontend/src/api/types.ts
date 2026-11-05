@@ -105,6 +105,7 @@ export type EmployeeListItem = {
   employment_type: EmploymentType | null
   date_of_joining: string | null
   employment_status: 'active' | 'exited'
+  date_of_exit?: string | null
 }
 
 export type Address = {
@@ -227,3 +228,58 @@ export type OnboardingListItem = EmployeeListItem & {
 }
 
 export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; returned: number; overdue: number }
+
+/* ---------------- Offboarding ---------------- */
+
+export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'other'
+export type ExitStatus = 'requested' | 'scheduled' | 'completed' | 'cancelled'
+export type ChecklistOwner = 'hr' | 'manager'
+
+export type ExitChecklistItem = {
+  id: string
+  title: string
+  description: string | null
+  owner: ChecklistOwner
+  done: boolean
+  done_at: string | null
+  done_by: string | null
+  note: string | null
+  can_tick: boolean
+}
+
+export type ExitCase = {
+  id: string
+  status: ExitStatus
+  exit_type: ExitType
+  requested_last_day: string | null
+  last_working_day: string | null
+  notice_given_on: string | null
+  reason: string | null
+  initiated_by: string | null
+  accepted_at: string | null
+  completed_at: string | null
+  cancelled_at: string | null
+  cancel_reason: string | null
+  settlement_status: string
+  created_at: string
+  days_left: number | null
+  progress_done: number
+  progress_total: number
+  employee: EmployeeListItem
+  items: ExitChecklistItem[]
+  viewer: {
+    relation: 'hr' | 'self' | 'manager'
+    can_accept: boolean
+    can_edit: boolean
+    can_cancel: boolean
+    can_complete: boolean
+    can_withdraw: boolean
+  }
+}
+
+export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'requested_last_day' | 'last_working_day' | 'days_left'
+  | 'progress_done' | 'progress_total' | 'created_at' | 'employee'>
+
+export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number }
+
+export type ExitTemplateItem = { id: string; title: string; description: string | null; owner: ChecklistOwner; is_active: boolean }

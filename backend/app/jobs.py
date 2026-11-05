@@ -11,12 +11,17 @@ import threading
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.services.email import deliver
+from app.services.offboarding import complete_due_exits
 from app.services.onboarding import send_due_reminders
 
 log = logging.getLogger("yuva.jobs")
 
 
 def run_once() -> int:
+    with SessionLocal() as db:
+        exits = complete_due_exits(db)
+    if exits:
+        log.info("completed %s exit(s) whose last working day has passed", exits)
     with SessionLocal() as db:
         emails = send_due_reminders(db)
     for email in emails:
@@ -45,4 +50,5 @@ def start_background_scheduler() -> threading.Event:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    print(f"Sent {run_once()} onboarding reminder(s).")
+    run_once()
+    print("Jobs finished.")

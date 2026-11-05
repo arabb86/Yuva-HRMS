@@ -13,6 +13,7 @@ import { EmployeesPage } from '@/features/employees/EmployeesPage'
 import { EmployeeProfilePage, MyProfilePage, OrganisationPage, TeamMemberPage, TeamPage } from '@/features/employees/pages'
 import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
+import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
 import { NewHirePage } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
@@ -62,6 +63,8 @@ export default function App() {
                 <Route path="/hr/employees/:id" element={<RequirePermission permission="employees.read"><EmployeeProfilePage /></RequirePermission>} />
                 <Route path="/hr/onboarding" element={<RequirePermission permission="onboarding.manage"><OnboardingListPage /></RequirePermission>} />
                 <Route path="/hr/onboarding/:id" element={<RequirePermission permission="onboarding.manage"><OnboardingReviewPage /></RequirePermission>} />
+                <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />
+                <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
                 <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
                 <Route path="/team" element={<RequirePermission permission="team.read"><TeamPage /></RequirePermission>} />

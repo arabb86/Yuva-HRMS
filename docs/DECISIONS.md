@@ -17,6 +17,12 @@ the code does not assume an answer.
 | Documents | Configurable document types; which are mandatory and who verifies them is decided later |
 | Onboarding reminder | One reminder at a configurable offset from the joining date; HR can also flag manually |
 | Offboarding | In scope |
+| Access after exit | No sign-in after the last working day; HR sends payslips and documents on (confirmed 5 Nov 2026) |
+| Who starts an exit | HR starts exits; employees can submit a resignation, which HR must accept |
+| Notice period | Recorded only (asked-for vs agreed last day, notice date); no automatic rules |
+| Managers and exits | See the exit date and tick the handover task; never see the reason |
+| Rehire | A new Employee ID; the old record is kept |
+| Record retention | Kept indefinitely; nothing is deleted |
 | Leave | One approval level, reporting manager as approver |
 | Payroll | Monthly; everything configurable |
 | Training | Internal only |
@@ -55,6 +61,12 @@ the code does not assume an answer.
 | Employee uploads | Employees upload their own documents during onboarding only; afterwards only HR uploads | `app/services/onboarding.py` |
 | Bank details | Account number (9 to 18 digits, encrypted, masked), IFSC (checked for format), bank name; editable by HR, or by the employee during onboarding | `app/schemas/employees.py` |
 | Nobody reviews themselves | HR can't verify, send back, activate or flag their own onboarding | `app/services/onboarding.py` |
+| Exit checklist | Knowledge handover (manager), Return laptop and equipment, Return ID card, Remove system access, Exit interview, Final settlement to payroll (HR); copied onto each exit when it is scheduled | Offboarding, Checklist |
+| Cut-off | The hourly job completes exits the day after the last working day: sign-in off, sessions ended, marked exited. HR can also complete from the last day itself | `complete_due_exits()` in `app/services/offboarding.py` |
+| Resignation date | Must be today or later; the last working day can't be before the joining date | `app/services/offboarding.py` |
+| Withdrawing | The employee can withdraw until HR accepts; after that only HR can cancel (with a reason) | `app/services/offboarding.py` |
+| Final settlement | Tracked as "pending payroll" until the payroll phase defines it | Phase 8 |
+| Nobody processes their own exit | HR can resign, but another HR admin accepts and runs the exit | `app/services/offboarding.py` |
 
 ## Open
 
@@ -63,7 +75,6 @@ the code does not assume an answer.
 | Payroll reviewer and approver (no role has payroll access until decided) | Phase 8 |
 | Whether Super Admin may see salaries | Phase 8 |
 | Whether Aadhaar is collected, and on what legal basis | Before go-live |
-| Payslip access after exit; record retention period | Phase 4 |
 | Check-out on office network too? Office locations and static IPs; VPN allowed? | Phase 5 |
 | Shifts, grace period, breaks, weekly offs, holidays; WFH/travel attendance types | Phase 5 |
 | Leave types, allocations, carry-forward, cancellation rules | Phase 6 |

@@ -55,7 +55,7 @@ export const NAV: NavGroup[] = [
       { to: '/hr/employees', label: 'Employees', icon: Users, permission: 'employees.read' },
       { to: '/hr/organisation', label: 'Organisation', icon: Building2, permission: 'settings.manage' },
       { to: '/hr/onboarding', label: 'Onboarding', icon: UserPlus, permission: 'onboarding.manage' },
-      { to: '/hr/offboarding', label: 'Offboarding', icon: Exit, permission: 'offboarding.manage', phase: 4 },
+      { to: '/hr/offboarding', label: 'Offboarding', icon: Exit, permission: 'offboarding.manage' },
       { to: '/hr/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.manage', phase: 5 },
       { to: '/hr/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.manage', phase: 6 },
       { to: '/hr/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'timesheets.manage', phase: 7 },

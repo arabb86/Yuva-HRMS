@@ -91,9 +91,10 @@ export function TeamPage() {
               <li key={e.id}>
                 <button onClick={() => navigate(`/team/${e.id}`)} className="w-full rounded-xl border border-line p-4 text-left transition-colors hover:border-line-2 hover:bg-surface-2">
                   <PersonCell e={e} />
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 pl-12 text-[13px] text-ink-3">
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 pl-12 text-[13px] text-ink-3">
                     <span className="tabular font-semibold text-ink-2">{e.employee_id}</span>
-                    {e.date_of_joining && <span>Joined {formatDate(e.date_of_joining)}</span>}
+                    {e.date_of_exit ? <StatusPill tone="attention">Leaving {formatDate(e.date_of_exit)}</StatusPill>
+                      : e.date_of_joining && <span>Joined {formatDate(e.date_of_joining)}</span>}
                   </div>
                 </button>
               </li>

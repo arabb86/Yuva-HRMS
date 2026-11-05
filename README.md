@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 3 (Onboarding) complete.**
+**Status: Phase 4 (Offboarding) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
@@ -12,8 +12,12 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   step-by-step form (personal details, address, emergency contact, bank details, documents), then submits.
   HR verifies each document and either activates them or sends it back with a note. One reminder email at a
   configurable offset from the joining date; HR can also ask any employee to complete onboarding again.
+- Phase 4: offboarding. Employees submit a resignation (and can withdraw it until HR accepts); HR accepts it
+  with the agreed last working day, or starts an exit directly. Each exit gets a checklist from an editable
+  template; managers tick the handover. The day after the last working day the sign-in is switched off
+  automatically and the person is marked as having left. Records are kept.
 
-Later modules (offboarding, attendance, leave, timesheets, payroll, training) arrive in
+Later modules (attendance, leave, timesheets, payroll, training) arrive in
 phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
 
 ## Layout

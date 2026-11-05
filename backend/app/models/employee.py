@@ -128,6 +128,9 @@ class Employee(UUIDPk, Timestamps, Base):
         Enum(EmploymentStatus, name="employment_status"), nullable=False, default=EmploymentStatus.active
     )
 
+    # Planned or actual last working day, set by offboarding (Phase 4).
+    date_of_exit: Mapped[date | None] = mapped_column(Date)
+
     # Onboarding progress (Phase 3)
     onboarding_note: Mapped[str | None] = mapped_column(Text)  # HR's latest "please fix" comment
     onboarding_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

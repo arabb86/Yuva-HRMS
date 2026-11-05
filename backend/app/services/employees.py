@@ -232,6 +232,7 @@ def to_list_item(emp: Employee) -> EmployeeListItem:
         employment_type=emp.employment_type,
         date_of_joining=emp.date_of_joining,
         employment_status=emp.employment_status,
+        date_of_exit=emp.date_of_exit,
     )
 
 
@@ -599,6 +600,15 @@ _HISTORY_NOTES = {
     "employee.document.uploaded": "Document uploaded",
     "employee.document.removed": "Document removed",
     "employee.document.downloaded": "Document downloaded",
+    "offboarding.started": "Exit started",
+    "offboarding.resignation.submitted": "Resignation submitted",
+    "offboarding.resignation.withdrawn": "Resignation withdrawn",
+    "offboarding.resignation.accepted": "Resignation accepted",
+    "offboarding.updated": "Exit details changed",
+    "offboarding.cancelled": "Exit cancelled",
+    "offboarding.completed": "Left the company; sign-in switched off",
+    "offboarding.checklist.done": "Exit task done",
+    "offboarding.checklist.reopened": "Exit task reopened",
 }
 
 
@@ -618,7 +628,7 @@ def history(db: Session, emp: Employee, page: int, page_size: int) -> tuple[list
             note = f"{note}: {a.details['title']}"
         if a.details.get("self_service"):
             note = "Updated by the employee"
-        if a.details.get("note") and a.action.startswith("onboarding."):
+        if a.details.get("note") and a.action.startswith(("onboarding.", "offboarding.")):
             note = f"{note}: “{a.details['note']}”"
         items.append(HistoryItem(
             id=a.id, occurred_at=a.occurred_at, action=a.action, actor_employee_id=code, actor_name=name,

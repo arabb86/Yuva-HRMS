@@ -1,0 +1,87 @@
+"""Offboarding: an employee's exit and the checklist that goes with it."""
+
+import enum
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base, Timestamps, UUIDPk
+
+
+class ExitType(str, enum.Enum):
+    resignation = "resignation"
+    termination = "termination"
+    contract_end = "contract_end"
+    other = "other"
+
+
+class ExitStatus(str, enum.Enum):
+    requested = "requested"  # employee resigned; HR hasn't accepted yet
+    scheduled = "scheduled"  # last working day agreed; still working
+    completed = "completed"  # last day passed; sign-in switched off
+    cancelled = "cancelled"  # withdrawn or rejected
+
+
+class ChecklistOwner(str, enum.Enum):
+    hr = "hr"
+    manager = "manager"
+
+
+class ExitChecklistTemplate(UUIDPk, Timestamps, Base):
+    """The standard list of tasks copied onto every new exit. HR edits it."""
+
+    __tablename__ = "exit_checklist_template"
+
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(300))
+    owner: Mapped[ChecklistOwner] = mapped_column(Enum(ChecklistOwner, name="checklist_owner"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class ExitCase(UUIDPk, Timestamps, Base):
+    __tablename__ = "exit_cases"
+    __table_args__ = (
+        # At most one open exit per employee.
+        Index("uq_exit_cases_one_open", "employee_id", unique=True,
+              postgresql_where=text("status IN ('requested', 'scheduled')")),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), index=True)
+    exit_type: Mapped[ExitType] = mapped_column(Enum(ExitType, name="exit_type"), nullable=False)
+    status: Mapped[ExitStatus] = mapped_column(Enum(ExitStatus, name="exit_status"), nullable=False)
+    requested_last_day: Mapped[date | None] = mapped_column(Date)  # what the employee asked for
+    last_working_day: Mapped[date | None] = mapped_column(Date)  # what HR agreed
+    notice_given_on: Mapped[date | None] = mapped_column(Date)
+    reason: Mapped[str | None] = mapped_column(Text)  # employee's words, or HR's internal note; HR and the employee only
+    initiated_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    accepted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(String(500))
+    # Final settlement rules belong to payroll (Phase 8); until then it is only tracked.
+    settlement_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending_payroll")
+
+    employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821
+    items: Mapped[list["ExitChecklistItem"]] = relationship(
+        back_populates="exit_case", cascade="all, delete-orphan", order_by="ExitChecklistItem.position", lazy="selectin"
+    )
+
+
+class ExitChecklistItem(UUIDPk, Base):
+    __tablename__ = "exit_checklist_items"
+
+    exit_case_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("exit_cases.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(300))
+    owner: Mapped[ChecklistOwner] = mapped_column(Enum(ChecklistOwner, name="checklist_owner"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    done_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(String(500))
+
+    exit_case: Mapped[ExitCase] = relationship(back_populates="items")

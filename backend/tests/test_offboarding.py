@@ -1,0 +1,169 @@
+"""Phase 4: resignations, exits, the exit checklist, and switching off access after the last day."""
+
+from datetime import date, timedelta
+
+from sqlalchemy import select
+
+from app.core.db import SessionLocal
+from app.models import AuditLog, Employee, User
+from app.seed import ensure_exit_checklist
+from app.services import offboarding as svc
+from app.services.onboarding import org_today
+from tests.conftest import auth, login, make_user
+
+
+def _setup(client):
+    """HR, a manager and their direct report, all signed in."""
+    with SessionLocal() as db:
+        ensure_exit_checklist(db)
+    hr_code, _, hr_uid = make_user(["hr_admin"], "Hema Rao", "hema@example.com")
+    mgr_code, _, mgr_uid = make_user(["manager"], "Mohan Das", "mohan@example.com")
+    emp_code, _, emp_uid = make_user(["employee"], "Esha Nair", "esha@example.com")
+    other_code, _, _ = make_user(["manager"], "Omar Khan", "omar@example.com")
+    with SessionLocal() as db:
+        mgr = db.get(User, mgr_uid).employee
+        emp = db.get(User, emp_uid).employee
+        emp.manager_id = mgr.id
+        emp.date_of_joining = date(2024, 1, 1)
+        db.commit()
+        emp_id = str(emp.id)
+        hr_emp_id = str(db.get(User, hr_uid).employee_id)
+    return {
+        "hr": auth(login(client, hr_code)["access_token"]),
+        "mgr": auth(login(client, mgr_code)["access_token"]),
+        "emp": auth(login(client, emp_code)["access_token"]),
+        "other": auth(login(client, other_code)["access_token"]),
+        "emp_id": emp_id, "emp_code": emp_code, "hr_emp_id": hr_emp_id,
+    }
+
+
+def test_resignation_accept_checklist_and_automatic_cut_off(client):
+    s = _setup(client)
+    asked = (org_today() + timedelta(days=30)).isoformat()
+
+    r = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": asked, "reason": "Moving cities"})
+    assert r.status_code == 201, r.text
+    case = r.json()
+    assert case["status"] == "requested" and case["viewer"]["can_withdraw"] and case["items"] == []
+    assert client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": asked}).status_code == 409
+
+    # HR sees it waiting for review; the manager sees it without the reason; another manager can't see it.
+    assert [x["id"] for x in client.get("/api/v1/exits?status=requested", headers=s["hr"]).json()] == [case["id"]]
+    assert client.get("/api/v1/exits/summary", headers=s["hr"]).json()["requested"] == 1
+    m = client.get(f"/api/v1/employees/{s['emp_id']}/exit", headers=s["mgr"]).json()
+    assert m["reason"] is None and m["viewer"]["relation"] == "manager"
+    assert client.get(f"/api/v1/exits/{case['id']}", headers=s["other"]).status_code == 404
+    assert client.get("/api/v1/exits", headers=s["mgr"]).status_code == 403
+    assert client.post(f"/api/v1/exits/{case['id']}/accept", headers=s["mgr"], json={"last_working_day": asked}).status_code == 403
+
+    # HR accepts with an agreed day: the checklist is copied and the date shows on the profile.
+    agreed = (org_today() + timedelta(days=20)).isoformat()
+    r = client.post(f"/api/v1/exits/{case['id']}/accept", headers=s["hr"], json={"last_working_day": agreed})
+    assert r.status_code == 200, r.text
+    case = r.json()
+    assert case["status"] == "scheduled" and case["last_working_day"] == agreed and case["progress_total"] == 6
+    assert case["days_left"] == 20 and not case["viewer"]["can_complete"]
+    assert client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()["date_of_exit"] == agreed
+    assert client.post("/api/v1/me/resignation/withdraw", headers=s["emp"]).status_code == 409
+
+    # The manager ticks the handover only; HR ticks anything.
+    handover = next(i for i in case["items"] if i["owner"] == "manager")
+    laptop = next(i for i in case["items"] if i["owner"] == "hr")
+    mv = client.get(f"/api/v1/exits/{case['id']}", headers=s["mgr"]).json()
+    assert next(i for i in mv["items"] if i["id"] == handover["id"])["can_tick"]
+    assert not next(i for i in mv["items"] if i["id"] == laptop["id"])["can_tick"]
+    r = client.patch(f"/api/v1/exits/{case['id']}/items/{handover['id']}", headers=s["mgr"], json={"done": True, "note": "Docs shared"})
+    assert r.status_code == 200 and r.json()["progress_done"] == 1
+    assert next(i for i in r.json()["items"] if i["id"] == handover["id"])["done_by"] == "Mohan Das"
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["mgr"], json={"done": True}).status_code == 403
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["hr"], json={"done": True}).status_code == 200
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["emp"], json={"done": False}).status_code == 403
+
+    # Completing early is refused.
+    assert client.post(f"/api/v1/exits/{case['id']}/complete", headers=s["hr"]).json()["code"] == "too_early"
+
+    # The day after the last working day the job switches everything off.
+    last = date.fromisoformat(agreed)
+    with SessionLocal() as db:
+        assert svc.complete_due_exits(db, today=last) == 0
+        assert svc.complete_due_exits(db, today=last + timedelta(days=1)) == 1
+        assert svc.complete_due_exits(db, today=last + timedelta(days=1)) == 0
+        emp = db.get(Employee, s["emp_id"])
+        assert emp.employment_status.value == "exited" and emp.user.is_active is False
+        assert db.scalar(select(AuditLog).where(AuditLog.action == "offboarding.completed")).details["automatic"] is True
+    assert client.get("/api/v1/me", headers=s["emp"]).status_code == 401
+    r = client.post("/api/v1/auth/login", json={"employee_id": s["emp_code"], "password": "Correct-horse-9battery"})
+    assert r.status_code in (401, 403)
+    done = client.get(f"/api/v1/exits/{case['id']}", headers=s["hr"]).json()
+    assert done["status"] == "completed" and done["settlement_status"] == "pending_payroll"
+    # The record stays, and the history tells the story.
+    notes = [h["note"] for h in client.get(f"/api/v1/employees/{s['emp_id']}/history", headers=s["hr"]).json()["items"]]
+    assert "Resignation submitted" in notes and "Resignation accepted" in notes
+    assert any(n and n.startswith("Left the company") for n in notes)
+
+
+def test_hr_starts_changes_cancels_and_completes(client):
+    s = _setup(client)
+    start = {"employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": org_today().isoformat(), "reason": "Internal"}
+    assert client.post("/api/v1/exits", headers=s["mgr"], json=start).status_code == 403
+    bad = {**start, "last_working_day": "2023-06-01"}
+    assert client.post("/api/v1/exits", headers=s["hr"], json=bad).json()["details"]["last_working_day"]
+
+    r = client.post("/api/v1/exits", headers=s["hr"], json=start)
+    assert r.status_code == 201, r.text
+    case = r.json()
+    assert case["status"] == "scheduled" and case["reason"] == "Internal"
+    assert client.post("/api/v1/exits", headers=s["hr"], json=start).json()["code"] == "exit_exists"
+    # The employee sees their exit but not HR's actions.
+    mine = client.get("/api/v1/me/exit", headers=s["emp"]).json()
+    assert mine["id"] == case["id"] and not mine["viewer"]["can_cancel"]
+
+    later = (org_today() + timedelta(days=5)).isoformat()
+    r = client.patch(f"/api/v1/exits/{case['id']}", headers=s["hr"], json={"last_working_day": later, "exit_type": "contract_end"})
+    assert r.json()["last_working_day"] == later and r.json()["exit_type"] == "contract_end"
+
+    r = client.post(f"/api/v1/exits/{case['id']}/cancel", headers=s["hr"], json={"reason": "Contract extended"})
+    assert r.json()["status"] == "cancelled"
+    assert client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()["date_of_exit"] is None
+    assert client.get("/api/v1/me/exit", headers=s["emp"]).json() is None
+
+    # A new exit can be started after a cancelled one, and HR can complete it on the last day itself.
+    r = client.post("/api/v1/exits", headers=s["hr"], json=start)
+    case = r.json()
+    assert case["viewer"]["can_complete"]
+    r = client.post(f"/api/v1/exits/{case['id']}/complete", headers=s["hr"])
+    assert r.status_code == 200 and r.json()["status"] == "completed"
+    assert client.get("/api/v1/me", headers=s["emp"]).status_code == 401
+    assert client.post("/api/v1/exits", headers=s["hr"], json=start).json()["code"] == "not_active"
+
+
+def test_withdraw_and_no_self_processing(client):
+    s = _setup(client)
+    day = (org_today() + timedelta(days=10)).isoformat()
+    assert client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": "2020-01-01"}).status_code == 400
+    client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": day})
+    assert client.post("/api/v1/me/resignation/withdraw", headers=s["emp"]).status_code == 204
+    assert client.get("/api/v1/me/exit", headers=s["emp"]).json() is None
+    assert client.get("/api/v1/exits?status=cancelled", headers=s["hr"]).json()[0]["status"] == "cancelled"
+
+    # HR can resign, but can't accept or process their own exit.
+    r = client.post("/api/v1/me/resignation", headers=s["hr"], json={"requested_last_day": day})
+    assert r.status_code == 201
+    r = client.post(f"/api/v1/exits/{r.json()['id']}/accept", headers=s["hr"], json={"last_working_day": day})
+    assert r.json()["code"] == "self_change_not_allowed"
+    r = client.post("/api/v1/exits", headers=s["hr"], json={"employee_id": s["hr_emp_id"], "exit_type": "other",
+                                                            "last_working_day": day})
+    assert r.json()["code"] == "self_change_not_allowed"
+
+
+def test_checklist_template(client):
+    s = _setup(client)
+    items = client.get("/api/v1/exit-checklist", headers=s["hr"]).json()
+    assert len(items) == 6
+    assert client.get("/api/v1/exit-checklist", headers=s["mgr"]).status_code == 403
+    r = client.post("/api/v1/exit-checklist", headers=s["hr"], json={"title": "Return parking pass", "owner": "hr"})
+    assert r.status_code == 201
+    client.patch(f"/api/v1/exit-checklist/{items[4]['id']}", headers=s["hr"], json={"is_active": False})
+    start = {"employee_id": s["emp_id"], "exit_type": "other", "last_working_day": (org_today() + timedelta(days=3)).isoformat()}
+    titles = [i["title"] for i in client.post("/api/v1/exits", headers=s["hr"], json=start).json()["items"]]
+    assert "Return parking pass" in titles and items[4]["title"] not in titles and len(titles) == 6

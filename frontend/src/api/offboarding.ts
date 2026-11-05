@@ -1,0 +1,34 @@
+import { api } from './client'
+import type { ExitCase, ExitListItem, ExitStatus, ExitSummary, ExitTemplateItem, ExitType, ChecklistOwner } from './types'
+
+/* The employee */
+export const getMine = () => api<ExitCase | null>('/me/exit')
+export const resign = (requested_last_day: string, reason: string | null) =>
+  api<ExitCase>('/me/resignation', { method: 'POST', body: { requested_last_day, reason } })
+export const withdraw = () => api<void>('/me/resignation/withdraw', { method: 'POST' })
+
+/* Anyone who can see the exit */
+export const forEmployee = (employeeId: string) => api<ExitCase | null>(`/employees/${employeeId}/exit`)
+export const get = (id: string) => api<ExitCase>(`/exits/${id}`)
+export const tick = (id: string, itemId: string, done: boolean, note?: string | null) =>
+  api<ExitCase>(`/exits/${id}/items/${itemId}`, { method: 'PATCH', body: { done, ...(note !== undefined ? { note } : {}) } })
+
+/* HR */
+export type ExitFilter = '' | ExitStatus
+export const list = (status: ExitFilter) => api<ExitListItem[]>('/exits', { query: { status } })
+export const summary = () => api<ExitSummary>('/exits/summary')
+export const start = (body: { employee_id: string; exit_type: ExitType; last_working_day: string; notice_given_on: string | null; reason: string | null }) =>
+  api<ExitCase>('/exits', { method: 'POST', body })
+export const accept = (id: string, last_working_day: string, notice_given_on: string | null) =>
+  api<ExitCase>(`/exits/${id}/accept`, { method: 'POST', body: { last_working_day, notice_given_on } })
+export const update = (id: string, body: Partial<{ exit_type: ExitType; last_working_day: string; notice_given_on: string | null; reason: string | null }>) =>
+  api<ExitCase>(`/exits/${id}`, { method: 'PATCH', body })
+export const cancel = (id: string, reason: string) => api<ExitCase>(`/exits/${id}/cancel`, { method: 'POST', body: { reason } })
+export const complete = (id: string) => api<ExitCase>(`/exits/${id}/complete`, { method: 'POST' })
+
+/* Checklist template */
+export const listTemplate = () => api<ExitTemplateItem[]>('/exit-checklist')
+export const addTemplate = (body: { title: string; description: string | null; owner: ChecklistOwner }) =>
+  api<ExitTemplateItem>('/exit-checklist', { method: 'POST', body })
+export const updateTemplate = (id: string, body: Partial<Omit<ExitTemplateItem, 'id'>>) =>
+  api<ExitTemplateItem>(`/exit-checklist/${id}`, { method: 'PATCH', body })

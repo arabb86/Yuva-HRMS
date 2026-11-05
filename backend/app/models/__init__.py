@@ -17,11 +17,13 @@ from app.models.employee import (
     ReviewStatus,
     employee_number_seq,
 )
+from app.models.offboarding import ChecklistOwner, ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
 from app.models.settings import AppSetting
 
 __all__ = [
     "AppSetting",
     "AuditLog",
+    "ChecklistOwner",
     "Base",
     "Department",
     "Designation",
@@ -33,6 +35,11 @@ __all__ = [
     "EmployeeDocument",
     "EmploymentStatus",
     "EmploymentType",
+    "ExitCase",
+    "ExitChecklistItem",
+    "ExitChecklistTemplate",
+    "ExitStatus",
+    "ExitType",
     "Gender",
     "Location",
     "OnboardingStatus",

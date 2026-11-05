@@ -132,7 +132,7 @@ export function AppShell() {
           </button>
           <button
             onClick={() => setPaletteOpen(true)}
-            className="flex h-10 w-full max-w-[420px] items-center gap-2.5 rounded-[10px] bg-surface px-3 text-left text-[14px] text-ink-3 shadow-card hover:text-ink-2"
+            className="flex h-10 w-full min-w-0 max-w-[420px] items-center gap-2.5 rounded-[10px] bg-surface px-3 text-left text-[14px] text-ink-3 shadow-card hover:text-ink-2"
           >
             <Search aria-hidden className="size-[18px]" />
             <span className="flex-1 truncate">Search or jump to…</span>

@@ -1,0 +1,145 @@
+import uuid
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.models import ChecklistOwner, ExitType
+from app.schemas.employees import EmployeeListItem, _clean
+
+
+def _note(cls, v):
+    return _clean(v)
+
+
+class ExitStartIn(BaseModel):
+    employee_id: uuid.UUID
+    exit_type: ExitType
+    last_working_day: date
+    notice_given_on: date | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+
+    clean = field_validator("reason")(classmethod(_note))
+
+
+class ResignationIn(BaseModel):
+    requested_last_day: date
+    reason: str | None = Field(default=None, max_length=2000)
+
+    clean = field_validator("reason")(classmethod(_note))
+
+
+class ExitAcceptIn(BaseModel):
+    last_working_day: date
+    notice_given_on: date | None = None
+
+
+class ExitUpdateIn(BaseModel):
+    exit_type: ExitType | None = None
+    last_working_day: date | None = None
+    notice_given_on: date | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+
+    clean = field_validator("reason")(classmethod(_note))
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("reason")(classmethod(_note))
+
+
+class TickIn(BaseModel):
+    done: bool
+    note: str | None = Field(default=None, max_length=500)
+
+    clean = field_validator("note")(classmethod(_note))
+
+
+class TemplateItemIn(BaseModel):
+    title: str = Field(min_length=2, max_length=150)
+    description: str | None = Field(default=None, max_length=300)
+    owner: ChecklistOwner = ChecklistOwner.hr
+
+    clean = field_validator("title", "description")(classmethod(_note))
+
+
+class TemplateItemPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=150)
+    description: str | None = Field(default=None, max_length=300)
+    owner: ChecklistOwner | None = None
+    is_active: bool | None = None
+
+    clean = field_validator("title", "description")(classmethod(_note))
+
+
+class TemplateItemOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    description: str | None
+    owner: ChecklistOwner
+    is_active: bool
+
+
+class ChecklistItemOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    description: str | None
+    owner: ChecklistOwner
+    done: bool
+    done_at: datetime | None
+    done_by: str | None
+    note: str | None
+    can_tick: bool
+
+
+class ExitViewer(BaseModel):
+    relation: Literal["hr", "self", "manager"]
+    can_accept: bool
+    can_edit: bool
+    can_cancel: bool
+    can_complete: bool
+    can_withdraw: bool
+
+
+class ExitOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    exit_type: ExitType
+    requested_last_day: date | None
+    last_working_day: date | None
+    notice_given_on: date | None
+    reason: str | None  # HR and the employee only
+    initiated_by: str | None
+    accepted_at: datetime | None
+    completed_at: datetime | None
+    cancelled_at: datetime | None
+    cancel_reason: str | None
+    settlement_status: str
+    created_at: datetime
+    days_left: int | None
+    progress_done: int
+    progress_total: int
+    employee: EmployeeListItem
+    items: list[ChecklistItemOut]
+    viewer: ExitViewer
+
+
+class ExitListItem(BaseModel):
+    id: uuid.UUID
+    status: str
+    exit_type: ExitType
+    requested_last_day: date | None
+    last_working_day: date | None
+    days_left: int | None
+    progress_done: int
+    progress_total: int
+    created_at: datetime
+    employee: EmployeeListItem
+
+
+class ExitSummary(BaseModel):
+    requested: int
+    scheduled: int
+    leaving_in_30_days: int
+    completed_last_30_days: int

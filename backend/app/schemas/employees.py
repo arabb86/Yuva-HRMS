@@ -130,6 +130,7 @@ class EmployeeListItem(BaseModel):
     employment_type: EmploymentType | None
     date_of_joining: date | None
     employment_status: EmploymentStatus
+    date_of_exit: date | None = None
 
 
 class Address(BaseModel):
