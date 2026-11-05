@@ -4,7 +4,7 @@ Business rules and architecture choices, with their status. **Confirmed** = deci
 **Proposed** = recommended, in use as a configurable default until confirmed. **Open** = not decided;
 the code does not assume an answer.
 
-## Confirmed (4 Nov 2026)
+## Confirmed (4–5 Nov 2026)
 
 | Topic | Decision |
 | --- | --- |
@@ -46,16 +46,24 @@ the code does not assume an answer.
 | Aadhaar | Not collected until the legal basis is confirmed | — |
 | Documents | PDF, JPG or PNG up to 10 MB, checked by file content; removal hides the file but keeps it until a retention rule is set | `MAX_UPLOAD_MB`, `app/services/employees.py` |
 
+| New hires vs existing staff | Adding an employee starts onboarding by default; "Already works here" skips it for current staff | Add employee form |
+| Onboarding steps | Date of birth, mobile, address, at least one emergency contact and bank details are needed to submit; gender and PAN optional | `checklist()` in `app/services/onboarding.py` |
+| Document types | PAN card, Address proof, Education certificate, Photo, Previous employment letter; all optional until HR marks them required | Onboarding settings |
+| Document verification | HR only (Super Admin and HR Admin); every uploaded file must be verified or rejected before activation; rejection needs a reason | `app/services/onboarding.py` |
+| Activation | Only after the new hire submits; every required document verified | `activate()` |
+| Reminder | One email, 2 days before joining by default, only if onboarding isn't finished; changeable from 30 days before to 60 days after | Onboarding settings |
+| HR flag | HR can ask an active employee to complete onboarding again; they get an email and are limited to onboarding screens until HR verifies | Profile, "Ask to complete onboarding" |
+| Employee uploads | Employees upload their own documents during onboarding only; afterwards only HR uploads | `app/services/onboarding.py` |
+| Bank details | Account number (9 to 18 digits, encrypted, masked), IFSC (checked for format), bank name; editable by HR, or by the employee during onboarding | `app/schemas/employees.py` |
+| Nobody reviews themselves | HR can't verify, send back, activate or flag their own onboarding | `app/services/onboarding.py` |
+
 ## Open
 
 | Topic | Needed by |
 | --- | --- |
 | Payroll reviewer and approver (no role has payroll access until decided) | Phase 8 |
 | Whether Super Admin may see salaries | Phase 8 |
-| Mandatory documents and their verifiers | Phase 3 |
-| Whether Aadhaar is collected, and on what legal basis | Phase 3 |
-| Whether employees may upload their own documents (now HR-only) | Phase 3 |
-| Reminder offset value | Phase 3 |
+| Whether Aadhaar is collected, and on what legal basis | Before go-live |
 | Payslip access after exit; record retention period | Phase 4 |
 | Check-out on office network too? Office locations and static IPs; VPN allowed? | Phase 5 |
 | Shifts, grace period, breaks, weekly offs, holidays; WFH/travel attendance types | Phase 5 |

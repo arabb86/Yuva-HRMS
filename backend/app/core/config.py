@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     file_storage_dir: str = "./storage"
     max_upload_mb: int = 10
 
+    # --- Background jobs ----------------------------------------------------
+    # Runs the onboarding reminder check inside the API process every RUN_JOBS_EVERY_MINUTES.
+    # Turn off when a separate scheduler runs `python -m app.jobs` instead.
+    run_scheduler: bool = True
+    run_jobs_every_minutes: int = 60
+    # Office time zone as minutes from UTC (India: +330). Used to decide what "today" is.
+    org_utc_offset_minutes: int = 330
+
     # --- First Super Admin (used only by the seed command) ---------------
     seed_superadmin_name: str = "System Administrator"
     seed_superadmin_email: str = "admin@example.com"

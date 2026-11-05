@@ -108,6 +108,11 @@ class Employee(UUIDPk, Timestamps, Base):
     # Encrypted at rest; only a masked form is ever listed (see app/core/crypto.py).
     pan_encrypted: Mapped[str | None] = mapped_column(Text)
 
+    # Bank details for payroll. The account number is encrypted like PAN.
+    bank_account_encrypted: Mapped[str | None] = mapped_column(Text)
+    bank_ifsc: Mapped[str | None] = mapped_column(String(11))
+    bank_name: Mapped[str | None] = mapped_column(String(120))
+
     # Employment
     employment_type: Mapped[EmploymentType | None] = mapped_column(Enum(EmploymentType, name="employment_type"))
     date_of_joining: Mapped[date | None] = mapped_column(Date)
@@ -122,6 +127,13 @@ class Employee(UUIDPk, Timestamps, Base):
     employment_status: Mapped[EmploymentStatus] = mapped_column(
         Enum(EmploymentStatus, name="employment_status"), nullable=False, default=EmploymentStatus.active
     )
+
+    # Onboarding progress (Phase 3)
+    onboarding_note: Mapped[str | None] = mapped_column(Text)  # HR's latest "please fix" comment
+    onboarding_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped["User"] = relationship(back_populates="employee", uselist=False)  # noqa: F821
     department: Mapped[Department | None] = relationship(lazy="joined")
@@ -154,6 +166,26 @@ class DocumentCategory(str, enum.Enum):
     other = "other"
 
 
+class DocumentType(UUIDPk, Timestamps, Base):
+    """A kind of document collected at onboarding (e.g. PAN card). HR decides which are mandatory."""
+
+    __tablename__ = "document_types"
+    __table_args__ = (Index("uq_document_types_name_ci", text("lower(name)"), unique=True),)
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(300))
+    category: Mapped[DocumentCategory] = mapped_column(Enum(DocumentCategory, name="document_category"), nullable=False)
+    is_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ReviewStatus(str, enum.Enum):
+    pending = "pending"
+    verified = "verified"
+    rejected = "rejected"
+
+
 class EmployeeDocument(UUIDPk, Base):
     """A file attached to an employee. The bytes live in file storage, never in the database."""
 
@@ -170,6 +202,17 @@ class EmployeeDocument(UUIDPk, Base):
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Onboarding documents are tied to a type and reviewed by HR. HR's own uploads have no review.
+    document_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("document_types.id", ondelete="RESTRICT"), index=True
+    )
+    review_status: Mapped[ReviewStatus | None] = mapped_column(Enum(ReviewStatus, name="review_status"))
+    review_note: Mapped[str | None] = mapped_column(String(500))
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    document_type: Mapped[DocumentType | None] = relationship(lazy="joined")
+
 
 def format_employee_code(number: int, prefix: str, digits: int) -> str:
     """YIS + zero-padded number. Past 9999 the number simply grows (YIS10000)."""
@@ -180,6 +223,7 @@ __all__ = [
     "Department",
     "Designation",
     "DocumentCategory",
+    "DocumentType",
     "EmergencyContact",
     "Employee",
     "EmployeeDocument",
@@ -188,6 +232,7 @@ __all__ = [
     "Gender",
     "Location",
     "OnboardingStatus",
+    "ReviewStatus",
     "employee_number_seq",
     "format_employee_code",
 ]

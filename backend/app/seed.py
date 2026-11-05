@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.permissions import PERMISSIONS, ROLES
-from app.models import Permission, Role, User
+from app.models import DocumentCategory, DocumentType, Permission, Role, User
 from app.schemas.admin import UserCreateIn
 from app.services import users as user_service
 from app.services.email import deliver
@@ -41,6 +41,25 @@ def sync_roles(db: Session) -> None:
     db.commit()
 
 
+# Starting list, all optional. HR marks the ones it needs as mandatory in Onboarding settings.
+DEFAULT_DOCUMENT_TYPES = [
+    ("PAN card", "A clear copy of your PAN card.", DocumentCategory.id_proof),
+    ("Address proof", "A utility bill, rental agreement or passport page showing your current address.", DocumentCategory.address_proof),
+    ("Education certificate", "Your highest degree or diploma certificate.", DocumentCategory.education),
+    ("Photo", "A recent passport-size photo.", DocumentCategory.photo),
+    ("Previous employment letter", "Relieving or experience letter from your last employer, if any.", DocumentCategory.experience),
+]
+
+
+def ensure_document_types(db: Session) -> None:
+    if db.scalar(select(DocumentType.id).limit(1)) is not None:
+        return
+    for i, (name, description, category) in enumerate(DEFAULT_DOCUMENT_TYPES):
+        db.add(DocumentType(name=name, description=description, category=category, position=i))
+    db.commit()
+    print(f"Added {len(DEFAULT_DOCUMENT_TYPES)} default onboarding document types.")
+
+
 def ensure_super_admin(db: Session) -> None:
     s = get_settings()
     has_admin = db.scalar(select(User.id).join(User.roles).where(Role.code == "super_admin").limit(1))
@@ -62,6 +81,7 @@ def main() -> int:
     with SessionLocal() as db:
         sync_roles(db)
         print(f"Synced {len(PERMISSIONS)} permissions and {len(ROLES)} roles.")
+        ensure_document_types(db)
         ensure_super_admin(db)
     return 0
 

@@ -1,4 +1,4 @@
-import type { DocumentCategory, EmploymentType, Gender } from '@/api/types'
+import type { DocumentCategory, EmploymentType, Gender, OnboardingStatus } from '@/api/types'
 
 export const EMPLOYMENT_TYPES: Record<EmploymentType, string> = {
   full_time: 'Full-time',
@@ -35,4 +35,12 @@ export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
   return `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+export const ONBOARDING_STATUS: Record<OnboardingStatus, { label: string; tone: 'neutral' | 'brand' | 'attention' | 'good' | 'bad' }> = {
+  invited: { label: 'Invited', tone: 'neutral' },
+  in_progress: { label: 'In progress', tone: 'brand' },
+  submitted: { label: 'Ready for review', tone: 'attention' },
+  returned: { label: 'Sent back', tone: 'bad' },
+  active: { label: 'Complete', tone: 'good' },
 }

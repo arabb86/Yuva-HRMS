@@ -24,7 +24,7 @@ def _org(client, h, kind, name):
 
 def _employee(client, h, name, **extra):
     body = {"full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
-            "date_of_joining": "2026-11-02", "employment_type": "full_time", **extra}
+            "date_of_joining": "2026-11-02", "employment_type": "full_time", "skip_onboarding": True, **extra}
     r = client.post("/api/v1/employees", headers=h, json=body)
     assert r.status_code == 201, r.text
     return r.json()

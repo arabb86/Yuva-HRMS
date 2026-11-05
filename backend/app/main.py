@@ -1,10 +1,11 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api.v1 import admin, auth, employees
+from app.api.v1 import admin, auth, employees, onboarding
 from app.core.config import get_settings
 from app.core.db import engine
 from app.core.errors import register_error_handlers
@@ -12,9 +13,22 @@ from app.core.errors import register_error_handlers
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    stop = None
+    if get_settings().run_scheduler:
+        from app.jobs import start_background_scheduler
+
+        stop = start_background_scheduler()
+    yield
+    if stop is not None:
+        stop.set()
+
+
 def create_app() -> FastAPI:
     s = get_settings()
     app = FastAPI(
+        lifespan=lifespan,
         title=f"{s.app_name} API",
         version="0.1.0",
         docs_url=None if s.is_production else "/api/docs",
@@ -40,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(auth.me_router, prefix="/api/v1")
     app.include_router(admin.router, prefix="/api/v1")
+    app.include_router(onboarding.router, prefix="/api/v1")
     app.include_router(employees.router, prefix="/api/v1")
 
     @app.get("/api/health", tags=["health"])

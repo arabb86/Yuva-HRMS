@@ -103,15 +103,8 @@ def create_user(
                        {"personal_email": f"Already used by {duplicate.employee_code}."})
     roles = _resolve_roles(db, data.roles, actor)
     code = next_employee_code(db)
-    employee = Employee(
-        employee_code=code,
-        full_name=data.full_name,
-        personal_email=email,
-        mobile=data.mobile,
-        onboarding_status=OnboardingStatus.active,
-        employment_status=EmploymentStatus.active,
-        **(employee_fields or {}),
-    )
+    fields = {"onboarding_status": OnboardingStatus.active, "employment_status": EmploymentStatus.active, **(employee_fields or {})}
+    employee = Employee(employee_code=code, full_name=data.full_name, personal_email=email, mobile=data.mobile, **fields)
     db.add(employee)
     db.flush()
     user = User(employee_id=employee.id, username=code, password_hash="!", token_version=0, roles=roles)

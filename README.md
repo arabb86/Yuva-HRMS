@@ -2,14 +2,18 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 2 (Employee database) complete.**
+**Status: Phase 3 (Onboarding) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
 - Phase 2: departments, designations and work locations; full employee records with reporting managers;
   My profile, My team and the HR directory; documents; encrypted PAN; change history per employee.
+- Phase 3: new-hire onboarding. HR adds a new hire, who gets an invite, sets their password and completes a
+  step-by-step form (personal details, address, emergency contact, bank details, documents), then submits.
+  HR verifies each document and either activates them or sends it back with a note. One reminder email at a
+  configurable offset from the joining date; HR can also ask any employee to complete onboarding again.
 
-Later modules (onboarding, offboarding, attendance, leave, timesheets, payroll, training) arrive in
+Later modules (offboarding, attendance, leave, timesheets, payroll, training) arrive in
 phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
 
 ## Layout
@@ -88,8 +92,17 @@ CI (`.github/workflows/ci.yml`) runs both on every push and pull request.
 | Documents | View, upload, remove | — | View own |
 | Change history | Yes | — | — |
 
+Until HR completes their onboarding, a new hire can use only the onboarding screens; the server refuses
+everything else.
+
 People outside someone's scope get "not found", so employee IDs can't be probed. Revealing a full PAN
 and downloading a document are recorded in the change history.
+
+## Background jobs
+
+The onboarding reminder runs inside the API every hour by default (`RUN_SCHEDULER=true`). On a host that
+scales to zero (such as Cloud Run), set `RUN_SCHEDULER=false` and call `python -m app.jobs` from a scheduler
+(Cloud Scheduler or cron) instead. Running it more than once is safe: each person gets one reminder.
 
 ## Security model (Phase 1)
 
@@ -106,7 +119,7 @@ All thresholds are environment settings (`backend/.env.example`), not confirmed 
 ## Production checklist (before go-live, Phase 11)
 
 - Set `ENVIRONMENT=production`, a random `JWT_SECRET` (32+ chars), `COOKIE_SECURE=true`, `EMAIL_BACKEND=smtp`.
-- Set a real `FIELD_ENCRYPTION_KEY` and back it up with the database (without it, stored PANs can't be read).
+- Set a real `FIELD_ENCRYPTION_KEY` and back it up with the database (without it, stored PANs and bank account numbers can't be read).
 - Move document storage to cloud object storage (Google Cloud Storage) and include it in backups.
 - Serve the web app and `/api` from the same domain over HTTPS.
 - Set `FORWARDED_ALLOW_IPS` to the load balancer's address only.

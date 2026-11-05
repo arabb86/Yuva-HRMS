@@ -16,7 +16,7 @@ from app.core.security import (
     sha256,
     verify_password,
 )
-from app.models import EmploymentStatus, PasswordResetToken, RefreshToken, User
+from app.models import EmploymentStatus, OnboardingStatus, PasswordResetToken, RefreshToken, User
 from app.services import audit
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
@@ -199,6 +199,8 @@ def _set_new_password(db: Session, user: User, new_password: str) -> None:
     user.locked_until = None
     user.token_version += 1
     revoke_all_refresh_tokens(db, user.id)
+    if user.employee.onboarding_status == OnboardingStatus.invited:
+        user.employee.onboarding_status = OnboardingStatus.in_progress
 
 
 def change_password(db: Session, user: User, current_password: str, new_password: str, meta: RequestMeta) -> IssuedTokens:

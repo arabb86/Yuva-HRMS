@@ -73,9 +73,42 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             f"The link expires in {ctx['expires_minutes']} minutes and works once.</p>"
             "<p>If you did not ask for this, you can ignore this email.</p>"
         )
+    elif template in ONBOARDING_EMAILS:
+        subject, paragraphs = ONBOARDING_EMAILS[template](ctx, s)
+        link = ctx.get("link") or f"{s.frontend_url}/login"
+        text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
+        html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + (
+            f"<p><a href=\"{escape(link)}\">Sign in to {escape(s.app_name)}</a></p>"
+        )
     else:
         raise ValueError(f"unknown email template {template}")
     return subject, text, html
+
+
+ONBOARDING_EMAILS = {
+    "onboarding_reminder": lambda c, s: (
+        f"Reminder: complete your {s.app_name} onboarding",
+        [f"Your joining date is {c['joining']}. Your onboarding isn't finished yet.",
+         "Sign in with your Employee ID to add your details and documents, then submit them for HR to review.",
+         f"Employee ID: {c['employee_code']}",
+         "If your temporary password has expired, ask HR to send you a new invite."],
+    ),
+    "onboarding_returned": lambda c, s: (
+        f"Changes needed in your {s.app_name} onboarding",
+        ["HR has reviewed your onboarding and needs a few changes.", f"HR’s note: {c['note']}",
+         "Sign in, make the changes and submit again."],
+    ),
+    "onboarding_flagged": lambda c, s: (
+        f"Please complete your {s.app_name} onboarding",
+        ["HR has asked you to complete or update your onboarding details.", *( [f"HR’s note: {c['note']}"] if c.get("note") else []),
+         "Sign in with your Employee ID to finish it. Until you do, only the onboarding screens are available."],
+    ),
+    "onboarding_completed": lambda c, s: (
+        f"Welcome to {s.organization_name}",
+        ["HR has verified your onboarding. Your account is now fully active.",
+         "Sign in to see your profile and everything else available to you."],
+    ),
+}
 
 
 def queue_email(

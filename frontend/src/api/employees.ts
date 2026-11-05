@@ -47,6 +47,7 @@ export type EmployeeCreate = {
   designation_id?: string | null
   location_id?: string | null
   manager_id?: string | null
+  skip_onboarding?: boolean
 }
 export const createEmployee = (body: EmployeeCreate) => api<EmployeeDetail>('/employees', { method: 'POST', body })
 
@@ -59,6 +60,8 @@ export const updateMyProfile = (body: Record<string, unknown>) => api<EmployeeDe
 export const setEmergencyContacts = (id: string, contacts: EmergencyContact[]) =>
   api<EmployeeDetail>(`/employees/${id}/emergency-contacts`, { method: 'PUT', body: { contacts } })
 export const revealPan = (id: string) => api<{ pan: string | null }>(`/employees/${id}/pan/reveal`, { method: 'POST' })
+export const revealBankAccount = (id: string) =>
+  api<{ account_number: string | null }>(`/employees/${id}/bank-account/reveal`, { method: 'POST' })
 export const getHistory = (id: string, page = 1) => api<Page<HistoryItem>>(`/employees/${id}/history`, { query: { page } })
 
 /* Documents */

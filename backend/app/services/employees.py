@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core import storage
 from app.core.config import get_settings
-from app.core.crypto import decrypt, encrypt, mask_pan
+from app.core.crypto import decrypt, encrypt, mask_account, mask_pan
 from app.core.errors import AppError, bad_request, conflict, not_found
 from app.models import (
     AuditLog,
@@ -31,6 +31,8 @@ from app.models import (
     EmployeeDocument,
     EmploymentStatus,
     Location,
+    OnboardingStatus,
+    ReviewStatus,
     User,
 )
 from app.schemas.admin import UserCreateIn
@@ -85,7 +87,13 @@ FIELD_LABELS = {
     "location_id": "Work location",
     "manager_id": "Reporting manager",
     "emergency_contacts": "Emergency contacts",
+    "bank_account_number": "Bank account number",
+    "bank_ifsc": "IFSC",
+    "bank_name": "Bank name",
 }
+
+# Fields stored encrypted: form field -> (column, masking function)
+ENCRYPTED = {"pan": ("pan_encrypted", mask_pan), "bank_account_number": ("bank_account_encrypted", mask_account)}
 
 
 # ---------------------------------------------------------------- organisation lists
@@ -191,6 +199,8 @@ def viewer_caps(viewer: User, emp: Employee, rel: str) -> Viewer:
         can_view_documents=rel == "hr" or is_self,
         can_manage_documents=hr_write,
         can_view_history=rel == "hr",
+        can_reveal_bank=rel == "hr" or is_self,
+        can_manage_onboarding=rel == "hr" and "onboarding.manage" in perms and not is_self,
     )
 
 
@@ -244,6 +254,9 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
             state=emp.state, postal_code=emp.postal_code, country=emp.country,
         ) if private else None,
         pan_masked=mask_pan(decrypt(emp.pan_encrypted)) if private else None,
+        bank_account_masked=mask_account(decrypt(emp.bank_account_encrypted)) if private else None,
+        bank_ifsc=emp.bank_ifsc if private else None,
+        bank_name=emp.bank_name if private else None,
         emergency_contacts=[
             EmergencyContactOut(name=c.name, relationship=c.relationship_, phone=c.phone) for c in emp.emergency_contacts
         ] if private else None,
@@ -337,8 +350,8 @@ def _display(db: Session, field: str, value) -> str | None:
     if field == "manager_id":
         m = db.get(Employee, value)
         return f"{m.full_name} ({m.employee_code})" if m else str(value)
-    if field == "pan":
-        return mask_pan(value)
+    if field in ENCRYPTED:
+        return ENCRYPTED[field][1](value)
     if hasattr(value, "value"):
         return str(value.value).replace("_", " ")
     if isinstance(value, date):
@@ -361,7 +374,10 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
         "designation_id": data.designation_id,
         "location_id": data.location_id,
         "manager_id": data.manager_id,
+        "onboarding_status": OnboardingStatus.active if data.skip_onboarding else OnboardingStatus.invited,
     }
+    if data.skip_onboarding:
+        fields["onboarding_completed_at"] = datetime.now(timezone.utc)
     user, outgoing, _ = user_service.create_user(
         db,
         UserCreateIn(full_name=data.full_name, personal_email=data.personal_email, mobile=data.mobile, roles=["employee"]),
@@ -369,7 +385,7 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     )
     emp = user.employee
     audit.record(db, "employee.created", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
-                 details={"employee_id": emp.employee_code})
+                 details={"employee_id": emp.employee_code, "onboarding": not data.skip_onboarding})
     db.commit()
     return emp, outgoing
 
@@ -377,11 +393,12 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
 def _apply(db: Session, emp: Employee, values: dict) -> list[ChangeOut]:
     changes: list[ChangeOut] = []
     for field, new in values.items():
-        if field == "pan":
-            old_plain = decrypt(emp.pan_encrypted)
+        if field in ENCRYPTED:
+            column, mask = ENCRYPTED[field]
+            old_plain = decrypt(getattr(emp, column))
             if old_plain != new:
-                changes.append(ChangeOut(field=FIELD_LABELS[field], before=mask_pan(old_plain), after=mask_pan(new)))
-                emp.pan_encrypted = encrypt(new) if new else None
+                changes.append(ChangeOut(field=FIELD_LABELS[field], before=mask(old_plain), after=mask(new)))
+                setattr(emp, column, encrypt(new) if new else None)
             continue
         old = getattr(emp, field)
         if field in ("personal_email", "work_email") and new:
@@ -461,6 +478,15 @@ def reveal_pan(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> st
     return pan
 
 
+def reveal_bank_account(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> str | None:
+    number = decrypt(emp.bank_account_encrypted)
+    if number:
+        audit.record(db, "employee.bank_account.viewed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code})
+        db.commit()
+    return number
+
+
 # ---------------------------------------------------------------- documents
 
 _SIGNATURES = (
@@ -491,15 +517,21 @@ def list_documents(db: Session, emp: Employee) -> list[DocumentOut]:
         .where(EmployeeDocument.employee_id == emp.id, EmployeeDocument.deleted_at.is_(None))
         .order_by(EmployeeDocument.uploaded_at.desc())
     ).all()
-    return [
-        DocumentOut(id=d.id, category=d.category, title=d.title, original_filename=d.original_filename,
-                    content_type=d.content_type, size_bytes=d.size_bytes, uploaded_at=d.uploaded_at, uploaded_by=name)
-        for d, name in rows
-    ]
+    return [document_out(d, name) for d, name in rows]
+
+
+def document_out(d: EmployeeDocument, uploaded_by: str | None) -> DocumentOut:
+    return DocumentOut(
+        id=d.id, category=d.category, title=d.title, original_filename=d.original_filename, content_type=d.content_type,
+        size_bytes=d.size_bytes, uploaded_at=d.uploaded_at, uploaded_by=uploaded_by,
+        document_type=_ref(d.document_type), review_status=d.review_status.value if d.review_status else None,
+        review_note=d.review_note, reviewed_at=d.reviewed_at,
+    )
 
 
 def upload_document(db: Session, emp: Employee, *, data: bytes, filename: str | None, category: DocumentCategory,
-                    title: str | None, actor: User, meta: RequestMeta) -> EmployeeDocument:
+                    title: str | None, actor: User, meta: RequestMeta, document_type_id: uuid.UUID | None = None,
+                    review_status: ReviewStatus | None = None) -> EmployeeDocument:
     limit = get_settings().max_upload_mb * 1024 * 1024
     if len(data) == 0:
         raise bad_request("empty_file", "The file is empty.", {"file": "Choose a file that isn’t empty."})
@@ -513,7 +545,8 @@ def upload_document(db: Session, emp: Employee, *, data: bytes, filename: str | 
     clean_title = " ".join((title or "").split())[:150] or PurePath(clean_name).stem[:150]
     key = storage.save(data, f"employees/{emp.id}", ext)
     doc = EmployeeDocument(employee_id=emp.id, category=category, title=clean_title, original_filename=clean_name,
-                           content_type=ctype, size_bytes=len(data), storage_key=key, uploaded_by_id=actor.id)
+                           content_type=ctype, size_bytes=len(data), storage_key=key, uploaded_by_id=actor.id,
+                           document_type_id=document_type_id, review_status=review_status)
     db.add(doc)
     db.flush()
     audit.record(db, "employee.document.uploaded", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
@@ -555,6 +588,14 @@ def download_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User
 _HISTORY_NOTES = {
     "employee.created": "Record created",
     "employee.pan.viewed": "PAN revealed",
+    "employee.bank_account.viewed": "Bank account number revealed",
+    "onboarding.submitted": "Onboarding submitted",
+    "onboarding.returned": "Onboarding sent back for changes",
+    "onboarding.completed": "Onboarding verified and completed",
+    "onboarding.flagged": "Asked to complete onboarding",
+    "onboarding.reminder.sent": "Onboarding reminder emailed",
+    "onboarding.document.verified": "Document verified",
+    "onboarding.document.rejected": "Document rejected",
     "employee.document.uploaded": "Document uploaded",
     "employee.document.removed": "Document removed",
     "employee.document.downloaded": "Document downloaded",
@@ -577,6 +618,8 @@ def history(db: Session, emp: Employee, page: int, page_size: int) -> tuple[list
             note = f"{note}: {a.details['title']}"
         if a.details.get("self_service"):
             note = "Updated by the employee"
+        if a.details.get("note") and a.action.startswith("onboarding."):
+            note = f"{note}: “{a.details['note']}”"
         items.append(HistoryItem(
             id=a.id, occurred_at=a.occurred_at, action=a.action, actor_employee_id=code, actor_name=name,
             changes=[ChangeOut(**c) for c in a.details.get("changes", []) if isinstance(c, dict)], note=note,

@@ -126,6 +126,8 @@ export type Viewer = {
   can_view_documents: boolean
   can_manage_documents: boolean
   can_view_history: boolean
+  can_reveal_bank: boolean
+  can_manage_onboarding: boolean
 }
 
 export type EmergencyContact = { name: string; relationship: string; phone: string }
@@ -138,6 +140,9 @@ export type EmployeeDetail = EmployeeListItem & {
   gender: Gender | null
   address: Address | null
   pan_masked: string | null
+  bank_account_masked: string | null
+  bank_ifsc: string | null
+  bank_name: string | null
   emergency_contacts: EmergencyContact[] | null
   viewer: Viewer
 }
@@ -151,6 +156,10 @@ export type EmployeeDocument = {
   size_bytes: number
   uploaded_at: string
   uploaded_by: string | null
+  document_type: Ref | null
+  review_status: 'pending' | 'verified' | 'rejected' | null
+  review_note: string | null
+  reviewed_at: string | null
 }
 
 export type HistoryItem = {
@@ -162,3 +171,59 @@ export type HistoryItem = {
   changes: { field: string; before: string | null; after: string | null }[]
   note: string | null
 }
+
+/* ---------------- Phase 3: onboarding ---------------- */
+
+export type DocumentType = {
+  id: string
+  name: string
+  description: string | null
+  category: DocumentCategory
+  is_mandatory: boolean
+  is_active: boolean
+}
+
+export type ChecklistItem = {
+  key: 'personal' | 'contact' | 'address' | 'emergency' | 'bank' | 'documents'
+  label: string
+  done: boolean
+  missing: string[]
+}
+
+export type DocumentRequirement = {
+  type: DocumentType
+  status: 'missing' | 'pending' | 'verified' | 'rejected'
+  documents: EmployeeDocument[]
+}
+
+export type OnboardingView = {
+  status: OnboardingStatus
+  editable: boolean
+  note: string | null
+  submitted_at: string | null
+  completed_at: string | null
+  flagged_at: string | null
+  reminder_sent_at: string | null
+  reminder_due_on: string | null
+  checklist: ChecklistItem[]
+  requirements: DocumentRequirement[]
+  progress_done: number
+  progress_total: number
+  can_submit: boolean
+  submit_blockers: string[]
+  can_activate: boolean
+  activate_blockers: string[]
+  employee: EmployeeDetail
+}
+
+export type OnboardingListItem = EmployeeListItem & {
+  onboarding_status: OnboardingStatus
+  progress_done: number
+  progress_total: number
+  submitted_at: string | null
+  reminder_sent_at: string | null
+  pending_documents: number
+  overdue: boolean
+}
+
+export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; returned: number; overdue: number }

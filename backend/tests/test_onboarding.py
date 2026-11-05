@@ -1,0 +1,240 @@
+"""Phase 3: onboarding from HR adding a new hire to the employee being verified and active."""
+
+from datetime import date, timedelta
+
+from sqlalchemy import select
+
+from app.core.db import SessionLocal
+from app.models import AuditLog, Employee
+from app.seed import ensure_document_types
+from app.services import email as email_service
+from app.services import onboarding as onboarding_service
+from tests.conftest import auth, login, make_user
+
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+NEW_PW = "Fresh-start-2026x"
+
+
+def _hr(client):
+    code, _, _ = make_user(["hr_admin"], "Hema Rao", "hema@example.com")
+    return auth(login(client, code)["access_token"])
+
+
+def _temp_password_for(code: str) -> str:
+    for msg in reversed(email_service.OUTBOX):
+        body = msg.get_body(("plain",)).get_content()
+        if f"(username): {code}" in body:
+            return body.split("Temporary password: ")[1].split("\n")[0]
+    raise AssertionError(f"no invite for {code}")
+
+
+def _new_hire(client, h, name="Neha Joshi", joining=None):
+    r = client.post("/api/v1/employees", headers=h, json={
+        "full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
+        "date_of_joining": (joining or date.today() + timedelta(days=10)).isoformat(), "employment_type": "full_time"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _sign_in_first_time(client, emp):
+    temp = _temp_password_for(emp["employee_id"])
+    t = auth(login(client, emp["employee_id"], temp)["access_token"])
+    r = client.post("/api/v1/auth/change-password", headers=t, json={"current_password": temp, "new_password": NEW_PW})
+    assert r.status_code == 200, r.text
+    return auth(r.json()["access_token"])
+
+
+def _fill_everything(client, eh):
+    r = client.patch("/api/v1/onboarding/me", headers=eh, json={
+        "date_of_birth": "1998-07-21", "gender": "female", "pan": "abcde1234f", "mobile": "98765 43210",
+        "address_line1": "12 MG Road", "city": "Bengaluru", "state": "Karnataka", "postal_code": "560001",
+        "bank_account_number": "1234 5678 9012", "bank_ifsc": "hdfc0001234", "bank_name": "HDFC Bank"})
+    assert r.status_code == 200, r.text
+    r = client.put("/api/v1/onboarding/me/emergency-contacts", headers=eh,
+                   json={"contacts": [{"name": "Ravi Joshi", "relationship": "Father", "phone": "9000000001"}]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _types(client, h):
+    with SessionLocal() as db:
+        ensure_document_types(db)
+    return {t["name"]: t["id"] for t in client.get("/api/v1/document-types", headers=h).json()}
+
+
+# ---------------------------------------------------------------- the whole journey
+
+def test_new_hire_completes_onboarding_and_hr_activates(client):
+    h = _hr(client)
+    types = _types(client, h)
+    client.patch(f"/api/v1/document-types/{types['PAN card']}", headers=h, json={"is_mandatory": True})
+    emp = _new_hire(client, h)
+    assert emp["onboarding_status"] == "invited"
+
+    eh = _sign_in_first_time(client, emp)
+    view = client.get("/api/v1/onboarding/me", headers=eh).json()
+    assert view["status"] == "in_progress" and view["editable"] is True and view["can_submit"] is False
+    assert view["progress_done"] == 0 and view["progress_total"] == 6
+
+    # Everything outside onboarding is closed until HR activates them.
+    blocked = client.get("/api/v1/me/profile", headers=eh)
+    assert blocked.status_code == 403 and blocked.json()["code"] == "onboarding_incomplete"
+    assert client.get("/api/v1/me", headers=eh).json()["onboarding_status"] == "in_progress"
+
+    view = _fill_everything(client, eh)
+    assert view["employee"]["bank_account_masked"] == "XXXXXXXX9012" and view["employee"]["bank_ifsc"] == "HDFC0001234"
+    early = client.post("/api/v1/onboarding/me/submit", headers=eh)
+    assert early.status_code == 400 and "PAN card" in early.json()["details"]["onboarding"]
+
+    up = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["PAN card"]},
+                     files={"file": ("pan.pdf", PDF, "application/pdf")})
+    assert up.status_code == 201, up.text
+    pan_req = next(r for r in up.json()["requirements"] if r["type"]["name"] == "PAN card")
+    assert pan_req["status"] == "pending"
+    assert up.json()["can_submit"] is True
+
+    sub = client.post("/api/v1/onboarding/me/submit", headers=eh)
+    assert sub.status_code == 200 and sub.json()["status"] == "submitted" and sub.json()["editable"] is False
+    assert client.patch("/api/v1/onboarding/me", headers=eh, json={"city": "Mysuru"}).status_code == 409
+
+    # HR sees it waiting, can't activate until the document is reviewed.
+    listed = client.get("/api/v1/onboarding", headers=h, params={"status": "submitted"}).json()
+    assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] == 1
+    assert client.get("/api/v1/onboarding/summary", headers=h).json()["submitted"] == 1
+    no = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert no.status_code == 400 and "Review 1 uploaded document" in no.json()["details"]["onboarding"]
+
+    doc_id = pan_req["documents"][0]["id"]
+    ok = client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h, json={"status": "verified"})
+    assert ok.json()["can_activate"] is True
+    done = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert done.status_code == 200 and done.json()["status"] == "active"
+    assert any(m["Subject"].startswith("Welcome to") and m["To"] == "neha@example.com" for m in email_service.OUTBOX)
+
+    # Now a normal employee: full self-service, but onboarding fields are HR-only again.
+    eh = auth(login(client, emp["employee_id"], NEW_PW)["access_token"])
+    assert client.get("/api/v1/me/profile", headers=eh).status_code == 200
+    assert client.patch("/api/v1/onboarding/me", headers=eh, json={"city": "Mysuru"}).status_code == 409
+    hist = client.get(f"/api/v1/employees/{emp['id']}/history", headers=h).json()["items"]
+    assert {"onboarding.submitted", "onboarding.document.verified", "onboarding.completed"} <= {i["action"] for i in hist}
+
+
+def test_hr_returns_with_note_and_rejected_documents_must_be_replaced(client):
+    h = _hr(client)
+    types = _types(client, h)
+    client.patch(f"/api/v1/document-types/{types['Photo']}", headers=h, json={"is_mandatory": True})
+    emp = _new_hire(client, h)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    v = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["Photo"]},
+                    files={"file": ("me.pdf", PDF, "application/pdf")}).json()
+    doc_id = next(r for r in v["requirements"] if r["type"]["name"] == "Photo")["documents"][0]["id"]
+    client.post("/api/v1/onboarding/me/submit", headers=eh)
+
+    no_note = client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h, json={"status": "rejected"})
+    assert no_note.status_code == 400 and "note" in no_note.json()["details"]
+    client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h,
+                json={"status": "rejected", "note": "Photo is blurry"})
+    ret = client.post(f"/api/v1/onboarding/{emp['id']}/return", headers=h, json={"note": "Please upload a clearer photo."})
+    assert ret.json()["status"] == "returned"
+    assert any("clearer photo" in m.get_body(("plain",)).get_content() for m in email_service.OUTBOX)
+
+    mine = client.get("/api/v1/onboarding/me", headers=eh).json()
+    assert mine["editable"] and mine["note"] == "Please upload a clearer photo."
+    photo = next(r for r in mine["requirements"] if r["type"]["name"] == "Photo")
+    assert photo["status"] == "rejected" and photo["documents"][0]["review_note"] == "Photo is blurry"
+    assert mine["can_submit"] is False  # a rejected mandatory document counts as missing
+    client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["Photo"]},
+                files={"file": ("clear.pdf", PDF, "application/pdf")})
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).json()["status"] == "submitted"
+
+
+# ---------------------------------------------------------------- access rules
+
+def test_onboarding_endpoints_are_scoped(client):
+    h = _hr(client)
+    _types(client, h)
+    emp = _new_hire(client, h)
+    eh = _sign_in_first_time(client, emp)
+    other = _new_hire(client, h, "Vikram Rao")
+
+    staff_code, _, _ = make_user(["employee"], "Plain Staff")
+    sh = auth(login(client, staff_code)["access_token"])
+    assert client.get("/api/v1/onboarding", headers=sh).status_code == 403
+    assert client.get(f"/api/v1/onboarding/{emp['id']}", headers=eh).status_code == 403
+    assert client.get(f"/api/v1/onboarding/{other['id']}", headers=sh).status_code == 403
+    assert client.post(f"/api/v1/onboarding/{other['id']}/activate", headers=eh).status_code == 403
+    assert client.post("/api/v1/document-types", headers=eh, json={"name": "Hacked"}).status_code == 403
+    # A new hire can't sign in to onboarding until they set their own password.
+    temp_only = auth(login(client, other["employee_id"], _temp_password_for(other["employee_id"]))["access_token"])
+    assert client.get("/api/v1/onboarding/me", headers=temp_only).json()["code"] == "password_change_required"
+
+
+def test_existing_staff_skip_onboarding_and_hr_can_flag_them(client):
+    h = _hr(client)
+    _types(client, h)
+    r = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Old Timer", "personal_email": "old@example.com", "date_of_joining": "2019-04-01",
+        "employment_type": "full_time", "skip_onboarding": True})
+    emp = r.json()
+    assert emp["onboarding_status"] == "active"
+    eh = _sign_in_first_time(client, emp)
+    assert client.get("/api/v1/me/profile", headers=eh).status_code == 200
+
+    flagged = client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={"note": "Please add your bank details."})
+    assert flagged.status_code == 200 and flagged.json()["status"] == "in_progress" and flagged.json()["flagged_at"]
+    assert any(m["Subject"].startswith("Please complete") for m in email_service.OUTBOX)
+    assert client.get("/api/v1/me/profile", headers=eh).json()["code"] == "onboarding_incomplete"
+    assert client.get("/api/v1/onboarding/me", headers=eh).json()["note"] == "Please add your bank details."
+    again = client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={})
+    assert again.status_code == 409
+
+
+def test_hr_cannot_review_their_own_onboarding(client):
+    h = _hr(client)
+    me = client.get("/api/v1/me", headers=h).json()
+    with SessionLocal() as db:
+        emp_id = db.scalar(select(Employee.id).where(Employee.employee_code == me["employee_id"]))
+    assert client.post(f"/api/v1/onboarding/{emp_id}/flag", headers=h, json={}).status_code == 403
+
+
+# ---------------------------------------------------------------- the single reminder
+
+def test_one_reminder_at_the_configured_offset(client):
+    h = _hr(client)
+    _types(client, h)
+    assert client.get("/api/v1/onboarding/settings", headers=h).json() == {"reminder_offset_days": -2}
+    assert client.put("/api/v1/onboarding/settings", headers=h, json={"reminder_offset_days": 99}).status_code == 422
+    client.put("/api/v1/onboarding/settings", headers=h, json={"reminder_offset_days": -3})
+
+    today = onboarding_service.org_today()
+    due = _new_hire(client, h, "Due Soon", joining=today + timedelta(days=3))       # joining - 3 == today
+    later = _new_hire(client, h, "Much Later", joining=today + timedelta(days=20))  # not yet
+    email_service.OUTBOX.clear()
+
+    with SessionLocal() as db:
+        sent = onboarding_service.send_due_reminders(db, today)
+    assert [e.message["To"] for e in sent] == ["due@example.com"]
+    with SessionLocal() as db:
+        assert onboarding_service.send_due_reminders(db, today) == []  # only ever one
+        assert onboarding_service.send_due_reminders(db, today + timedelta(days=17))[0].message["To"] == "much@example.com"
+        assert db.scalar(select(AuditLog.id).where(AuditLog.action == "onboarding.reminder.sent")) is not None
+
+    view = client.get(f"/api/v1/onboarding/{due['id']}", headers=h).json()
+    assert view["reminder_sent_at"] and view["reminder_due_on"] == (today).isoformat()
+    assert client.get(f"/api/v1/onboarding/{later['id']}", headers=h).json()["reminder_sent_at"]
+
+
+def test_bank_details_are_validated_and_encrypted(client):
+    h = _hr(client)
+    _types(client, h)
+    emp = _new_hire(client, h)
+    eh = _sign_in_first_time(client, emp)
+    bad = client.patch("/api/v1/onboarding/me", headers=eh, json={"bank_ifsc": "HDFC1234", "bank_account_number": "12ab"})
+    assert bad.status_code == 422 and {"bank_ifsc", "bank_account_number"} <= set(bad.json()["details"])
+    _fill_everything(client, eh)
+    with SessionLocal() as db:
+        raw = db.scalar(select(Employee.bank_account_encrypted).where(Employee.id == emp["id"]))
+    assert raw and "123456789012" not in raw
+    revealed = client.post(f"/api/v1/employees/{emp['id']}/bank-account/reveal", headers=h).json()
+    assert revealed == {"account_number": "123456789012"}

@@ -42,3 +42,10 @@ def mask_pan(pan: str | None) -> str | None:
     if not pan or len(pan) != 10:
         return None
     return f"XXXXX{pan[5:9]}X"
+
+
+def mask_account(number: str | None) -> str | None:
+    """1234567890 → XXXXXX7890."""
+    if not number:
+        return None
+    return "X" * max(len(number) - 4, 2) + number[-4:]

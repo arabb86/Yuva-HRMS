@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useQueryClient } from '@tanstack/react-query'
 
 import * as authApi from '@/api/auth'
-import { refreshSession, setAccessToken, setSessionExpiredHandler } from '@/api/client'
+import { refreshSession, setAccessToken, setOnboardingRequiredHandler, setSessionExpiredHandler } from '@/api/client'
 import type { Me } from '@/api/types'
 
 type Status = 'loading' | 'anonymous' | 'authenticated'
@@ -55,6 +55,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
+  }, [reload])
+
+  useEffect(() => {
+    setOnboardingRequiredHandler(() => { void reload() })
   }, [reload])
 
   useEffect(() => {

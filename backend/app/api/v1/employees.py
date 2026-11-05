@@ -143,6 +143,15 @@ def reveal_pan(employee_id: uuid.UUID, request: Request, actor: User = Depends(c
     return JSONResponse({"pan": pan}, headers={"Cache-Control": "no-store"})
 
 
+@router.post("/employees/{employee_id}/bank-account/reveal")
+def reveal_bank_account(employee_id: uuid.UUID, request: Request, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, rel = svc.get_visible(db, actor, employee_id)
+    if not svc.viewer_caps(actor, emp, rel).can_reveal_bank:
+        raise forbidden()
+    number = svc.reveal_bank_account(db, emp, actor, RequestMeta.from_request(request))
+    return JSONResponse({"account_number": number}, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/employees/{employee_id}/history", response_model=Page[HistoryItem])
 def employee_history(employee_id: uuid.UUID, page: int = Query(default=1, ge=1), page_size: int = Query(default=30, ge=1, le=100),
                      actor: User = Depends(require("employees.read")), db: Session = Depends(get_db)):

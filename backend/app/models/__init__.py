@@ -5,6 +5,7 @@ from app.models.employee import (
     Department,
     Designation,
     DocumentCategory,
+    DocumentType,
     EmergencyContact,
     Employee,
     EmployeeDocument,
@@ -13,15 +14,19 @@ from app.models.employee import (
     Gender,
     Location,
     OnboardingStatus,
+    ReviewStatus,
     employee_number_seq,
 )
+from app.models.settings import AppSetting
 
 __all__ = [
+    "AppSetting",
     "AuditLog",
     "Base",
     "Department",
     "Designation",
     "DocumentCategory",
+    "DocumentType",
     "EmailLog",
     "EmergencyContact",
     "Employee",
@@ -31,6 +36,7 @@ __all__ = [
     "Gender",
     "Location",
     "OnboardingStatus",
+    "ReviewStatus",
     "PasswordResetToken",
     "Permission",
     "RefreshToken",

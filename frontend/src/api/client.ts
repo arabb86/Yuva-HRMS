@@ -26,6 +26,7 @@ export class ApiError extends Error {
 let accessToken: string | null = null
 let refreshing: Promise<boolean> | null = null
 let onSessionExpired: (() => void) | null = null
+let onOnboardingRequired: (() => void) | null = null
 
 export function setAccessToken(token: string | null) {
   accessToken = token
@@ -33,6 +34,10 @@ export function setAccessToken(token: string | null) {
 
 export function setSessionExpiredHandler(handler: () => void) {
   onSessionExpired = handler
+}
+
+export function setOnboardingRequiredHandler(handler: () => void) {
+  onOnboardingRequired = handler
 }
 
 async function parseError(res: Response): Promise<ApiError> {
@@ -108,7 +113,11 @@ async function request(path: string, opts: Options): Promise<Response> {
     }
   }
 
-  if (!res.ok) throw await parseError(res)
+  if (!res.ok) {
+    const err = await parseError(res)
+    if (err.code === 'onboarding_incomplete') onOnboardingRequired?.()
+    throw err
+  }
   return res
 }
 

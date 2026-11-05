@@ -1,8 +1,7 @@
-import { Compass, Hammer, Lock, UserRoundCheck } from 'lucide-react'
+import { Compass, Hammer, Lock } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { Button, Card, EmptyState } from '@/components/ui'
-import { useAuth } from '@/features/auth/AuthProvider'
 import type { NavItem } from './nav'
 
 const PHASE_SCOPE: Record<number, string> = {
@@ -50,23 +49,5 @@ export function NotFound() {
         The address may be mistyped, or the page has moved.
       </EmptyState>
     </Card>
-  )
-}
-
-export function OnboardingPending() {
-  const { me, signOut } = useAuth()
-  return (
-    <main className="flex min-h-dvh items-center justify-center px-4">
-      <Card className="w-full max-w-lg">
-        <EmptyState
-          icon={UserRoundCheck}
-          title="Complete your onboarding"
-          action={<Button variant="secondary" onClick={() => signOut()}>Sign out</Button>}
-        >
-          Your account is set up, but HR still needs your details and documents. The onboarding form opens here once that module
-          is live. Signed in as {me?.full_name} ({me?.employee_id}).
-        </EmptyState>
-      </Card>
-    </main>
   )
 }

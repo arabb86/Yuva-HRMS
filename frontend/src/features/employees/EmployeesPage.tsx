@@ -8,7 +8,7 @@ import { z } from 'zod'
 
 import * as empApi from '@/api/employees'
 import { ApiError } from '@/api/client'
-import type { EmployeeListItem, EmploymentType, OrgItem } from '@/api/types'
+import type { EmployeeDetail, EmployeeListItem, EmploymentType, OrgItem } from '@/api/types'
 import { Avatar, Banner, Button, Card, Drawer, EmptyState, PageHeader, Select, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -229,7 +229,7 @@ export function EmployeesPage() {
         onCreated={(e) => {
           setCreating(false)
           toast('good', `${e.full_name} added as ${e.employee_id}. Their invite is on its way to ${e.personal_email}.`)
-          navigate(`/hr/employees/${e.id}`)
+          navigate(e.onboarding_status === 'active' || !can('onboarding.manage') ? `/hr/employees/${e.id}` : `/hr/onboarding/${e.id}`)
         }}
       />
     </>
@@ -302,14 +302,15 @@ export function ManagerSelect({ value, onChange, error, excludeId }: { value: st
   )
 }
 
-function AddEmployeeDrawer({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (e: EmployeeListItem) => void }) {
+export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }: { open: boolean; onClose: () => void; onCreated: (e: EmployeeDetail) => void; newHire?: boolean }) {
   const queryClient = useQueryClient()
   const org = useOrgLists(true)
   const [formError, setFormError] = useState<string | null>(null)
+  const [existing, setExisting] = useState(false)
   const today = new Date().toISOString().slice(0, 10)
   const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '', location_id: '', manager_id: '' }
   const { register, handleSubmit, setError, reset, watch, setValue, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
-  const close = () => { reset(blank); setFormError(null); onClose() }
+  const close = () => { reset(blank); setFormError(null); setExisting(false); onClose() }
 
   const onSubmit = handleSubmit(async (v) => {
     setFormError(null)
@@ -325,14 +326,17 @@ function AddEmployeeDrawer({ open, onClose, onCreated }: { open: boolean; onClos
         designation_id: v.designation_id || null,
         location_id: v.location_id || null,
         manager_id: v.manager_id || null,
+        skip_onboarding: !newHire && existing,
       })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['employees'] }),
         queryClient.invalidateQueries({ queryKey: ['users'] }),
         queryClient.invalidateQueries({ queryKey: ['summary'] }),
         queryClient.invalidateQueries({ queryKey: ['org'] }),
+        queryClient.invalidateQueries({ queryKey: ['onboarding'] }),
       ])
       reset(blank)
+      setExisting(false)
       onCreated(emp)
     } catch (err) {
       setFormError(applyServerErrors(err, setError, {
@@ -347,12 +351,23 @@ function AddEmployeeDrawer({ open, onClose, onCreated }: { open: boolean; onClos
     <Drawer
       open={open}
       onClose={close}
-      title="Add employee"
-      description="Creates their record and sign-in. They’ll get an email with their Employee ID and a temporary password."
-      footer={<><Button variant="secondary" onClick={close}>Cancel</Button><Button type="submit" form="add-employee" busy={formState.isSubmitting}>Add employee and send invite</Button></>}
+      title={newHire ? 'Add new hire' : 'Add employee'}
+      description={existing
+        ? 'Creates their record and sign-in with full access. They’ll get an email with their Employee ID and a temporary password.'
+        : 'They’ll get an email with their Employee ID and a temporary password, then complete onboarding for you to verify.'}
+      footer={<><Button variant="secondary" onClick={close}>Cancel</Button><Button type="submit" form="add-employee" busy={formState.isSubmitting}>{newHire || !existing ? 'Add and send invite' : 'Add employee and send invite'}</Button></>}
     >
       <form id="add-employee" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
         {formError && <Banner kind="bad">{formError}</Banner>}
+        {!newHire && (
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 px-3.5 py-3 hover:bg-surface-2 has-[:checked]:border-brand has-[:checked]:bg-brand-soft">
+            <input type="checkbox" checked={existing} onChange={(e) => setExisting(e.target.checked)} className="mt-0.5 size-[18px] accent-[var(--brand)]" />
+            <span>
+              <span className="block font-semibold">Already works here</span>
+              <span className="block text-[13.5px] text-ink-2">Skip onboarding. Use this when entering current staff into the system.</span>
+            </span>
+          </label>
+        )}
         <section className="flex flex-col gap-4">
           <h3 className="text-[13px] font-bold text-ink-3">Person</h3>
           <TextField label="Full name" autoFocus error={formState.errors.full_name?.message} {...register('full_name')} />

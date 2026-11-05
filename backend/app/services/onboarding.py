@@ -1,0 +1,432 @@
+"""Onboarding: from HR adding a new hire to the employee being verified and active.
+
+States (Employee.onboarding_status):
+  invited      created by HR; temporary password emailed; hasn't signed in yet
+  in_progress  set their own password; filling in details (also: HR asked an existing employee to update)
+  submitted    sent for review; read-only for the employee
+  returned     HR sent it back with a note; editable again
+  active       HR verified everything; full access
+
+Until active, the person can reach only onboarding endpoints (see app/core/deps.py).
+"""
+
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
+from app.models import (
+    DocumentType,
+    Employee,
+    EmployeeDocument,
+    EmploymentStatus,
+    OnboardingStatus,
+    ReviewStatus,
+    User,
+)
+from app.schemas.onboarding import (
+    ChecklistItem,
+    DocumentRequirement,
+    DocumentTypeIn,
+    DocumentTypeOut,
+    DocumentTypePatch,
+    OnboardingListItem,
+    OnboardingSelfIn,
+    OnboardingSummary,
+    OnboardingView,
+)
+from app.services import audit
+from app.services import employees as emp_service
+from app.services import settings as settings_service
+from app.services import users as user_service
+from app.services.audit import RequestMeta
+from app.services.email import OutgoingEmail, queue_email
+
+EDITABLE = {OnboardingStatus.in_progress, OnboardingStatus.returned}
+UNFINISHED = {OnboardingStatus.invited, OnboardingStatus.in_progress, OnboardingStatus.returned}
+
+
+def org_today() -> date:
+    offset = timedelta(minutes=get_settings().org_utc_offset_minutes)
+    return (datetime.now(timezone.utc) + offset).date()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------- document types
+
+def _type_out(t: DocumentType) -> DocumentTypeOut:
+    return DocumentTypeOut(id=t.id, name=t.name, description=t.description, category=t.category,
+                           is_mandatory=t.is_mandatory, is_active=t.is_active)
+
+
+def list_document_types(db: Session, *, active_only: bool = False) -> list[DocumentTypeOut]:
+    stmt = select(DocumentType).order_by(DocumentType.position, func.lower(DocumentType.name))
+    if active_only:
+        stmt = stmt.where(DocumentType.is_active.is_(True))
+    return [_type_out(t) for t in db.scalars(stmt).all()]
+
+
+def _name_taken(db: Session, name: str, exclude: uuid.UUID | None = None) -> bool:
+    stmt = select(DocumentType.id).where(func.lower(DocumentType.name) == name.lower())
+    if exclude:
+        stmt = stmt.where(DocumentType.id != exclude)
+    return db.scalar(stmt) is not None
+
+
+def create_document_type(db: Session, data: DocumentTypeIn, actor: User, meta: RequestMeta) -> DocumentTypeOut:
+    if _name_taken(db, data.name):
+        raise conflict("name_taken", "That document type already exists.", {"name": "Already in the list."})
+    position = (db.scalar(select(func.max(DocumentType.position))) or 0) + 1
+    t = DocumentType(name=data.name, description=data.description, category=data.category,
+                     is_mandatory=data.is_mandatory, position=position)
+    db.add(t)
+    db.flush()
+    audit.record(db, "onboarding.document_type.created", actor_id=actor.id, meta=meta, entity_type="document_type",
+                 entity_id=t.id, details={"name": t.name, "mandatory": t.is_mandatory})
+    db.commit()
+    return _type_out(t)
+
+
+def patch_document_type(db: Session, type_id: uuid.UUID, data: DocumentTypePatch, actor: User, meta: RequestMeta) -> DocumentTypeOut:
+    t = db.get(DocumentType, type_id)
+    if t is None:
+        raise not_found("Document type not found.")
+    changes = {}
+    for field in ("name", "description", "is_mandatory", "is_active"):
+        if field not in data.model_fields_set:
+            continue
+        new = getattr(data, field)
+        if field == "name" and (new is None or _name_taken(db, new, exclude=t.id)):
+            raise conflict("name_taken", "That document type already exists.", {"name": "Already in the list."})
+        if field in ("is_mandatory", "is_active") and new is None:
+            continue
+        if getattr(t, field) != new:
+            changes[field] = [getattr(t, field), new]
+            setattr(t, field, new)
+    if changes:
+        audit.record(db, "onboarding.document_type.updated", actor_id=actor.id, meta=meta, entity_type="document_type",
+                     entity_id=t.id, details={"name": t.name, "changes": changes})
+        db.commit()
+    return _type_out(t)
+
+
+# ---------------------------------------------------------------- progress
+
+def requirements(db: Session, emp: Employee) -> list[DocumentRequirement]:
+    docs = db.execute(
+        select(EmployeeDocument, Employee.full_name)
+        .outerjoin(User, User.id == EmployeeDocument.uploaded_by_id)
+        .outerjoin(Employee, Employee.id == User.employee_id)
+        .where(EmployeeDocument.employee_id == emp.id, EmployeeDocument.deleted_at.is_(None),
+               EmployeeDocument.document_type_id.is_not(None))
+        .order_by(EmployeeDocument.uploaded_at.desc())
+    ).all()
+    by_type: dict[uuid.UUID, list] = {}
+    for d, name in docs:
+        by_type.setdefault(d.document_type_id, []).append((d, name))
+    out = []
+    for t in db.scalars(select(DocumentType).where(DocumentType.is_active.is_(True))
+                        .order_by(DocumentType.position, func.lower(DocumentType.name))).all():
+        items = by_type.get(t.id, [])
+        states = {d.review_status for d, _ in items}
+        if ReviewStatus.verified in states:
+            status = "verified"
+        elif ReviewStatus.pending in states:
+            status = "pending"
+        elif ReviewStatus.rejected in states:
+            status = "rejected"
+        else:
+            status = "missing"
+        out.append(DocumentRequirement(type=_type_out(t), status=status,
+                                       documents=[emp_service.document_out(d, n) for d, n in items]))
+    return out
+
+
+def checklist(emp: Employee, reqs: list[DocumentRequirement]) -> list[ChecklistItem]:
+    def item(key, label, needed: dict[str, object]) -> ChecklistItem:
+        missing = [name for name, value in needed.items() if not value]
+        return ChecklistItem(key=key, label=label, done=not missing, missing=missing)
+
+    mandatory_missing = [r.type.name for r in reqs if r.type.is_mandatory and r.status in ("missing", "rejected")]
+    return [
+        item("personal", "Personal details", {"Date of birth": emp.date_of_birth}),
+        item("contact", "Contact", {"Mobile number": emp.mobile}),
+        item("address", "Address", {"Address line 1": emp.address_line1, "City": emp.city, "State": emp.state,
+                                    "PIN code": emp.postal_code}),
+        item("emergency", "Emergency contact", {"At least one emergency contact": emp.emergency_contacts}),
+        item("bank", "Bank details", {"Account number": emp.bank_account_encrypted, "IFSC": emp.bank_ifsc,
+                                      "Bank name": emp.bank_name}),
+        ChecklistItem(key="documents", label="Documents", done=not mandatory_missing, missing=mandatory_missing),
+    ]
+
+
+def _reminder_due_on(emp: Employee, offset_days: int) -> date | None:
+    return emp.date_of_joining + timedelta(days=offset_days) if emp.date_of_joining else None
+
+
+def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
+    reqs = requirements(db, emp)
+    items = checklist(emp, reqs)
+    is_self = viewer.employee_id == emp.id
+    editable = is_self and emp.onboarding_status in EDITABLE
+
+    submit_blockers = [f"{i.label}: {', '.join(i.missing)}" for i in items if not i.done]
+    if emp.onboarding_status not in EDITABLE:
+        submit_blockers.insert(0, "Onboarding isn’t open for changes right now.")
+
+    activate_blockers: list[str] = []
+    if emp.onboarding_status != OnboardingStatus.submitted:
+        activate_blockers.append("The employee hasn’t submitted their onboarding yet.")
+    pending = sum(1 for r in reqs for d in r.documents if d.review_status == "pending")
+    if pending:
+        activate_blockers.append(f"Review {pending} uploaded document{'s' if pending != 1 else ''} first.")
+    for r in reqs:
+        if r.type.is_mandatory and r.status != "verified" and r.status != "pending":
+            activate_blockers.append(f"{r.type.name} is required and hasn’t been verified.")
+    offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
+
+    return OnboardingView(
+        status=emp.onboarding_status.value,
+        editable=editable,
+        note=emp.onboarding_note,
+        submitted_at=emp.onboarding_submitted_at,
+        completed_at=emp.onboarding_completed_at,
+        flagged_at=emp.onboarding_flagged_at,
+        reminder_sent_at=emp.onboarding_reminder_sent_at,
+        reminder_due_on=_reminder_due_on(emp, offset) if emp.onboarding_status in UNFINISHED else None,
+        checklist=items,
+        requirements=reqs,
+        progress_done=sum(1 for i in items if i.done),
+        progress_total=len(items),
+        can_submit=editable and not submit_blockers,
+        submit_blockers=submit_blockers,
+        can_activate=rel == "hr" and not activate_blockers,
+        activate_blockers=activate_blockers,
+        employee=emp_service.to_detail(db, emp, viewer, rel),
+    )
+
+
+# ---------------------------------------------------------------- the new hire's side
+
+def _require_editable(emp: Employee) -> None:
+    if emp.onboarding_status == OnboardingStatus.submitted:
+        raise conflict("onboarding_submitted", "Your onboarding is with HR for review. You can make changes if they send it back.")
+    if emp.onboarding_status not in EDITABLE:
+        raise conflict("onboarding_closed", "Onboarding is complete. Use My profile to update your details.")
+
+
+def save_self(db: Session, emp: Employee, data: OnboardingSelfIn, actor: User, meta: RequestMeta) -> None:
+    _require_editable(emp)
+    values = data.model_dump(include=data.model_fields_set)
+    emp_service._check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
+    changes = emp_service._apply(db, emp, values)
+    if changes:
+        audit.record(db, "employee.updated", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "self_service": True, "onboarding": True,
+                              "changes": [c.model_dump() for c in changes]})
+    db.commit()
+
+
+def set_emergency_self(db: Session, emp: Employee, contacts, actor: User, meta: RequestMeta) -> None:
+    _require_editable(emp)
+    emp_service.set_emergency_contacts(db, emp, contacts, actor, meta)
+
+
+def upload_self(db: Session, emp: Employee, *, data: bytes, filename: str | None, type_id: uuid.UUID,
+                actor: User, meta: RequestMeta) -> None:
+    _require_editable(emp)
+    t = db.get(DocumentType, type_id)
+    if t is None or not t.is_active:
+        raise bad_request("invalid_choice", "Choose a document type from the list.", {"document_type_id": "Choose from the list."})
+    emp_service.upload_document(db, emp, data=data, filename=filename, category=t.category, title=t.name, actor=actor,
+                                meta=meta, document_type_id=t.id, review_status=ReviewStatus.pending)
+
+
+def remove_self(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, meta: RequestMeta) -> None:
+    _require_editable(emp)
+    doc = db.get(EmployeeDocument, doc_id)
+    if doc is None or doc.employee_id != emp.id or doc.deleted_at is not None:
+        raise not_found("Document not found.")
+    if doc.uploaded_by_id != actor.id or doc.review_status == ReviewStatus.verified:
+        raise forbidden("cannot_remove", "Only documents you uploaded and HR hasn’t verified can be removed.")
+    emp_service.remove_document(db, emp, doc_id, actor, meta)
+
+
+def submit(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> None:
+    _require_editable(emp)
+    v = view(db, emp, actor, "self")
+    if v.submit_blockers:
+        raise AppError(400, "onboarding_incomplete", "Some details are still missing.", {"onboarding": " ".join(v.submit_blockers)})
+    emp.onboarding_status = OnboardingStatus.submitted
+    emp.onboarding_submitted_at = _now()
+    audit.record(db, "onboarding.submitted", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code})
+    db.commit()
+
+
+# ---------------------------------------------------------------- HR's side
+
+def _email(db: Session, emp: Employee, template: str, **ctx) -> OutgoingEmail:
+    return queue_email(db, to=emp.personal_email, template=template,
+                       context={"full_name": emp.full_name, "employee_code": emp.employee_code, **ctx},
+                       related_user_id=emp.user.id if emp.user else None)
+
+
+def review_document(db: Session, emp: Employee, doc_id: uuid.UUID, status: str, note: str | None, actor: User, meta: RequestMeta) -> None:
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t verify your own documents.")
+    doc = db.get(EmployeeDocument, doc_id)
+    if doc is None or doc.employee_id != emp.id or doc.deleted_at is not None or doc.review_status is None:
+        raise not_found("Document not found.")
+    if status == "rejected" and not note:
+        raise bad_request("note_required", "Say what’s wrong so they can fix it.", {"note": "Add a short reason."})
+    doc.review_status = ReviewStatus(status)
+    doc.review_note = note if status == "rejected" else None
+    doc.reviewed_by_id = actor.id
+    doc.reviewed_at = _now()
+    audit.record(db, f"onboarding.document.{status}", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "title": doc.title, **({"note": note} if note else {})})
+    db.commit()
+
+
+def return_for_changes(db: Session, emp: Employee, note: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t review your own onboarding.")
+    if emp.onboarding_status != OnboardingStatus.submitted:
+        raise conflict("not_submitted", "Only a submitted onboarding can be sent back.")
+    emp.onboarding_status = OnboardingStatus.returned
+    emp.onboarding_note = note
+    out = _email(db, emp, "onboarding_returned", note=note)
+    audit.record(db, "onboarding.returned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "note": note})
+    db.commit()
+    return out
+
+
+def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t approve your own onboarding.")
+    v = view(db, emp, actor, "hr")
+    if v.activate_blockers:
+        raise AppError(400, "cannot_activate", "This onboarding can’t be completed yet.", {"onboarding": " ".join(v.activate_blockers)})
+    emp.onboarding_status = OnboardingStatus.active
+    emp.onboarding_completed_at = _now()
+    emp.onboarding_note = None
+    emp.onboarding_flagged_at = None
+    out = _email(db, emp, "onboarding_completed")
+    audit.record(db, "onboarding.completed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code})
+    db.commit()
+    return out
+
+
+def flag(db: Session, emp: Employee, note: str | None, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """Ask an employee to (re)complete onboarding. Their access narrows to onboarding until HR verifies it again."""
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t flag your own account.")
+    if emp.employment_status != EmploymentStatus.active:
+        raise conflict("not_active", "Only current employees can be asked to complete onboarding.")
+    if emp.onboarding_status != OnboardingStatus.active:
+        raise conflict("already_onboarding", "This person is already in onboarding.")
+    if emp.user is None or emp.user.must_change_password:
+        raise conflict("not_signed_in", "This person hasn’t signed in yet. Send them a new invite instead.")
+    emp.onboarding_status = OnboardingStatus.in_progress
+    emp.onboarding_flagged_at = _now()
+    emp.onboarding_note = note
+    emp.onboarding_submitted_at = None
+    emp.onboarding_reminder_sent_at = _now()  # this email is their notice; no automatic reminder on top
+    out = _email(db, emp, "onboarding_flagged", note=note)
+    audit.record(db, "onboarding.flagged", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, **({"note": note} if note else {})})
+    db.commit()
+    return out
+
+
+def resend_invite(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    if emp.user is None:
+        raise not_found("This person has no sign-in.")
+    return user_service.resend_invite(db, emp.user, actor, meta)
+
+
+# ---------------------------------------------------------------- lists
+
+def _is_overdue(emp: Employee, today: date) -> bool:
+    return emp.onboarding_status in UNFINISHED and emp.date_of_joining is not None and emp.date_of_joining < today
+
+
+def list_onboarding(db: Session, *, status: str | None, q: str | None) -> list[OnboardingListItem]:
+    stmt = select(Employee).where(Employee.employment_status == EmploymentStatus.active,
+                                  Employee.onboarding_status != OnboardingStatus.active)
+    if status == "overdue":
+        stmt = stmt.where(Employee.onboarding_status.in_(UNFINISHED), Employee.date_of_joining < org_today())
+    elif status:
+        stmt = stmt.where(Employee.onboarding_status == OnboardingStatus(status))
+    if q:
+        like = f"%{q.strip().lower()}%"
+        stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like)))
+    stmt = stmt.order_by(Employee.onboarding_submitted_at.asc().nulls_last(), Employee.date_of_joining.asc().nulls_last())
+    today = org_today()
+    out = []
+    for emp in db.scalars(stmt).unique().all():
+        reqs = requirements(db, emp)
+        items = checklist(emp, reqs)
+        out.append(OnboardingListItem(
+            **emp_service.to_list_item(emp).model_dump(),
+            onboarding_status=emp.onboarding_status.value,
+            progress_done=sum(1 for i in items if i.done),
+            progress_total=len(items),
+            submitted_at=emp.onboarding_submitted_at,
+            reminder_sent_at=emp.onboarding_reminder_sent_at,
+            pending_documents=sum(1 for r in reqs for d in r.documents if d.review_status == "pending"),
+            overdue=_is_overdue(emp, today),
+        ))
+    return out
+
+
+def summary(db: Session) -> OnboardingSummary:
+    base = select(func.count(Employee.id)).where(Employee.employment_status == EmploymentStatus.active)
+    count = lambda *w: db.scalar(base.where(*w)) or 0  # noqa: E731
+    return OnboardingSummary(
+        invited=count(Employee.onboarding_status == OnboardingStatus.invited),
+        in_progress=count(Employee.onboarding_status == OnboardingStatus.in_progress),
+        submitted=count(Employee.onboarding_status == OnboardingStatus.submitted),
+        returned=count(Employee.onboarding_status == OnboardingStatus.returned),
+        overdue=count(Employee.onboarding_status.in_(UNFINISHED), Employee.date_of_joining < org_today()),
+    )
+
+
+# ---------------------------------------------------------------- the single reminder
+
+def send_due_reminders(db: Session, today: date | None = None) -> list[OutgoingEmail]:
+    """Send the one reminder to everyone whose reminder date has arrived. Safe to run often and in parallel."""
+    today = today or org_today()
+    offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
+    latest_joining = today - timedelta(days=offset)  # joining + offset <= today
+    candidates = db.scalars(
+        select(Employee.id).where(
+            Employee.employment_status == EmploymentStatus.active,
+            Employee.onboarding_status.in_(UNFINISHED),
+            Employee.onboarding_reminder_sent_at.is_(None),
+            Employee.date_of_joining.is_not(None),
+            Employee.date_of_joining <= latest_joining,
+        )
+    ).all()
+    sent: list[OutgoingEmail] = []
+    for emp_id in candidates:
+        emp = db.scalar(select(Employee).where(Employee.id == emp_id).with_for_update(skip_locked=True, of=Employee))
+        if emp is None or emp.onboarding_reminder_sent_at is not None or emp.onboarding_status not in UNFINISHED:
+            db.rollback()
+            continue
+        emp.onboarding_reminder_sent_at = _now()
+        sent.append(_email(db, emp, "onboarding_reminder", joining=emp.date_of_joining.strftime("%d %b %Y")))
+        audit.record(db, "onboarding.reminder.sent", actor_id=None, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code})
+        db.commit()
+    return sent
+

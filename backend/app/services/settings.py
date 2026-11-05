@@ -1,0 +1,32 @@
+"""Runtime settings HR can change. Each has a safe default used until someone sets it."""
+
+from sqlalchemy.orm import Session
+
+from app.models import AppSetting, User
+from app.services import audit
+from app.services.audit import RequestMeta
+
+DEFAULTS: dict[str, dict] = {
+    # One reminder, sent this many days from the joining date: negative = before, positive = after.
+    "onboarding": {"reminder_offset_days": -2},
+}
+
+
+def get(db: Session, key: str) -> dict:
+    row = db.get(AppSetting, key)
+    return {**DEFAULTS[key], **(row.value if row else {})}
+
+
+def put(db: Session, key: str, value: dict, actor: User, meta: RequestMeta) -> dict:
+    before = get(db, key)
+    row = db.get(AppSetting, key)
+    if row is None:
+        row = AppSetting(key=key, value=value, updated_by_id=actor.id)
+        db.add(row)
+    else:
+        row.value = value
+        row.updated_by_id = actor.id
+    audit.record(db, "settings.updated", actor_id=actor.id, meta=meta, entity_type="setting", entity_id=key,
+                 details={"key": key, "before": before, "after": {**DEFAULTS[key], **value}})
+    db.commit()
+    return get(db, key)

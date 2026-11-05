@@ -8,6 +8,25 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.models import DocumentCategory, EmploymentStatus, EmploymentType, Gender
 
 PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+
+
+def _account(v: str | None) -> str | None:
+    if v is None or not v.strip():
+        return None
+    v = v.replace(" ", "").replace("-", "")
+    if not v.isdigit() or not 9 <= len(v) <= 18:
+        raise ValueError("Enter the account number: 9 to 18 digits.")
+    return v
+
+
+def _ifsc(v: str | None) -> str | None:
+    if v is None or not v.strip():
+        return None
+    v = v.strip().upper()
+    if not IFSC_RE.match(v):
+        raise ValueError("Enter a valid IFSC, e.g. HDFC0001234.")
+    return v
 
 
 def _clean(v: str | None) -> str | None:
@@ -134,6 +153,8 @@ class Viewer(BaseModel):
     can_view_documents: bool
     can_manage_documents: bool
     can_view_history: bool
+    can_reveal_bank: bool = False
+    can_manage_onboarding: bool = False
 
 
 class EmployeeDetail(EmployeeListItem):
@@ -145,6 +166,9 @@ class EmployeeDetail(EmployeeListItem):
     gender: Gender | None = None
     address: Address | None = None
     pan_masked: str | None = None
+    bank_account_masked: str | None = None
+    bank_ifsc: str | None = None
+    bank_name: str | None = None
     emergency_contacts: list[EmergencyContactOut] | None = None
     viewer: Viewer
 
@@ -178,6 +202,8 @@ class EmployeeCreateIn(BaseModel):
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     manager_id: uuid.UUID | None = None
+    # Someone who already works here is added as active; a new hire goes through onboarding.
+    skip_onboarding: bool = False
 
     clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
     clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
@@ -199,9 +225,14 @@ class EmployeeUpdateIn(_AddressFields):
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     manager_id: uuid.UUID | None = None
+    bank_account_number: str | None = Field(default=None, max_length=24)
+    bank_ifsc: str | None = Field(default=None, max_length=11)
+    bank_name: str | None = Field(default=None, max_length=120)
 
-    clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
+    clean_n = field_validator("full_name", "bank_name")(classmethod(lambda cls, v: _clean(v)))
     clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
+    clean_acct = field_validator("bank_account_number")(classmethod(lambda cls, v: _account(v)))
+    clean_ifsc = field_validator("bank_ifsc")(classmethod(lambda cls, v: _ifsc(v)))
 
     @field_validator("pan")
     @classmethod
@@ -241,6 +272,10 @@ class DocumentOut(BaseModel):
     size_bytes: int
     uploaded_at: datetime
     uploaded_by: str | None
+    document_type: Ref | None = None
+    review_status: str | None = None
+    review_note: str | None = None
+    reviewed_at: datetime | None = None
 
 
 class ChangeOut(BaseModel):

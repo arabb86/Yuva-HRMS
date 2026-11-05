@@ -1,0 +1,39 @@
+import { api, downloadFile } from './client'
+import type { DocumentType, EmergencyContact, EmployeeDocument, OnboardingListItem, OnboardingSummary, OnboardingView } from './types'
+
+/* The new hire */
+export const getMine = () => api<OnboardingView>('/onboarding/me')
+export const saveMine = (body: Record<string, unknown>) => api<OnboardingView>('/onboarding/me', { method: 'PATCH', body })
+export const saveMyContacts = (contacts: EmergencyContact[]) =>
+  api<OnboardingView>('/onboarding/me/emergency-contacts', { method: 'PUT', body: { contacts } })
+export function uploadMine(file: File, typeId: string) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('document_type_id', typeId)
+  return api<OnboardingView>('/onboarding/me/documents', { method: 'POST', body: form })
+}
+export const removeMine = (docId: string) => api<OnboardingView>(`/onboarding/me/documents/${docId}`, { method: 'DELETE' })
+export const downloadMine = (doc: EmployeeDocument) => downloadFile(`/onboarding/me/documents/${doc.id}/download`, doc.original_filename)
+export const submitMine = () => api<OnboardingView>('/onboarding/me/submit', { method: 'POST' })
+
+/* HR */
+export type OnboardingFilter = '' | 'invited' | 'in_progress' | 'submitted' | 'returned' | 'overdue'
+export const list = (status: OnboardingFilter, q?: string) => api<OnboardingListItem[]>('/onboarding', { query: { status, q } })
+export const summary = () => api<OnboardingSummary>('/onboarding/summary')
+export const get = (id: string) => api<OnboardingView>(`/onboarding/${id}`)
+export const review = (id: string, docId: string, status: 'verified' | 'rejected', note?: string) =>
+  api<OnboardingView>(`/onboarding/${id}/documents/${docId}/review`, { method: 'POST', body: { status, note: note || null } })
+export const sendBack = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/return`, { method: 'POST', body: { note } })
+export const activate = (id: string) => api<OnboardingView>(`/onboarding/${id}/activate`, { method: 'POST' })
+export const flag = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/flag`, { method: 'POST', body: { note: note || null } })
+export const resendInvite = (id: string) => api<OnboardingView>(`/onboarding/${id}/resend-invite`, { method: 'POST' })
+
+/* Settings */
+export const getSettings = () => api<{ reminder_offset_days: number }>('/onboarding/settings')
+export const putSettings = (reminder_offset_days: number) =>
+  api<{ reminder_offset_days: number }>('/onboarding/settings', { method: 'PUT', body: { reminder_offset_days } })
+export const listTypes = () => api<DocumentType[]>('/document-types')
+export const createType = (body: { name: string; description?: string | null; is_mandatory?: boolean }) =>
+  api<DocumentType>('/document-types', { method: 'POST', body })
+export const updateType = (id: string, body: Partial<Pick<DocumentType, 'name' | 'description' | 'is_mandatory' | 'is_active'>>) =>
+  api<DocumentType>(`/document-types/${id}`, { method: 'PATCH', body })

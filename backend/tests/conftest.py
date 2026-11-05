@@ -3,6 +3,7 @@ import os
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres@localhost:5432/yuva_hrms_test")
 os.environ["ENVIRONMENT"] = "test"
 os.environ["EMAIL_BACKEND"] = "memory"
+os.environ["RUN_SCHEDULER"] = "false"
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-123"
 os.environ["LOGIN_MAX_ATTEMPTS"] = "3"
 import tempfile  # noqa: E402
@@ -41,7 +42,7 @@ def _clean():
     with engine.begin() as conn:
         conn.execute(text(
             "TRUNCATE audit_logs, email_logs, password_reset_tokens, refresh_tokens, user_roles, users, employees, "
-            "emergency_contacts, employee_documents, departments, designations, locations, "
+            "emergency_contacts, employee_documents, document_types, app_settings, departments, designations, locations, "
             "role_permissions, roles, permissions RESTART IDENTITY CASCADE; ALTER SEQUENCE employee_number_seq RESTART WITH 1;"
         ))
     with SessionLocal() as db:

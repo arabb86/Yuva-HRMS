@@ -12,10 +12,12 @@ import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from '@/fea
 import { EmployeesPage } from '@/features/employees/EmployeesPage'
 import { EmployeeProfilePage, MyProfilePage, OrganisationPage, TeamMemberPage, TeamPage } from '@/features/employees/pages'
 import { HomePage } from '@/features/home/HomePage'
+import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
+import { NewHirePage } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
 import { PLACEHOLDERS } from '@/features/shell/nav'
-import { NotFound, OnboardingPending, Placeholder } from '@/features/shell/StatusPages'
+import { NotFound, Placeholder } from '@/features/shell/StatusPages'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,8 +32,9 @@ const queryClient = new QueryClient({
 
 function OnboardingRoute() {
   const { me } = useAuth()
+  if (me?.must_change_password) return <Navigate to="/change-password" replace />
   if (me?.onboarding_status === 'active') return <Navigate to="/" replace />
-  return <OnboardingPending />
+  return <NewHirePage />
 }
 
 export default function App() {
@@ -57,6 +60,8 @@ export default function App() {
                 <Route path="/admin/audit" element={<RequirePermission permission="audit.read"><AuditPage /></RequirePermission>} />
                 <Route path="/hr/employees" element={<RequirePermission permission="employees.read"><EmployeesPage /></RequirePermission>} />
                 <Route path="/hr/employees/:id" element={<RequirePermission permission="employees.read"><EmployeeProfilePage /></RequirePermission>} />
+                <Route path="/hr/onboarding" element={<RequirePermission permission="onboarding.manage"><OnboardingListPage /></RequirePermission>} />
+                <Route path="/hr/onboarding/:id" element={<RequirePermission permission="onboarding.manage"><OnboardingReviewPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
                 <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
                 <Route path="/team" element={<RequirePermission permission="team.read"><TeamPage /></RequirePermission>} />

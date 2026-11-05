@@ -1,23 +1,24 @@
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Briefcase, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Mail, MapPin, Pencil, Phone, Plus, ShieldAlert, Trash2,
-  Upload, UserRound, Users,
+  Briefcase, ClipboardCheck, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Landmark, Mail, MapPin, Pencil, Phone, Plus,
+  ShieldAlert, Trash2, Upload, UserRound, Users,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import * as empApi from '@/api/employees'
+import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
-import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, formatBytes, formatDate } from '@/lib/labels'
+import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, ONBOARDING_STATUS, formatBytes, formatDate } from '@/lib/labels'
 import { ManagerSelect, OrgSelect, useOrgLists } from './EmployeesPage'
 
 type Tab = 'overview' | 'documents' | 'history'
-type Section = 'employment' | 'contact' | 'personal' | 'address' | 'emergency'
+type Section = 'employment' | 'contact' | 'personal' | 'address' | 'emergency' | 'bank'
 
 /** Where a person's profile links to, depending on who is looking. */
 export type ProfileLinks = { person: (id: string) => string | null }
@@ -76,6 +77,8 @@ export function ProfileView({ emp, links, back }: { emp: EmployeeDetail; links: 
         )}
       </Card>
 
+      {v.relation === 'hr' && <OnboardingStrip emp={emp} />}
+
       {tab === 'overview' && <Overview emp={emp} links={links} onEdit={setEditing} />}
       {tab === 'documents' && <DocumentsTab emp={emp} />}
       {tab === 'history' && <HistoryTab emp={emp} />}
@@ -130,20 +133,20 @@ function PersonLink({ p, links }: { p: { id: string; full_name: string; employee
   return to ? <Link to={to} className="-m-1 inline-block rounded-lg p-1 hover:bg-surface-2">{inner}</Link> : inner
 }
 
-function PanValue({ emp }: { emp: EmployeeDetail }) {
+/** A masked value (PAN, bank account) with an optional, logged "show full value" button. */
+function SecretValue({ masked, canReveal, reveal, what }: { masked: string; canReveal: boolean; reveal: () => Promise<string | null>; what: string }) {
   const [shown, setShown] = useState<string | null>(null)
-  const reveal = useMutation({ mutationFn: () => empApi.revealPan(emp.id), onSuccess: (r) => setShown(r.pan) })
-  if (!emp.pan_masked) return null
+  const run = useMutation({ mutationFn: reveal, onSuccess: (v) => setShown(v) })
   return (
     <span className="flex items-center gap-2">
-      <span className="tabular tracking-[0.06em]">{shown ?? emp.pan_masked}</span>
-      {emp.viewer.can_reveal_pan && (
+      <span className="tabular tracking-[0.06em]">{shown ?? masked}</span>
+      {canReveal && (
         <button
           type="button"
-          onClick={() => (shown ? setShown(null) : reveal.mutate())}
+          onClick={() => (shown ? setShown(null) : run.mutate())}
           className="rounded-md p-1 text-ink-3 hover:bg-surface-2 hover:text-ink"
-          aria-label={shown ? 'Hide PAN' : 'Show full PAN (this is logged)'}
-          title={shown ? 'Hide PAN' : 'Show full PAN. This is recorded in the change history.'}
+          aria-label={shown ? `Hide ${what}` : `Show full ${what} (this is logged)`}
+          title={shown ? `Hide ${what}` : `Show full ${what}. This is recorded in the change history.`}
         >
           {shown ? <EyeOff aria-hidden className="size-4" /> : <Eye aria-hidden className="size-4" />}
         </button>
@@ -190,7 +193,20 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
           <Fields rows={[
             ['Date of birth', emp.date_of_birth ? formatDate(emp.date_of_birth) : null],
             ['Gender', emp.gender ? GENDERS[emp.gender] : null],
-            ['PAN', emp.pan_masked ? <PanValue emp={emp} /> : null],
+            ['PAN', emp.pan_masked ? <SecretValue masked={emp.pan_masked} canReveal={v.can_reveal_pan} what="PAN" reveal={async () => (await empApi.revealPan(emp.id)).pan} /> : null],
+          ]} />
+        </InfoCard>
+      )}
+
+      {v.relation !== 'manager' && (
+        <InfoCard icon={Landmark} title="Bank details" onEdit={v.can_edit_personal ? () => onEdit('bank') : undefined}
+          note={isSelf ? 'Used for your salary. To change it, contact HR.' : undefined}>
+          <Fields rows={[
+            ['Account number', emp.bank_account_masked
+              ? <SecretValue masked={emp.bank_account_masked} canReveal={v.can_reveal_bank} what="account number" reveal={async () => (await empApi.revealBankAccount(emp.id)).account_number} />
+              : null],
+            ['IFSC', emp.bank_ifsc ? <span className="tabular">{emp.bank_ifsc}</span> : null],
+            ['Bank', emp.bank_name],
           ]} />
         </InfoCard>
       )}
@@ -249,6 +265,7 @@ const SECTION_TITLES: Record<Section, string> = {
   personal: 'Edit personal details',
   address: 'Edit address',
   emergency: 'Edit emergency contacts',
+  bank: 'Edit bank details',
 }
 
 function EditDrawer({ emp, section, onClose }: { emp: EmployeeDetail; section: Section | null; onClose: () => void }) {
@@ -273,6 +290,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
     date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
     address_line1: emp.address?.address_line1 ?? '', address_line2: emp.address?.address_line2 ?? '', city: emp.address?.city ?? '',
     state: emp.address?.state ?? '', postal_code: emp.address?.postal_code ?? '', country: emp.address?.country ?? 'India',
+    bank_account_number: '', bank_ifsc: emp.bank_ifsc ?? '', bank_name: emp.bank_name ?? '',
   }
   const [values, setValues] = useState(initial)
   const [contacts, setContacts] = useState<EmergencyContact[]>(emp.emergency_contacts?.length ? emp.emergency_contacts : [{ name: '', relationship: '', phone: '' }])
@@ -286,6 +304,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
     contact: isSelf && !hrEdit ? ['mobile'] : ['work_email', 'personal_email', 'mobile'],
     personal: ['full_name', 'date_of_birth', 'gender', 'pan'],
     address: ['address_line1', 'address_line2', 'city', 'state', 'postal_code', 'country'],
+    bank: ['bank_account_number', 'bank_ifsc', 'bank_name'],
   }
 
   const submit = async () => {
@@ -300,7 +319,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
       } else {
         const body: Record<string, unknown> = {}
         for (const k of FIELDS[section]) {
-          if (k === 'pan' && !values.pan.trim()) continue // blank means "keep the current PAN"
+          if ((k === 'pan' || k === 'bank_account_number') && !values[k].trim()) continue // blank means "keep the current value"
           if (values[k] !== initial[k]) body[k] = values[k] === '' ? null : values[k]
         }
         if (Object.keys(body).length === 0) { onClose(); return }
@@ -393,6 +412,19 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
           </>
         )}
 
+        {section === 'bank' && (
+          <>
+            {field('bank_account_number', emp.bank_account_masked ? `Account number (current ${emp.bank_account_masked})` : 'Account number', {
+              inputMode: 'numeric', autoComplete: 'off', inputClassName: 'tabular',
+              hint: emp.bank_account_masked ? 'Leave empty to keep the current number. Stored encrypted.' : 'Stored encrypted.',
+            })}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {field('bank_ifsc', 'IFSC', { placeholder: 'HDFC0001234', inputClassName: 'tabular uppercase' })}
+              {field('bank_name', 'Bank name')}
+            </div>
+          </>
+        )}
+
         {section === 'emergency' && (
           <>
             <p className="text-[14px] text-ink-2">Up to three people HR can contact in an emergency.</p>
@@ -474,7 +506,13 @@ function DocumentsTab({ emp }: { emp: EmployeeDetail }) {
             <li key={d.id} className="flex flex-wrap items-center gap-4 px-6 py-4">
               <DocIcon type={d.content_type} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{d.title}</p>
+                <p className="flex flex-wrap items-center gap-2 font-semibold">
+                  <span className="truncate">{d.title}</span>
+                  {d.review_status === 'pending' && <StatusPill tone="attention">Awaiting review</StatusPill>}
+                  {d.review_status === 'verified' && <StatusPill tone="good">Verified</StatusPill>}
+                  {d.review_status === 'rejected' && <StatusPill tone="bad">Rejected</StatusPill>}
+                </p>
+                {d.review_status === 'rejected' && d.review_note && <p className="text-[13px] text-bad">{d.review_note}</p>}
                 <p className="text-[13px] text-ink-3">
                   {DOCUMENT_CATEGORIES[d.category]}, {formatBytes(d.size_bytes)}, added {timeAgo(d.uploaded_at)}{d.uploaded_by ? ` by ${d.uploaded_by}` : ''}
                 </p>
@@ -589,5 +627,55 @@ function HistoryTab({ emp }: { emp: EmployeeDetail }) {
         </ol>
       )}
     </Card>
+  )
+}
+
+/* ---------------------------------------------------------------- onboarding (HR) */
+
+function OnboardingStrip({ emp }: { emp: EmployeeDetail }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [asking, setAsking] = useState(false)
+  const [note, setNote] = useState('')
+  const flag = useMutation({
+    mutationFn: () => onbApi.flag(emp.id, note.trim()),
+    onSuccess: async (v) => {
+      qc.setQueryData(['employee', emp.id], v.employee)
+      await qc.invalidateQueries({ queryKey: ['onboarding'] })
+      setAsking(false)
+      setNote('')
+      toast('good', `${emp.full_name} has been asked to complete onboarding. They’ll get an email.`)
+    },
+    onError: (e) => toast('bad', e instanceof ApiError ? e.message : 'That didn’t work.'),
+  })
+  const status = ONBOARDING_STATUS[emp.onboarding_status]
+  if (emp.onboarding_status !== 'active') {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-3.5">
+        <ClipboardCheck aria-hidden className="size-5 text-brand-ink" />
+        <p className="flex-1 font-medium">Onboarding: <span className="font-bold">{status.label}</span></p>
+        {emp.viewer.can_manage_onboarding && (
+          <Link to={`/hr/onboarding/${emp.id}`}><Button size="sm" variant="secondary">Open onboarding</Button></Link>
+        )}
+      </div>
+    )
+  }
+  if (!emp.viewer.can_manage_onboarding || emp.employment_status !== 'active' || !emp.has_login) return null
+  return (
+    <>
+      <div className="flex justify-end">
+        <Button variant="ghost" size="sm" onClick={() => setAsking(true)}><ClipboardCheck aria-hidden className="size-4" /> Ask to complete onboarding</Button>
+      </div>
+      <Dialog open={asking} onClose={() => setAsking(false)} title="Ask to complete onboarding?"
+        description={`${emp.full_name} gets an email, and until HR verifies their details again they can only use the onboarding screens.`}>
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); flag.mutate() }}>
+          <TextField label="Note for them (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please add your bank details" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>
+            <Button type="submit" busy={flag.isPending}>Send request</Button>
+          </div>
+        </form>
+      </Dialog>
+    </>
   )
 }

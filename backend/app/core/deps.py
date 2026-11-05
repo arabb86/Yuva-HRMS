@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.errors import forbidden, unauthorized
 from app.core.security import decode_access_token
-from app.models import EmploymentStatus, User
+from app.models import EmploymentStatus, OnboardingStatus, User
 
 
 def _bearer(request: Request) -> str:
@@ -53,10 +53,18 @@ def current_user_allowing_password_change(request: Request, db: Session = Depend
     return user
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+def current_user_onboarding(request: Request, db: Session = Depends(get_db)) -> User:
+    """Signed in with their own password, whether or not onboarding is finished. Only onboarding endpoints use this."""
     user, _ = _load_user(request, db)
     if user.must_change_password:
         raise forbidden("password_change_required", "Please set a new password first.")
+    return user
+
+
+def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    user = current_user_onboarding(request, db)
+    if user.employee.onboarding_status != OnboardingStatus.active:
+        raise forbidden("onboarding_incomplete", "Finish your onboarding first.")
     return user
 
 

@@ -1,0 +1,201 @@
+import uuid
+from urllib.parse import quote
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.deps import current_user_onboarding, require, require_any
+from app.core.errors import bad_request
+from app.models import User
+from app.schemas.employees import EmergencyContactsIn
+from app.schemas.onboarding import (
+    DocumentReviewIn,
+    DocumentTypeIn,
+    DocumentTypeOut,
+    DocumentTypePatch,
+    NoteIn,
+    OnboardingListItem,
+    OnboardingSelfIn,
+    OnboardingSettings,
+    OnboardingSummary,
+    OnboardingView,
+    OptionalNoteIn,
+)
+from app.services import employees as emp_service
+from app.services import onboarding as svc
+from app.services import settings as settings_service
+from app.services.audit import RequestMeta
+from app.services.email import deliver
+
+router = APIRouter(tags=["onboarding"])
+
+
+def _me(db: Session, user: User):
+    return emp_service.get_visible(db, user, user.employee_id)
+
+
+async def _read_upload(file: UploadFile) -> bytes:
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.", {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    return data
+
+
+# ---------------------------------------------------------------- the new hire
+
+@router.get("/onboarding/me", response_model=OnboardingView)
+def my_onboarding(user: User = Depends(current_user_onboarding), db: Session = Depends(get_db)):
+    emp, rel = _me(db, user)
+    return svc.view(db, emp, user, rel)
+
+
+@router.patch("/onboarding/me", response_model=OnboardingView)
+def save_my_onboarding(body: OnboardingSelfIn, request: Request, user: User = Depends(current_user_onboarding),
+                       db: Session = Depends(get_db)):
+    emp, rel = _me(db, user)
+    svc.save_self(db, emp, body, user, RequestMeta.from_request(request))
+    db.refresh(emp)
+    return svc.view(db, emp, user, rel)
+
+
+@router.put("/onboarding/me/emergency-contacts", response_model=OnboardingView)
+def save_my_contacts(body: EmergencyContactsIn, request: Request, user: User = Depends(current_user_onboarding),
+                     db: Session = Depends(get_db)):
+    emp, rel = _me(db, user)
+    svc.set_emergency_self(db, emp, body.contacts, user, RequestMeta.from_request(request))
+    return svc.view(db, emp, user, rel)
+
+
+@router.post("/onboarding/me/documents", response_model=OnboardingView, status_code=status.HTTP_201_CREATED)
+async def upload_my_document(request: Request, file: UploadFile = File(...), document_type_id: uuid.UUID = Form(...),
+                             user: User = Depends(current_user_onboarding), db: Session = Depends(get_db)):
+    emp, rel = _me(db, user)
+    data = await _read_upload(file)
+    svc.upload_self(db, emp, data=data, filename=file.filename, type_id=document_type_id, actor=user,
+                    meta=RequestMeta.from_request(request))
+    return svc.view(db, emp, user, rel)
+
+
+@router.delete("/onboarding/me/documents/{doc_id}", response_model=OnboardingView)
+def remove_my_document(doc_id: uuid.UUID, request: Request, user: User = Depends(current_user_onboarding),
+                       db: Session = Depends(get_db)):
+    emp, rel = _me(db, user)
+    svc.remove_self(db, emp, doc_id, user, RequestMeta.from_request(request))
+    return svc.view(db, emp, user, rel)
+
+
+@router.get("/onboarding/me/documents/{doc_id}/download")
+def download_my_document(doc_id: uuid.UUID, request: Request, user: User = Depends(current_user_onboarding),
+                         db: Session = Depends(get_db)):
+    emp, _ = _me(db, user)
+    doc, data = emp_service.download_document(db, emp, doc_id, user, RequestMeta.from_request(request))
+    return Response(content=data, media_type=doc.content_type, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(doc.original_filename)}",
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/onboarding/me/submit", response_model=OnboardingView)
+def submit_my_onboarding(request: Request, user: User = Depends(current_user_onboarding), db: Session = Depends(get_db)):
+    emp, rel = _me(db, user)
+    svc.submit(db, emp, user, RequestMeta.from_request(request))
+    return svc.view(db, emp, user, rel)
+
+
+# ---------------------------------------------------------------- HR
+
+@router.get("/onboarding", response_model=list[OnboardingListItem])
+def onboarding_list(
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(invited|in_progress|submitted|returned|overdue)$"),
+    q: str | None = Query(default=None, max_length=100),
+    _: User = Depends(require("onboarding.manage")),
+    db: Session = Depends(get_db),
+):
+    return svc.list_onboarding(db, status=status_filter, q=q)
+
+
+@router.get("/onboarding/summary", response_model=OnboardingSummary)
+def onboarding_summary(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    return svc.summary(db)
+
+
+@router.get("/onboarding/settings", response_model=OnboardingSettings)
+def get_onboarding_settings(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    return OnboardingSettings(**settings_service.get(db, "onboarding"))
+
+
+@router.put("/onboarding/settings", response_model=OnboardingSettings)
+def put_onboarding_settings(body: OnboardingSettings, request: Request, actor: User = Depends(require("onboarding.manage")),
+                            db: Session = Depends(get_db)):
+    return OnboardingSettings(**settings_service.put(db, "onboarding", body.model_dump(), actor, RequestMeta.from_request(request)))
+
+
+@router.get("/document-types", response_model=list[DocumentTypeOut])
+def document_types(include_inactive: bool = True, _: User = Depends(require_any("onboarding.manage", "employees.read")),
+                   db: Session = Depends(get_db)):
+    return svc.list_document_types(db, active_only=not include_inactive)
+
+
+@router.post("/document-types", response_model=DocumentTypeOut, status_code=status.HTTP_201_CREATED)
+def create_document_type(body: DocumentTypeIn, request: Request, actor: User = Depends(require("onboarding.manage")),
+                         db: Session = Depends(get_db)):
+    return svc.create_document_type(db, body, actor, RequestMeta.from_request(request))
+
+
+@router.patch("/document-types/{type_id}", response_model=DocumentTypeOut)
+def update_document_type(type_id: uuid.UUID, body: DocumentTypePatch, request: Request,
+                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    return svc.patch_document_type(db, type_id, body, actor, RequestMeta.from_request(request))
+
+
+def _hr_target(db: Session, actor: User, employee_id: uuid.UUID):
+    emp, rel = emp_service.get_visible(db, actor, employee_id)
+    return emp, rel
+
+
+@router.get("/onboarding/{employee_id}", response_model=OnboardingView)
+def onboarding_detail(employee_id: uuid.UUID, actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/documents/{doc_id}/review", response_model=OnboardingView)
+def review_document(employee_id: uuid.UUID, doc_id: uuid.UUID, body: DocumentReviewIn, request: Request,
+                    actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    svc.review_document(db, emp, doc_id, body.status, body.note, actor, RequestMeta.from_request(request))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/return", response_model=OnboardingView)
+def return_onboarding(employee_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                      actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.return_for_changes(db, emp, body.note, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/activate", response_model=OnboardingView)
+def activate_onboarding(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                        actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.activate(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/flag", response_model=OnboardingView)
+def flag_onboarding(employee_id: uuid.UUID, body: OptionalNoteIn, request: Request, background: BackgroundTasks,
+                    actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.flag(db, emp, body.note, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/resend-invite", response_model=OnboardingView)
+def resend_onboarding_invite(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                             actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.resend_invite(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)

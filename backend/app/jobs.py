@@ -1,0 +1,48 @@
+"""Background jobs.
+
+Run once from a scheduler (cron, Cloud Scheduler):   python -m app.jobs
+Or let the API run them itself every RUN_JOBS_EVERY_MINUTES (RUN_SCHEDULER=true, the default).
+Each job is safe to run repeatedly and from more than one place at once.
+"""
+
+import logging
+import threading
+
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.services.email import deliver
+from app.services.onboarding import send_due_reminders
+
+log = logging.getLogger("yuva.jobs")
+
+
+def run_once() -> int:
+    with SessionLocal() as db:
+        emails = send_due_reminders(db)
+    for email in emails:
+        deliver(email)
+    if emails:
+        log.info("sent %s onboarding reminder(s)", len(emails))
+    return len(emails)
+
+
+def start_background_scheduler() -> threading.Event:
+    stop = threading.Event()
+    every = max(get_settings().run_jobs_every_minutes, 1) * 60
+
+    def loop():
+        delay = 10  # first run shortly after start-up, then on the interval
+        while not stop.wait(delay):
+            delay = every
+            try:
+                run_once()
+            except Exception:  # noqa: BLE001 - a failed run must not stop future runs
+                log.exception("background job run failed")
+
+    threading.Thread(target=loop, name="yuva-jobs", daemon=True).start()
+    return stop
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    print(f"Sent {run_once()} onboarding reminder(s).")

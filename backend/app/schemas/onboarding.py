@@ -1,0 +1,170 @@
+import uuid
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.models import DocumentCategory, Gender
+from app.schemas.employees import (
+    PAN_RE,
+    DocumentOut,
+    EmployeeDetail,
+    EmployeeListItem,
+    _account,
+    _AddressFields,
+    _clean,
+    _ifsc,
+    _mobile,
+)
+
+# ---------------- Document types ----------------
+
+
+class DocumentTypeIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+    category: DocumentCategory = DocumentCategory.other
+    is_mandatory: bool = False
+
+    clean = field_validator("name", "description")(classmethod(lambda cls, v: _clean(v)))
+
+
+class DocumentTypePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+    is_mandatory: bool | None = None
+    is_active: bool | None = None
+
+    clean = field_validator("name", "description")(classmethod(lambda cls, v: _clean(v)))
+
+
+class DocumentTypeOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    category: DocumentCategory
+    is_mandatory: bool
+    is_active: bool
+
+
+# ---------------- Settings ----------------
+
+
+class OnboardingSettings(BaseModel):
+    # Negative = days before the joining date, positive = days after. Limited to a sensible range.
+    reminder_offset_days: int = Field(ge=-30, le=60)
+
+
+# ---------------- What the new hire fills in ----------------
+
+
+class OnboardingSelfIn(_AddressFields):
+    """Fields a new hire completes. Only the fields sent are changed."""
+
+    mobile: str | None = Field(default=None, max_length=20)
+    date_of_birth: date | None = None
+    gender: Gender | None = None
+    pan: str | None = Field(default=None, max_length=10)
+    bank_account_number: str | None = Field(default=None, max_length=24)
+    bank_ifsc: str | None = Field(default=None, max_length=11)
+    bank_name: str | None = Field(default=None, max_length=120)
+
+    clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
+    clean_b = field_validator("bank_name")(classmethod(lambda cls, v: _clean(v)))
+    clean_acct = field_validator("bank_account_number")(classmethod(lambda cls, v: _account(v)))
+    clean_ifsc = field_validator("bank_ifsc")(classmethod(lambda cls, v: _ifsc(v)))
+
+    @field_validator("pan")
+    @classmethod
+    def _pan(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        v = v.strip().upper()
+        if not PAN_RE.match(v):
+            raise ValueError("Enter a valid PAN, e.g. ABCDE1234F.")
+        return v
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _dob(cls, v: date | None) -> date | None:
+        if v and v >= date.today():
+            raise ValueError("Date of birth must be in the past.")
+        return v
+
+
+# ---------------- Review actions ----------------
+
+
+class NoteIn(BaseModel):
+    note: str = Field(min_length=3, max_length=1000)
+
+    clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
+
+
+class OptionalNoteIn(BaseModel):
+    note: str | None = Field(default=None, max_length=1000)
+
+    clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
+
+
+class DocumentReviewIn(BaseModel):
+    status: Literal["verified", "rejected"]
+    note: str | None = Field(default=None, max_length=500)
+
+    clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
+
+
+# ---------------- Progress ----------------
+
+SectionKey = Literal["personal", "contact", "address", "emergency", "bank", "documents"]
+
+
+class ChecklistItem(BaseModel):
+    key: SectionKey
+    label: str
+    done: bool
+    missing: list[str]
+
+
+class DocumentRequirement(BaseModel):
+    type: DocumentTypeOut
+    status: Literal["missing", "pending", "verified", "rejected"]
+    documents: list[DocumentOut]
+
+
+class OnboardingView(BaseModel):
+    status: str
+    editable: bool
+    note: str | None
+    submitted_at: datetime | None
+    completed_at: datetime | None
+    flagged_at: datetime | None
+    reminder_sent_at: datetime | None
+    reminder_due_on: date | None
+    checklist: list[ChecklistItem]
+    requirements: list[DocumentRequirement]
+    progress_done: int
+    progress_total: int
+    can_submit: bool
+    submit_blockers: list[str]
+    can_activate: bool
+    activate_blockers: list[str]
+    employee: EmployeeDetail
+
+
+class OnboardingListItem(EmployeeListItem):
+    onboarding_status: str
+    progress_done: int
+    progress_total: int
+    submitted_at: datetime | None
+    reminder_sent_at: datetime | None
+    pending_documents: int
+    overdue: bool
+
+
+class OnboardingSummary(BaseModel):
+    invited: int
+    in_progress: int
+    submitted: int
+    returned: int
+    overdue: int
