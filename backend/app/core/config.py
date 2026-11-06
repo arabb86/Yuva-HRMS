@@ -73,9 +73,27 @@ class Settings(BaseSettings):
     # Office time zone as minutes from UTC (India: +330). Used to decide what "today" is.
     org_utc_offset_minutes: int = 330
 
+    # --- Attendance --------------------------------------------------------
+    # Addresses of the reverse proxies / load balancers in front of the API, comma-separated
+    # (e.g. TRUSTED_PROXIES=10.0.0.0/8). Only requests arriving from these may set the
+    # X-Forwarded-For header; anyone else's header is ignored. Empty = trust no proxy and use
+    # the direct connection address. This must be set correctly in production, or every
+    # check-in will appear to come from the proxy.
+    trusted_proxies: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
     # --- First Super Admin (used only by the seed command) ---------------
     seed_superadmin_name: str = "System Administrator"
     seed_superadmin_email: str = "admin@example.com"
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def split_proxies(cls, v):
+        import ipaddress
+
+        items = [p.strip() for p in v.split(",") if p.strip()] if isinstance(v, str) else list(v or [])
+        for item in items:
+            ipaddress.ip_network(item, strict=False)  # fail at start-up, not at the first check-in
+        return items
 
     @field_validator("cors_origins", mode="before")
     @classmethod

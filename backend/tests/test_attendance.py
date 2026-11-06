@@ -1,0 +1,312 @@
+"""Phase 5: office-network attendance, day rules, requests and approvals."""
+
+from datetime import date, time, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+
+from app.core import client_ip as cip
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.main import app
+from app.models import AttendanceDay, AuditLog, User
+from app.seed import ensure_attendance_defaults
+from app.services import attendance as svc
+from tests.conftest import auth, login, make_user
+
+OFFICE = "183.83.38.235"
+OFFICE_V6 = "2406:b400:d13:4434:9d4c:21b8:c5a5:fbb6"
+HOME = "49.37.10.20"
+
+
+@pytest.fixture
+def at():
+    """A test client whose requests come from the given address."""
+    clients = []
+
+    def make(ip: str) -> TestClient:
+        c = TestClient(app, base_url="http://testserver", client=(ip, 50000))
+        c.__enter__()
+        clients.append(c)
+        return c
+
+    yield make
+    for c in clients:
+        c.__exit__(None, None, None)
+
+
+def _setup(client):
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+    hr_code, _, hr_uid = make_user(["hr_admin"], "Hema Rao", "hema@example.com")
+    mgr_code, _, mgr_uid = make_user(["manager"], "Mohan Das", "mohan@example.com")
+    emp_code, _, emp_uid = make_user(["employee"], "Esha Nair", "esha@example.com")
+    solo_code, _, solo_uid = make_user(["employee"], "Sam Iyer", "sam@example.com")
+    other_code, _, _ = make_user(["manager"], "Omar Khan", "omar@example.com")
+    with SessionLocal() as db:
+        mgr = db.get(User, mgr_uid).employee
+        for uid in (hr_uid, mgr_uid, emp_uid, solo_uid):
+            db.get(User, uid).employee.date_of_joining = date(2024, 1, 1)
+        db.get(User, emp_uid).employee.manager_id = mgr.id
+        db.commit()
+        ids = {k: str(db.get(User, u).employee_id) for k, u in (("hr", hr_uid), ("mgr", mgr_uid), ("emp", emp_uid), ("solo", solo_uid))}
+    tok = lambda code: auth(login(client, code)["access_token"])  # noqa: E731
+    return {"hr": tok(hr_code), "mgr": tok(mgr_code), "emp": tok(emp_code), "solo": tok(solo_code), "other": tok(other_code),
+            "ids": ids}
+
+
+def _put_day(emp_id, d: date, ci: str | None, co: str | None):
+    """Record a past day directly, as a check-in on that day would have."""
+    with SessionLocal() as db:
+        from app.models import Employee
+
+        emp = db.get(Employee, emp_id)
+        row = AttendanceDay(employee_id=emp.id, work_date=d)
+        svc._snapshot(row, svc.rules_on(svc.shift_for(emp, svc.default_shift(db)), d))
+        if ci:
+            row.check_in_at = svc._at(d, time.fromisoformat(ci))
+            row.check_in_network = "Lakdipul office (IPv4)"
+        if co:
+            row.check_out_at = svc._at(d, time.fromisoformat(co))
+        db.add(row)
+        db.commit()
+
+
+# ---------------------------------------------------------------- the network check
+
+def test_check_in_only_from_the_office_network(client, at):
+    s = _setup(client)
+    office, home, v6 = at(OFFICE), at(HOME), at(OFFICE_V6)
+
+    t = office.get("/api/v1/me/attendance/today", headers=s["emp"]).json()
+    assert t["network"] == {"ip": OFFICE, "network": "Lakdipul office (IPv4)", "allowed": True} and t["can_check_in"]
+    assert home.get("/api/v1/me/attendance/today", headers=s["emp"]).json()["network"]["allowed"] is False
+
+    r = home.post("/api/v1/me/attendance/check-in", headers=s["emp"])
+    assert r.status_code == 403 and r.json()["code"] == "not_office_network" and HOME in r.json()["message"]
+    # A header claiming to be the office is ignored when no proxy is trusted.
+    r = home.post("/api/v1/me/attendance/check-in", headers={**s["emp"], "X-Forwarded-For": OFFICE})
+    assert r.status_code == 403
+
+    r = office.post("/api/v1/me/attendance/check-in", headers=s["emp"])
+    assert r.status_code == 200, r.text
+    day = r.json()["day"]
+    assert day["check_in"] and day["check_in_network"] == "Lakdipul office (IPv4)" and day["status"] in ("working", "present")
+    assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).json()["code"] == "already_checked_in"
+    assert home.post("/api/v1/me/attendance/check-out", headers=s["emp"]).status_code == 403
+    r = office.post("/api/v1/me/attendance/check-out", headers=s["emp"])
+    assert r.status_code == 200 and r.json()["day"]["check_out"]
+
+    # Any device in the office IPv6 range counts.
+    assert v6.post("/api/v1/me/attendance/check-in", headers=s["solo"]).json()["day"]["check_in_network"] == "Lakdipul office (IPv6)"
+    assert client.post("/api/v1/me/attendance/check-out", headers=s["mgr"]).json()["code"] == "not_checked_in"
+
+    # HR sees the rejected attempts (a sign the office IP may have changed) and their own address.
+    view = home.get("/api/v1/attendance/networks", headers=s["hr"]).json()
+    assert view["your_ip"] == HOME and view["your_network"] is None
+    assert view["rejected_recently"][0]["ip"] == HOME and view["rejected_recently"][0]["attempts"] == 3
+    with SessionLocal() as db:
+        assert db.query(AuditLog).filter(AuditLog.action == "attendance.check_in").count() == 2
+
+
+def _req(peer: str, xff: str | None = None) -> Request:
+    headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+    return Request({"type": "http", "client": (peer, 1), "headers": headers, "method": "GET", "path": "/"})
+
+
+def test_forwarded_header_trusted_only_from_configured_proxies(monkeypatch):
+    assert str(cip.client_ip(_req("8.8.8.8", OFFICE))) == "8.8.8.8"
+    assert str(cip.client_ip(_req("::ffff:183.83.38.235"))) == OFFICE
+    monkeypatch.setattr(get_settings(), "trusted_proxies", ["10.0.0.0/8"])
+    cip._trusted.cache_clear()
+    try:
+        assert str(cip.client_ip(_req("10.1.2.3", OFFICE))) == OFFICE
+        # The client can prepend anything; only the right-most untrusted hop counts.
+        assert str(cip.client_ip(_req("10.1.2.3", f"{OFFICE}, 8.8.8.8"))) == "8.8.8.8"
+        assert str(cip.client_ip(_req("10.1.2.3", "8.8.8.8, 10.9.9.9"))) == "8.8.8.8"
+        assert str(cip.client_ip(_req("10.1.2.3", "not-an-ip"))) == "10.1.2.3"
+        assert str(cip.client_ip(_req("8.8.4.4", OFFICE))) == "8.8.4.4"  # not a trusted proxy
+    finally:
+        cip._trusted.cache_clear()
+
+
+# ---------------------------------------------------------------- day rules
+
+def test_day_statuses_follow_the_shift(client):
+    s = _setup(client)
+    emp = s["ids"]["emp"]
+    mon = date(2026, 10, 5)
+    assert mon.weekday() == 0
+    d = lambda n: mon + timedelta(days=n)  # noqa: E731
+    _put_day(emp, d(0), "10:05", "19:10")  # present, within grace
+    _put_day(emp, d(1), "10:20", "19:00")  # late, still a full day
+    _put_day(emp, d(2), "10:00", "15:00")  # 5 hours: half day
+    _put_day(emp, d(3), "10:00", "12:00")  # 2 hours: absent
+    # d(4) Friday: nothing recorded -> absent
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday half-day shift, 4 hours: present
+    # d(6) Sunday -> weekly off
+    _put_day(emp, d(8), "09:55", None)  # Tuesday, forgot to check out
+    _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, left an hour early
+    client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": d(7).isoformat(), "name": "Dussehra"})
+
+    days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
+    st = lambda n: days[d(n).isoformat()]["status"]  # noqa: E731
+    assert [st(n) for n in range(10)] == ["present", "present", "half_day", "absent", "absent", "present", "weekly_off",
+                                          "holiday", "missing_checkout", "present"]
+    assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 20
+    assert not days[d(0).isoformat()]["late"]
+    assert days[d(5).isoformat()]["shift"]["end"] == "14:00"
+    assert days[d(7).isoformat()]["holiday_name"] == "Dussehra"
+    assert days[d(9).isoformat()]["left_early"] is False  # off until HR switches it on
+
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"left_early_enabled": True}).status_code == 200
+    m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
+    w = next(x for x in m["days"] if x["date"] == d(9).isoformat())
+    assert w["left_early"] and w["early_minutes"] == 60
+    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 1
+    assert m["summary"]["holidays"] == 1 and m["summary"]["missing_checkout"] == 1
+    before = next(x for x in client.get("/api/v1/me/attendance?month=2023-12", headers=s["emp"]).json()["days"])
+    assert before["status"] == "not_employed"
+
+
+# ---------------------------------------------------------------- requests and approvals
+
+def test_correction_goes_to_the_manager(client):
+    s = _setup(client)
+    fri = date(2026, 10, 9)
+    body = {"kind": "correction", "start_date": fri.isoformat(), "check_in_time": "10:00", "check_out_time": "19:00",
+            "reason": "Office internet was down"}
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={**body, "check_in_time": None}).json()["code"] == "check_in_needed"
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={**body, "check_out_time": "09:00"}).status_code == 422
+    r = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=body)
+    assert r.status_code == 201, r.text
+    req = r.json()
+    assert req["status"] == "pending" and req["can_cancel"] and not req["can_review"]
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=body).json()["code"] == "request_exists"
+    month = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
+    assert next(x for x in month["days"] if x["date"] == fri.isoformat())["has_pending_request"]
+
+    # The manager sees it; another manager doesn't; the employee can't approve their own.
+    queue = client.get("/api/v1/attendance/requests", headers=s["mgr"]).json()
+    assert [q["id"] for q in queue] == [req["id"]] and queue[0]["can_review"]
+    assert client.get("/api/v1/attendance/requests", headers=s["other"]).json() == []
+    assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["other"], json={}).status_code == 404
+    assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["emp"], json={}).status_code == 403
+    assert client.post(f"/api/v1/attendance/requests/{req['id']}/reject", headers=s["mgr"], json={}).json()["code"] == "note_required"
+    r = client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={"note": "OK"})
+    assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Mohan Das"
+    assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={}).json()["code"] == "already_reviewed"
+    day = next(x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]
+               if x["date"] == fri.isoformat())
+    assert day["status"] == "present" and day["is_corrected"] and day["check_in"] == "10:00"
+
+    # The manager sees the team register and month, never other people's.
+    m = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["mgr"])
+    assert m.status_code == 200 and m.json()["can_edit"] is False
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['solo']}?month=2026-10", headers=s["mgr"]).status_code == 404
+    reg = client.get("/api/v1/attendance/register", headers=s["mgr"]).json()
+    assert [r["employee"]["full_name"] for r in reg] == ["Esha Nair"]
+    assert client.get("/api/v1/attendance/register", headers=s["emp"]).status_code == 403
+
+
+def test_no_manager_falls_back_to_hr_and_wfh_skips_the_network(client, at):
+    s = _setup(client)
+    home = at(HOME)
+    today = svc.org_today()
+    wfh = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
+           "reason": "Plumber visit"}
+    r = client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=wfh)
+    assert r.status_code == 201
+    assert client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=wfh).json()["code"] == "request_exists"
+    assert client.get("/api/v1/attendance/requests", headers=s["mgr"]).json() == []
+    hr_q = client.get("/api/v1/attendance/requests", headers=s["hr"]).json()
+    assert len(hr_q) == 1 and hr_q[0]["can_review"]
+    assert home.post("/api/v1/me/attendance/check-in", headers=s["solo"]).status_code == 403  # still pending
+    client.post(f"/api/v1/attendance/requests/{r.json()['id']}/approve", headers=s["hr"], json={})
+    r = home.post("/api/v1/me/attendance/check-in", headers=s["solo"])
+    assert r.status_code == 200 and r.json()["day"]["check_in_network"] == "Work from home" and r.json()["day"]["remote"]
+
+    # Cancelling: only your own, only while pending.
+    r = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                    json={"kind": "on_duty", "start_date": today.isoformat(), "reason": "Client visit in Gachibowli"})
+    rid = r.json()["id"]
+    assert client.post(f"/api/v1/me/attendance/requests/{rid}/cancel", headers=s["solo"]).status_code == 404
+    assert client.post(f"/api/v1/me/attendance/requests/{rid}/cancel", headers=s["emp"]).json()["status"] == "cancelled"
+
+
+def test_hr_fixes_days_but_not_their_own(client):
+    s = _setup(client)
+    d = date(2026, 10, 8)
+    body = {"check_in_time": "10:00", "check_out_time": "19:00", "note": "Badge reader log"}
+    url = f"/api/v1/attendance/employees/{s['ids']['emp']}/days/{d.isoformat()}"
+    assert client.put(url, headers=s["mgr"], json=body).status_code == 403
+    assert client.put(url, headers=s["hr"], json=body).status_code == 204
+    m = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["hr"]).json()
+    assert m["can_edit"] and next(x for x in m["days"] if x["date"] == d.isoformat())["status"] == "present"
+    own = f"/api/v1/attendance/employees/{s['ids']['hr']}/days/{d.isoformat()}"
+    assert client.put(own, headers=s["hr"], json=body).json()["code"] == "self_change_not_allowed"
+    future = f"/api/v1/attendance/employees/{s['ids']['emp']}/days/{(svc.org_today() + timedelta(days=2)).isoformat()}"
+    assert client.put(future, headers=s["hr"], json=body).status_code == 400
+
+
+# ---------------------------------------------------------------- settings and reports
+
+def test_shifts_holidays_networks_and_report(client):
+    s = _setup(client)
+    shifts = client.get("/api/v1/attendance/shifts", headers=s["hr"]).json()
+    general = shifts[0]
+    assert general["is_default"] and [d["weekday"] for d in general["days"]] == [0, 1, 2, 3, 4, 5]
+    assert general["days"][5] == {"weekday": 5, "start_time": "10:00", "end_time": "14:00", "full_day_minutes": 240,
+                                  "half_day_minutes": 120}
+    early = {"name": "Early", "grace_minutes": 10, "days": [
+        {"weekday": wd, "start_time": "08:00", "end_time": "17:00", "full_day_minutes": 480, "half_day_minutes": 240}
+        for wd in range(5)]}
+    assert client.post("/api/v1/attendance/shifts", headers=s["mgr"], json=early).status_code == 403
+    r = client.post("/api/v1/attendance/shifts", headers=s["hr"], json=early)
+    assert r.status_code == 201 and not r.json()["is_default"]
+    sid = r.json()["id"]
+    assert client.post("/api/v1/attendance/shifts", headers=s["hr"], json=early).json()["code"] == "name_taken"
+
+    # Assign it to Esha: her days now follow it, and Saturday becomes a weekly off for her.
+    assert client.patch(f"/api/v1/employees/{s['ids']['emp']}", headers=s["hr"], json={"shift_id": sid}).status_code == 200
+    assert client.get(f"/api/v1/employees/{s['ids']['emp']}", headers=s["hr"]).json()["shift"]["name"] == "Early"
+    days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
+    assert days["2026-10-05"]["shift"]["start"] == "08:00" and days["2026-10-10"]["status"] == "weekly_off"
+    assert client.patch(f"/api/v1/attendance/shifts/{sid}", headers=s["hr"], json={"is_active": False}).json()["code"] == "shift_in_use"
+    assert client.patch(f"/api/v1/attendance/shifts/{general['id']}", headers=s["hr"],
+                        json={"is_active": False}).json()["code"] == "default_shift"
+    r = client.patch(f"/api/v1/attendance/shifts/{sid}", headers=s["hr"], json={"is_default": True})
+    assert r.json()["is_default"]
+    assert [x["name"] for x in client.get("/api/v1/attendance/shifts", headers=s["hr"]).json() if x["is_default"]] == ["Early"]
+
+    # Holidays.
+    h = client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": "2026-12-25", "name": "Christmas"})
+    assert h.status_code == 201
+    assert client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": "2026-12-25", "name": "X-mas"}).status_code == 409
+    assert [x["name"] for x in client.get("/api/v1/attendance/holidays?year=2026", headers=s["emp"]).json()] == ["Christmas"]
+    assert client.delete(f"/api/v1/attendance/holidays/{h.json()['id']}", headers=s["hr"]).status_code == 204
+
+    # Networks: normalised, de-duplicated, too-wide ranges refused.
+    r = client.post("/api/v1/attendance/networks", headers=s["hr"], json={"name": "Backup line", "cidr": "203.0.113.7"})
+    assert r.status_code == 201 and r.json()["cidr"] == "203.0.113.7/32"
+    assert client.post("/api/v1/attendance/networks", headers=s["hr"], json={"name": "Dup", "cidr": "203.0.113.7/32"}).status_code == 409
+    assert client.post("/api/v1/attendance/networks", headers=s["hr"], json={"name": "All", "cidr": "0.0.0.0/0"}).status_code == 422
+    assert client.post("/api/v1/attendance/networks", headers=s["hr"], json={"name": "Bad", "cidr": "office"}).status_code == 422
+    nid = r.json()["id"]
+    assert client.patch(f"/api/v1/attendance/networks/{nid}", headers=s["hr"], json={"is_active": False}).json()["is_active"] is False
+    assert client.delete(f"/api/v1/attendance/networks/{nid}", headers=s["hr"]).status_code == 204
+
+    # Monthly report: HR sees everyone, the manager their team; CSV downloads.
+    _put_day(s["ids"]["emp"], date(2026, 10, 5), "08:00", "17:00")
+    rows = client.get("/api/v1/attendance/report?month=2026-10", headers=s["hr"]).json()
+    assert len(rows) == 5
+    assert [r["employee"]["full_name"] for r in client.get("/api/v1/attendance/report?month=2026-10", headers=s["mgr"]).json()] == ["Esha Nair"]
+    csv = client.get("/api/v1/attendance/report.csv?month=2026-10", headers=s["hr"])
+    assert csv.headers["content-type"].startswith("text/csv") and "attendance-2026-10.csv" in csv.headers["content-disposition"]
+    assert csv.text.splitlines()[0].startswith("Employee ID,Name") and "Esha Nair" in csv.text
+    summ = client.get("/api/v1/attendance/summary", headers=s["hr"]).json()
+    assert {"expected", "checked_in", "late", "pending_requests"} <= set(summ)
+

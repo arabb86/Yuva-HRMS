@@ -9,6 +9,8 @@ from app.services.audit import RequestMeta
 DEFAULTS: dict[str, dict] = {
     # One reminder, sent this many days from the joining date: negative = before, positive = after.
     "onboarding": {"reminder_offset_days": -2},
+    # "Left early" is recorded but not flagged until HR switches it on (each shift sets the minutes).
+    "attendance": {"left_early_enabled": False},
 }
 
 

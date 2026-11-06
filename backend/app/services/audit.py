@@ -16,9 +16,11 @@ class RequestMeta:
 
     @classmethod
     def from_request(cls, request: Request) -> "RequestMeta":
-        # Direct peer address. Forwarded headers are only trusted once a known
-        # reverse proxy is configured (needed for attendance in Phase 5).
-        ip = request.client.host if request.client else None
+        # The real client address; forwarded headers count only from TRUSTED_PROXIES.
+        from app.core.client_ip import client_ip
+
+        found = client_ip(request)
+        ip = str(found) if found else None
         ua = (request.headers.get("user-agent") or "")[:300] or None
         return cls(ip=ip, user_agent=ua)
 

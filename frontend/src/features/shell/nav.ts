@@ -34,7 +34,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: '/', label: 'Home', icon: Home },
       { to: '/me/profile', label: 'My profile', icon: IdCard, permission: 'me.profile' },
-      { to: '/me/attendance', label: 'My attendance', icon: Clock, permission: 'me.attendance', phase: 5 },
+      { to: '/me/attendance', label: 'My attendance', icon: Clock, permission: 'me.attendance' },
       { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave', phase: 6 },
       { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets', phase: 7 },
       { to: '/me/payslips', label: 'My payslips', icon: FileText, permission: 'me.payslips', phase: 8 },
@@ -45,6 +45,7 @@ export const NAV: NavGroup[] = [
     label: 'My team',
     items: [
       { to: '/team', label: 'My team', icon: UsersRound, permission: 'team.read' },
+      { to: '/team/attendance', label: 'Team attendance', icon: Clock, permission: 'team.read' },
       { to: '/team/approvals', label: 'Approvals', icon: CalendarCheck, permission: 'leave.approve.team', phase: 6 },
     ],
   },
@@ -56,7 +57,7 @@ export const NAV: NavGroup[] = [
       { to: '/hr/organisation', label: 'Organisation', icon: Building2, permission: 'settings.manage' },
       { to: '/hr/onboarding', label: 'Onboarding', icon: UserPlus, permission: 'onboarding.manage' },
       { to: '/hr/offboarding', label: 'Offboarding', icon: Exit, permission: 'offboarding.manage' },
-      { to: '/hr/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.manage', phase: 5 },
+      { to: '/hr/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.manage' },
       { to: '/hr/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.manage', phase: 6 },
       { to: '/hr/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'timesheets.manage', phase: 7 },
       { to: '/hr/payroll', label: 'Payroll', icon: Wallet, permission: 'payroll.read', phase: 8 },
@@ -69,7 +70,7 @@ export const NAV: NavGroup[] = [
       { to: '/admin/users', label: 'Users', icon: UserRound, permission: 'users.read' },
       { to: '/admin/roles', label: 'Roles', icon: ShieldCheck, permission: 'roles.read' },
       { to: '/admin/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.read' },
-      { to: '/admin/settings', label: 'Settings', icon: Settings, permission: 'settings.manage', phase: 5 },
+      { to: '/admin/settings', label: 'Settings', icon: Settings, permission: 'settings.manage', phase: 11 },
     ],
   },
 ]

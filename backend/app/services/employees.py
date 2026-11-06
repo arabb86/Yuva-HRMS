@@ -53,6 +53,7 @@ from app.schemas.employees import (
     PersonRef,
     Ref,
     SelfUpdateIn,
+    ShiftRef,
     Viewer,
 )
 from app.services import audit
@@ -63,7 +64,7 @@ from app.services.email import OutgoingEmail
 ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
 ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
 
-EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "manager_id"}
+EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "manager_id", "shift_id"}
 SELF_FIELDS = {"mobile", "address_line1", "address_line2", "city", "state", "postal_code", "country"}
 
 FIELD_LABELS = {
@@ -86,6 +87,7 @@ FIELD_LABELS = {
     "designation_id": "Designation",
     "location_id": "Work location",
     "manager_id": "Reporting manager",
+    "shift_id": "Shift",
     "emergency_contacts": "Emergency contacts",
     "bank_account_number": "Bank account number",
     "bank_ifsc": "IFSC",
@@ -246,6 +248,7 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
     return EmployeeDetail(
         **to_list_item(emp).model_dump(),
         onboarding_status=emp.onboarding_status.value,
+        shift=ShiftRef(id=emp.shift.id, name=emp.shift.name) if emp.shift else None,
         has_login=emp.user is not None,
         direct_reports=[_person(r) for r in reports],
         date_of_birth=emp.date_of_birth if private else None,
@@ -348,6 +351,11 @@ def _display(db: Session, field: str, value) -> str | None:
     if field == "location_id":
         item = db.get(Location, value)
         return item.name if item else str(value)
+    if field == "shift_id":
+        from app.models import Shift
+
+        sh = db.get(Shift, value)
+        return sh.name if sh else str(value)
     if field == "manager_id":
         m = db.get(Employee, value)
         return f"{m.full_name} ({m.employee_code})" if m else str(value)
@@ -434,6 +442,12 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         _active_org(db, Location, values["location_id"], "location_id")
     if "manager_id" in values:
         _validate_manager(db, emp.id, values["manager_id"])
+    if values.get("shift_id"):
+        from app.models import Shift
+
+        sh = db.get(Shift, values["shift_id"])
+        if sh is None or not sh.is_active:
+            raise bad_request("invalid_shift", "Choose an active shift.", {"shift_id": "Choose an active shift."})
     _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
     return _save(db, emp, values, actor, meta, self_service=False)
 

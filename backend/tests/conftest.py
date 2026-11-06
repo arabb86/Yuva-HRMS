@@ -41,7 +41,8 @@ def _schema():
 def _clean():
     with engine.begin() as conn:
         conn.execute(text(
-            "TRUNCATE exit_checklist_items, exit_cases, exit_checklist_template, audit_logs, email_logs, password_reset_tokens, "
+            "TRUNCATE attendance_requests, attendance_days, holidays, office_networks, shift_days, shifts, "
+            "exit_checklist_items, exit_cases, exit_checklist_template, audit_logs, email_logs, password_reset_tokens, "
             "refresh_tokens, user_roles, users, employees, "
             "emergency_contacts, employee_documents, document_types, app_settings, departments, designations, locations, "
             "role_permissions, roles, permissions RESTART IDENTITY CASCADE; ALTER SEQUENCE employee_number_seq RESTART WITH 1;"

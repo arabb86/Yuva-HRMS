@@ -120,6 +120,8 @@ class Employee(UUIDPk, Timestamps, Base):
     designation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("designations.id", ondelete="RESTRICT"), index=True)
     location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("locations.id", ondelete="RESTRICT"), index=True)
     manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), index=True)
+    # Working hours (Phase 5). Empty means the default shift.
+    shift_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("shifts.id", ondelete="RESTRICT"), index=True)
 
     onboarding_status: Mapped[OnboardingStatus] = mapped_column(
         Enum(OnboardingStatus, name="onboarding_status"), nullable=False, default=OnboardingStatus.invited
@@ -143,6 +145,7 @@ class Employee(UUIDPk, Timestamps, Base):
     designation: Mapped[Designation | None] = relationship(lazy="joined")
     location: Mapped[Location | None] = relationship(lazy="joined")
     manager: Mapped["Employee | None"] = relationship(remote_side="Employee.id", lazy="joined", join_depth=1)
+    shift: Mapped["Shift | None"] = relationship(lazy="joined")  # noqa: F821
     emergency_contacts: Mapped[list["EmergencyContact"]] = relationship(
         back_populates="employee", cascade="all, delete-orphan", order_by="EmergencyContact.position", lazy="selectin"
     )

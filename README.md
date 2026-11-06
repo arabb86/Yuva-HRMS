@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 4 (Offboarding) complete.**
+**Status: Phase 5 (Attendance) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
@@ -16,8 +16,13 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   with the agreed last working day, or starts an exit directly. Each exit gets a checklist from an editable
   template; managers tick the handover. The day after the last working day the sign-in is switched off
   automatically and the person is marked as having left. Records are kept.
+- Phase 5: attendance. Check-in and check-out only from an approved office network (public IP or range),
+  judged against each person's shift: late after the grace period, full day, half day or absent by time in
+  the office. HR manages office networks, shifts (per-weekday hours, assigned per employee), holidays and
+  the "left early" rule. Employees request corrections or work-from-home / on-duty days; the reporting
+  manager approves (HR when there's none). Day register, monthly report with CSV export, team view.
 
-Later modules (attendance, leave, timesheets, payroll, training) arrive in
+Later modules (leave, timesheets, payroll, training) arrive in
 phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
 
 ## Layout
@@ -58,7 +63,7 @@ cp .env.example .env            # then edit DATABASE_URL and JWT_SECRET
 createdb yuva_hrms
 alembic upgrade head
 python -m app.seed              # prints YIS0001 and its temporary password once
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --no-proxy-headers
 
 # Frontend (second terminal)
 cd frontend
@@ -83,6 +88,13 @@ cd frontend && npm run lint && npm run build
 ```
 
 CI (`.github/workflows/ci.yml`) runs both on every push and pull request.
+
+## Trying attendance locally
+
+On your own machine the app sees your connection as a local or Docker address, not the office IP, so
+check-in is refused at first (that's the rule working). Sign in as HR, open **Attendance → Settings**,
+and press **Add this network** next to "Your connection". Check-in then works from your machine.
+Remove that entry again before go-live.
 
 ## Who sees what (Phase 2)
 
@@ -126,6 +138,11 @@ All thresholds are environment settings (`backend/.env.example`), not confirmed 
 - Set a real `FIELD_ENCRYPTION_KEY` and back it up with the database (without it, stored PANs and bank account numbers can't be read).
 - Move document storage to cloud object storage (Google Cloud Storage) and include it in backups.
 - Serve the web app and `/api` from the same domain over HTTPS.
-- Set `FORWARDED_ALLOW_IPS` to the load balancer's address only.
+- Set `TRUSTED_PROXIES` to the address range of the load balancer / reverse proxy in front of the API, and
+  nothing else. Then check Attendance → Settings from the office: "Your connection" must show the office's
+  public IP. If it shows a private address, the proxy isn't trusted; if `TRUSTED_PROXIES` is too wide,
+  people can fake their address.
+- Confirm with the internet provider (ACT Fibernet) that the office IPv4 address is **static**, and check
+  both office network entries against what Attendance → Settings shows from the office.
 - Configure SPF/DKIM for the sending domain so invites aren't marked as spam.
 - Backups, monitoring and a restore test.

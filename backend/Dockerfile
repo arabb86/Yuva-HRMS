@@ -16,8 +16,7 @@ ENV FILE_STORAGE_DIR=/data/files
 USER appuser
 
 EXPOSE 8000
-# Forwarded client IPs are trusted only from the addresses in FORWARDED_ALLOW_IPS
-# (your load balancer). Never set it to "*" unless the API is unreachable except
-# through that proxy, or anyone can fake their IP address.
-ENV FORWARDED_ALLOW_IPS=127.0.0.1
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
+# The app works out the real client address itself (attendance depends on it), trusting
+# X-Forwarded-For only from TRUSTED_PROXIES. Uvicorn's own header handling is switched
+# off so there is exactly one place that decides.
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-proxy-headers"]

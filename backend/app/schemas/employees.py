@@ -158,8 +158,14 @@ class Viewer(BaseModel):
     can_manage_onboarding: bool = False
 
 
+class ShiftRef(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
 class EmployeeDetail(EmployeeListItem):
     onboarding_status: str
+    shift: ShiftRef | None = None  # empty = the default shift
     has_login: bool
     direct_reports: list[PersonRef]
     # Present only for HR and the employee themselves:
@@ -226,6 +232,7 @@ class EmployeeUpdateIn(_AddressFields):
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     manager_id: uuid.UUID | None = None
+    shift_id: uuid.UUID | None = None
     bank_account_number: str | None = Field(default=None, max_length=24)
     bank_ifsc: str | None = Field(default=None, max_length=11)
     bank_name: str | None = Field(default=None, max_length=120)

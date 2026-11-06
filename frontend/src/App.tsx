@@ -14,6 +14,7 @@ import { EmployeeProfilePage, MyProfilePage, OrganisationPage, TeamMemberPage, T
 import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
 import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
+import { EmployeeAttendancePage, HrAttendancePage, MyAttendancePage, TeamAttendancePage } from '@/features/attendance/pages'
 import { NewHirePage } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
@@ -63,6 +64,11 @@ export default function App() {
                 <Route path="/hr/employees/:id" element={<RequirePermission permission="employees.read"><EmployeeProfilePage /></RequirePermission>} />
                 <Route path="/hr/onboarding" element={<RequirePermission permission="onboarding.manage"><OnboardingListPage /></RequirePermission>} />
                 <Route path="/hr/onboarding/:id" element={<RequirePermission permission="onboarding.manage"><OnboardingReviewPage /></RequirePermission>} />
+                <Route path="/me/attendance" element={<RequirePermission permission="me.attendance"><MyAttendancePage /></RequirePermission>} />
+                <Route path="/team/attendance" element={<RequirePermission permission="team.read"><TeamAttendancePage /></RequirePermission>} />
+                <Route path="/team/attendance/:id" element={<RequirePermission permission="team.read"><EmployeeAttendancePage back={{ to: '/team/attendance', label: 'Team attendance' }} /></RequirePermission>} />
+                <Route path="/hr/attendance" element={<RequirePermission permission="attendance.manage"><HrAttendancePage /></RequirePermission>} />
+                <Route path="/hr/attendance/:id" element={<RequirePermission permission="attendance.manage"><EmployeeAttendancePage back={{ to: '/hr/attendance', label: 'Attendance' }} /></RequirePermission>} />
                 <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />

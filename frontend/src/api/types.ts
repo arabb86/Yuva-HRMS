@@ -135,6 +135,7 @@ export type EmergencyContact = { name: string; relationship: string; phone: stri
 
 export type EmployeeDetail = EmployeeListItem & {
   onboarding_status: OnboardingStatus
+  shift: { id: string; name: string } | null
   has_login: boolean
   direct_reports: PersonRef[]
   date_of_birth: string | null
@@ -283,3 +284,82 @@ export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'reque
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number }
 
 export type ExitTemplateItem = { id: string; title: string; description: string | null; owner: ChecklistOwner; is_active: boolean }
+
+/* ---------------- Attendance ---------------- */
+
+export type DayStatus = 'upcoming' | 'not_checked_in' | 'working' | 'present' | 'half_day' | 'absent' | 'missing_checkout'
+  | 'weekly_off' | 'holiday' | 'not_employed'
+
+export type AttendanceDay = {
+  date: string
+  day_type: 'working' | 'weekly_off' | 'holiday'
+  holiday_name: string | null
+  status: DayStatus
+  check_in: string | null
+  check_out: string | null
+  check_in_at: string | null
+  check_out_at: string | null
+  check_in_network: string | null
+  check_out_network: string | null
+  remote: 'work_from_home' | 'on_duty' | null
+  late: boolean
+  late_minutes: number
+  left_early: boolean
+  early_minutes: number
+  worked_minutes: number | null
+  shift: { name: string; start: string; end: string; full_day_minutes: number; half_day_minutes: number; grace_minutes: number } | null
+  is_corrected: boolean
+  note: string | null
+  has_pending_request: boolean
+}
+
+export type AttendanceSummary = {
+  working_days: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number
+  left_early: number; remote: number; holidays: number; weekly_offs: number; worked_minutes: number
+}
+
+export type AttendanceMonth = { month: string; employee: EmployeeListItem; days: AttendanceDay[]; summary: AttendanceSummary; can_edit: boolean }
+
+export type AttendanceToday = {
+  day: AttendanceDay
+  network: { ip: string | null; network: string | null; allowed: boolean }
+  can_check_in: boolean
+  can_check_out: boolean
+  left_early_enabled: boolean
+}
+
+export type RequestKind = 'correction' | 'work_from_home' | 'on_duty'
+export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+
+export type AttendanceRequest = {
+  id: string
+  kind: RequestKind
+  start_date: string
+  end_date: string
+  check_in_time: string | null
+  check_out_time: string | null
+  reason: string
+  status: RequestStatus
+  created_at: string
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  employee: EmployeeListItem
+  can_review: boolean
+  can_cancel: boolean
+}
+
+export type RegisterRow = { employee: EmployeeListItem; day: AttendanceDay }
+export type ReportRow = { employee: EmployeeListItem; summary: AttendanceSummary }
+export type AttendanceCounts = { date: string; expected: number; checked_in: number; late: number; not_checked_in: number; remote: number; pending_requests: number }
+
+export type OfficeNetwork = { id: string; name: string; cidr: string; is_active: boolean; is_private: boolean; created_at: string }
+export type NetworksView = {
+  networks: OfficeNetwork[]
+  your_ip: string | null
+  your_network: string | null
+  rejected_recently: { ip: string; attempts: number; people: number; last_at: string }[]
+}
+export type ShiftDay = { weekday: number; start_time: string; end_time: string; full_day_minutes: number; half_day_minutes: number }
+export type Shift = { id: string; name: string; is_default: boolean; is_active: boolean; grace_minutes: number; early_leave_minutes: number; days: ShiftDay[]; people: number }
+export type Holiday = { id: string; date: string; name: string }

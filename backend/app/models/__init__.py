@@ -1,3 +1,14 @@
+from app.models.attendance import (
+    AttendanceDay,
+    AttendanceMode,
+    AttendanceRequest,
+    Holiday,
+    OfficeNetwork,
+    RequestKind,
+    RequestStatus,
+    Shift,
+    ShiftDay,
+)
 from app.models.audit import AuditLog, EmailLog
 from app.models.auth import PasswordResetToken, Permission, RefreshToken, Role, User, role_permissions, user_roles
 from app.models.base import Base
@@ -21,6 +32,15 @@ from app.models.offboarding import ChecklistOwner, ExitCase, ExitChecklistItem, 
 from app.models.settings import AppSetting
 
 __all__ = [
+    "AttendanceDay",
+    "AttendanceMode",
+    "AttendanceRequest",
+    "Holiday",
+    "OfficeNetwork",
+    "RequestKind",
+    "RequestStatus",
+    "Shift",
+    "ShiftDay",
     "AppSetting",
     "AuditLog",
     "ChecklistOwner",

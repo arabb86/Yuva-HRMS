@@ -17,6 +17,7 @@ import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
 import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, ONBOARDING_STATUS, formatBytes, formatDate } from '@/lib/labels'
 import { ManagerSelect, OrgSelect, useOrgLists } from './EmployeesPage'
+import { ShiftSelect } from '@/features/attendance/ShiftSelect'
 
 type Tab = 'overview' | 'documents' | 'history'
 type Section = 'employment' | 'contact' | 'personal' | 'address' | 'emergency' | 'bank'
@@ -179,6 +180,7 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
           ['Employment type', emp.employment_type ? EMPLOYMENT_TYPES[emp.employment_type] : null],
           ['Joined', emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
           ['Reports to', emp.manager ? <PersonLink p={emp.manager} links={links} /> : null],
+          ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
       </InfoCard>
 
@@ -288,7 +290,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
 
   const initial: Record<string, string> = {
     department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '', location_id: emp.location?.id ?? '',
-    manager_id: emp.manager?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
+    manager_id: emp.manager?.id ?? '', shift_id: emp.shift?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
     full_name: emp.full_name, personal_email: emp.personal_email, work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
     date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
     address_line1: emp.address?.address_line1 ?? '', address_line2: emp.address?.address_line2 ?? '', city: emp.address?.city ?? '',
@@ -303,7 +305,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   )
 
   const FIELDS: Record<Exclude<Section, 'emergency'>, string[]> = {
-    employment: ['designation_id', 'department_id', 'location_id', 'manager_id', 'employment_type', 'date_of_joining'],
+    employment: ['designation_id', 'department_id', 'location_id', 'manager_id', 'shift_id', 'employment_type', 'date_of_joining'],
     contact: isSelf && !hrEdit ? ['mobile'] : ['work_email', 'personal_email', 'mobile'],
     personal: ['full_name', 'date_of_birth', 'gender', 'pan'],
     address: ['address_line1', 'address_line2', 'city', 'state', 'postal_code', 'country'],
@@ -361,6 +363,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
             <OrgSelect label="Department" items={org.departments} value={values.department_id} onChange={set('department_id')} error={errors.department_id} />
             <OrgSelect label="Work location" items={org.locations} value={values.location_id} onChange={set('location_id')} error={errors.location_id} />
             <ManagerSelect value={values.manager_id} onChange={(m) => setValues((v) => ({ ...v, manager_id: m }))} error={errors.manager_id} excludeId={emp.id} />
+            <ShiftSelect value={values.shift_id} onChange={set('shift_id')} error={errors.shift_id} />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="ed-type" className="text-[13.5px] font-semibold">Employment type</label>

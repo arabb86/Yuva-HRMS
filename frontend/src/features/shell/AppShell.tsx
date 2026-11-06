@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { KeyRound, LogOut, Menu as MenuIcon, Search, X } from 'lucide-react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { ThemeSwitch } from '@/components/ThemeSwitch'
 import { Avatar, Menu } from '@/components/ui'
@@ -30,6 +30,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     ...g,
     items: g.items.filter((i) => i.phase === undefined && (!i.permission || can(i.permission))),
   })).filter((g) => g.items.length > 0)
+  // Highlight the most specific match only, so /team/attendance doesn't also light up "My team".
+  const { pathname } = useLocation()
+  const active = groups.flatMap((g) => g.items).map((i) => i.to)
+    .filter((to) => (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)))
+    .sort((a, b) => b.length - a.length)[0]
 
   return (
     <nav aria-label="Main" className="flex flex-col gap-5 px-3 pb-6">
@@ -43,12 +48,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   to={item.to}
                   end={item.to === '/'}
                   onClick={onNavigate}
-                  className={({ isActive }) =>
-                    cx(
-                      'flex h-9 items-center gap-3 rounded-[10px] px-3 text-[14.5px] font-medium transition-colors',
-                      isActive ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink',
-                    )
-                  }
+                  aria-current={item.to === active ? 'page' : undefined}
+                  className={cx(
+                    'flex h-9 items-center gap-3 rounded-[10px] px-3 text-[14.5px] font-medium transition-colors',
+                    item.to === active ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink',
+                  )}
                 >
                   <item.icon aria-hidden className="size-[18px] shrink-0" />
                   <span className="truncate">{item.label}</span>
