@@ -1,0 +1,245 @@
+"""Phase 8: HR-defined salary components, CTC salaries, monthly runs and payslips."""
+
+from datetime import date, timedelta
+from decimal import Decimal as D
+
+from app.core.db import SessionLocal
+from app.models import Employee, HalfDay, LeaveRequest, LeaveStatus, LeaveType, User
+from app.seed import ensure_attendance_defaults
+from app.services import attendance as att
+from app.services import email as email_service
+from app.services.payroll_calc import Comp, calculate
+from tests.conftest import auth, login, make_user
+
+TODAY = att.org_today()
+LAST = (TODAY.replace(day=1) - timedelta(days=1)).replace(day=1)  # last month
+LAST_END = TODAY.replace(day=1) - timedelta(days=1)
+MONTH = LAST.strftime("%Y-%m")
+
+PT = [{"up_to": 15000, "amount": 0}, {"up_to": 20000, "amount": 150}, {"up_to": None, "amount": 200}]
+COMPS = [
+    Comp("1", "Basic", "BASIC", "earning", "percent_ctc", D(50), position=1),
+    Comp("2", "HRA", "HRA", "earning", "percent_of", D(40), base_code="BASIC", position=2),
+    Comp("3", "Special", "SPECIAL", "earning", "remainder", position=3),
+    Comp("4", "Employer PF", "PF_ER", "employer", "percent_of", D(12), base_code="BASIC", base_cap=D(15000), position=4),
+    Comp("5", "Employer ESI", "ESI_ER", "employer", "percent_gross", D("3.25"), gross_limit=D(21000), position=5),
+    Comp("6", "PF", "PF", "deduction", "percent_of", D(12), base_code="BASIC", base_cap=D(15000), position=6),
+    Comp("7", "ESI", "ESI", "deduction", "percent_gross", D("0.75"), gross_limit=D(21000), position=7),
+    Comp("8", "PT", "PT", "deduction", "slab", slabs=PT, prorate=False, position=8),
+    Comp("9", "TDS", "TDS", "deduction", "manual", prorate=False, position=9),
+]
+
+
+# ---------------------------------------------------------------- the maths
+
+def test_ctc_to_gross_to_net():
+    r = calculate(COMPS, D(600000))  # 50,000 a month
+    amounts = {x["code"]: D(x["amount"]) for x in r.lines}
+    assert amounts["BASIC"] == 25000 and amounts["HRA"] == 10000 and amounts["PF_ER"] == 1800  # PF on the 15,000 ceiling
+    assert r.gross == 48200 and amounts["SPECIAL"] == 13200 and r.gross + r.employer_costs == 50000
+    assert amounts["ESI_ER"] == 0 and amounts["ESI"] == 0  # gross above the ESI limit
+    assert amounts["PT"] == 200 and r.deductions == 2000 and r.net == 46200 and r.exceptions == []
+
+    # Low salary: employer ESI is part of CTC, solved so that gross + employer costs = CTC exactly.
+    r = calculate(COMPS, D(240000))
+    assert r.gross + r.employer_costs == 20000
+    amounts = {x["code"]: D(x["amount"]) for x in r.lines}
+    assert amounts["ESI_ER"] == 592 and amounts["ESI"] == 137 and amounts["PT"] == 150
+
+    # Unpaid days: prorated earnings, deductions on the actual amounts; ESI eligibility stays on the full month.
+    r = calculate(COMPS, D(240000), D(28) / D(30), {"9": D(500)})
+    amounts = {x["code"]: D(x["amount"]) for x in r.lines}
+    assert amounts["BASIC"] == 9333 and amounts["TDS"] == 500 and amounts["ESI"] > 0
+    assert r.net == r.gross - r.deductions
+
+
+def test_problems_are_reported():
+    over = [Comp("1", "Basic", "BASIC", "earning", "percent_ctc", D(90)), Comp("2", "HRA", "HRA", "earning", "percent_of", D(50),
+            base_code="BASIC"), Comp("3", "Special", "SPECIAL", "earning", "remainder")]
+    assert calculate(over, D(120000)).exceptions[0]["level"] == "block"
+    missing = [Comp("1", "HRA", "HRA", "earning", "percent_of", D(40), base_code="BASIC")]
+    assert "BASIC" in calculate(missing, D(120000)).exceptions[0]["message"]
+    no_rest = [Comp("1", "Basic", "BASIC", "earning", "percent_ctc", D(50))]
+    assert calculate(no_rest, D(120000)).exceptions[0]["level"] == "warn"
+    tax = [Comp("1", "Basic", "BASIC", "earning", "percent_ctc", D(100)), Comp("2", "TDS", "TDS", "deduction", "manual")]
+    assert any(e["level"] == "block" for e in calculate(tax, D(120000), D(1), {"2": D(20000)}).exceptions)
+
+
+# ---------------------------------------------------------------- through the API
+
+def _setup(client):
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+    people = {}
+    for key, roles, name, email in (("hr", ["hr_admin"], "Hema Rao", "hema@example.com"),
+                                    ("hr2", ["hr_admin"], "Harsh Pal", "harsh@example.com"),
+                                    ("admin", ["super_admin"], "Arun Sen", "arun@example.com"),
+                                    ("emp", ["employee"], "Esha Nair", "esha@example.com"),
+                                    ("new", ["employee"], "Sam Iyer", "sam@example.com"),
+                                    ("nosal", ["manager"], "Mohan Das", "mohan@example.com")):
+        people[key] = make_user(roles, name, email)
+    with SessionLocal() as db:
+        ids = {k: db.get(User, v[2]).employee_id for k, v in people.items()}
+        for k in ids:
+            db.get(Employee, ids[k]).date_of_joining = date(2024, 1, 1)
+        db.get(Employee, ids["new"]).date_of_joining = LAST.replace(day=11)  # joined part-way through last month
+        db.commit()
+    s = {k: auth(login(client, v[0])["access_token"]) for k, v in people.items()}
+    s["ids"] = {k: str(v) for k, v in ids.items()}
+    return s
+
+
+def _comp_ids(client, hr):
+    return {c["code"]: c["id"] for c in client.get("/api/v1/payroll/components", headers=hr).json()}
+
+
+def test_access_and_components(client):
+    s = _setup(client)
+    assert client.get("/api/v1/payroll/salaries", headers=s["admin"]).status_code == 403  # Super Admin can't see pay
+    assert client.get("/api/v1/payroll/salaries", headers=s["emp"]).status_code == 403
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()["code"] == "no_components"
+
+    r = client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    assert r.status_code == 201 and len(r.json()) == 10
+    by = {c["code"]: c for c in r.json()}
+    assert by["PF"]["applies_by_default"] is False and by["HRA"]["basis"] == "40% of BASIC"
+    assert client.post("/api/v1/payroll/components/template", headers=s["hr"]).json()["code"] == "not_empty"
+
+    bad = {"name": "Conveyance", "code": "CONV", "kind": "earning", "method": "percent_of", "value": 10, "base_code": "NOPE"}
+    assert client.post("/api/v1/payroll/components", headers=s["hr"], json=bad).json()["code"] == "invalid_base"
+    two = {"name": "Other rest", "code": "REST2", "kind": "earning", "method": "remainder"}
+    assert client.post("/api/v1/payroll/components", headers=s["hr"], json=two).json()["code"] == "one_remainder"
+    assert client.post("/api/v1/payroll/components", headers=s["hr"],
+                       json={"name": "X", "code": "XX", "kind": "deduction", "method": "percent_gross", "value": 150}).status_code == 422
+    basic = by["BASIC"]
+    rename = {k: basic[k] for k in ("name", "kind", "method", "value", "prorate", "applies_by_default")} | {"code": "BASE"}
+    assert client.put(f"/api/v1/payroll/components/{basic['id']}", headers=s["hr"], json=rename).json()["code"] == "in_use"
+
+
+def test_salaries_and_preview(client):
+    s = _setup(client)
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    ids = _comp_ids(client, s["hr"])
+    p = client.post("/api/v1/payroll/preview", headers=s["hr"], json={"annual_ctc": 600000, "overrides": {ids["PF"]: {"enabled": True},
+                                                                                                         ids["PF_ER"]: {"enabled": True}}}).json()
+    assert D(p["gross"]) == 48200 and D(p["net"]) == 46400  # PF on, PT still off
+
+    url = f"/api/v1/payroll/salaries/{s['ids']['emp']}"
+    body = {"annual_ctc": 600000, "effective_from": "2024-01-01", "overrides": {ids["PF"]: {"enabled": True}, ids["PF_ER"]: {"enabled": True}}}
+    assert client.post(url, headers=s["emp"], json=body).status_code == 403
+    r = client.post(url, headers=s["hr"], json=body)
+    assert r.status_code == 201 and D(r.json()["preview"]["net"]) == 46400
+    assert client.post(url, headers=s["hr"], json=body).json()["code"] == "date_taken"
+    raise_ = client.post(url, headers=s["hr"], json={**body, "annual_ctc": 720000, "effective_from": (TODAY + timedelta(days=40)).isoformat(),
+                                                     "note": "Annual revision"}).json()
+    assert len(raise_["history"]) == 2
+    rows = {r["employee"]["full_name"]: r for r in client.get("/api/v1/payroll/salaries", headers=s["hr"]).json()}
+    assert D(rows["Esha Nair"]["current"]["annual_ctc"]) == 600000 and D(rows["Esha Nair"]["upcoming"]["annual_ctc"]) == 720000
+    assert rows["Mohan Das"]["current"] is None
+    upcoming = raise_["history"][0]
+    assert client.delete(f"{url}/{upcoming['id']}", headers=s["hr"]).status_code == 200
+
+    own = f"/api/v1/payroll/salaries/{s['ids']['hr']}"
+    assert client.post(own, headers=s["hr"], json=body).json()["code"] == "self_change_not_allowed"
+    assert client.post(own, headers=s["hr2"], json=body).status_code == 201
+
+
+def test_monthly_run_finalise_reopen_and_payslips(client):
+    s = _setup(client)
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    ids = _comp_ids(client, s["hr"])
+    pf_on = {ids["PF"]: {"enabled": True}, ids["PF_ER"]: {"enabled": True}}
+    for who, ctc in (("emp", 600000), ("new", 360000), ("hr", 480000)):
+        hr = s["hr2"] if who == "hr" else s["hr"]
+        client.post(f"/api/v1/payroll/salaries/{s['ids'][who]}", headers=hr,
+                    json={"annual_ctc": ctc, "effective_from": "2024-01-01" if who != "new" else LAST.replace(day=11).isoformat(),
+                          "overrides": pf_on})
+    # Two days of unpaid leave for Esha last month.
+    with SessionLocal() as db:
+        lop = LeaveType(name="Loss of Pay", code="LOP", credit_method="none", is_paid=False)
+        db.add(lop)
+        db.flush()
+        d = LAST.replace(day=4)
+        while d.weekday() >= 5:
+            d += timedelta(days=1)
+        db.add(LeaveRequest(employee_id=s["ids"]["emp"], leave_type_id=lop.id, leave_year=d.year, start_date=d, end_date=d,
+                            days=1, reason="Personal", status=LeaveStatus.approved))
+        e = d + timedelta(days=7)
+        db.add(LeaveRequest(employee_id=s["ids"]["emp"], leave_type_id=lop.id, leave_year=e.year, start_date=e, end_date=e,
+                            half_day=HalfDay.first, days=D("0.5"), reason="Personal", status=LeaveStatus.approved))
+        db.commit()
+
+    future = (TODAY.replace(day=28) + timedelta(days=10)).strftime("%Y-%m")
+    assert client.post(f"/api/v1/payroll/runs/{future}", headers=s["hr"]).json()["code"] == "future_month"
+    r = client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"])
+    assert r.status_code == 201, r.text
+    run = r.json()
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()["code"] == "run_exists"
+    lines = {x["employee"]["full_name"]: x for x in run["lines"]}
+    assert set(lines) == {"Esha Nair", "Sam Iyer", "Hema Rao"}
+    assert {p["full_name"] for p in run["not_included"]} >= {"Mohan Das"}
+    days = (LAST_END - LAST).days + 1
+    esha = lines["Esha Nair"]
+    assert D(esha["period_days"]) == days and D(esha["leave_unpaid_days"]) == D("1.5") and D(esha["paid_days"]) == days - D("1.5")
+    assert D(esha["gross"]) < 48200 and D(esha["monthly_ctc"]) == 50000
+    sam = lines["Sam Iyer"]
+    assert D(sam["employed_days"]) == days - 10  # from the 11th
+    assert lines["Hema Rao"]["can_edit"] is False  # your own line
+
+    # HR adds a bonus for Esha and an unpaid day for Sam; their own line is refused.
+    lurl = f"/api/v1/payroll/runs/{MONTH}/lines"
+    r = client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={"manual": {ids["BONUS"]: 5000}, "extra_unpaid_days": 0})
+    esha2 = next(x for x in r.json()["lines"] if x["employee"]["full_name"] == "Esha Nair")
+    assert D(esha2["gross"]) == D(esha["gross"]) + 5000
+    client.put(f"{lurl}/{sam['id']}", headers=s["hr"], json={"extra_unpaid_days": 1})
+    assert client.put(f"{lurl}/{lines['Hema Rao']['id']}", headers=s["hr"], json={"extra_unpaid_days": 1}).status_code == 403
+
+    # A blocking problem stops finalising until it's fixed or the person is on hold.
+    client.put(f"{lurl}/{sam['id']}", headers=s["hr"], json={"extra_unpaid_days": 1, "manual": {ids["TDS"]: 999999}})
+    with SessionLocal() as db:  # TDS only applies when switched on for the person: switch it on for everyone
+        from app.models import SalaryComponent
+        db.get(SalaryComponent, ids["TDS"]).applies_by_default = True
+        db.commit()
+    client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"])
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"]).json()["code"] == "has_problems"
+    client.put(f"{lurl}/{sam['id']}", headers=s["hr"], json={"extra_unpaid_days": 1, "on_hold": True})
+    email_service.OUTBOX.clear()
+    r = client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"])
+    assert r.status_code == 200 and r.json()["status"] == "finalized" and r.json()["totals"]["on_hold"] == 1
+    assert sorted(m["To"] for m in email_service.OUTBOX) == ["esha@example.com", "hema@example.com"]
+
+    # Locked: no edits, no salary changes inside the month.
+    assert client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={}).json()["code"] == "finalized"
+    assert client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
+                       json={"annual_ctc": 1, "effective_from": LAST.replace(day=15).isoformat()}).json()["code"] == "month_finalized"
+    assert client.delete(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()["code"] == "was_finalized"
+
+    # Payslips: only your own, frozen at release.
+    slips = client.get("/api/v1/me/payslips", headers=s["emp"]).json()
+    assert len(slips) == 1 and slips[0]["version"] == 1
+    slip = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
+    assert D(slip["monthly_ctc"]) == 50000 and slip["employee"]["full_name"] == "Esha Nair"
+    assert [b["kind"] for b in slip["breakdown"]][:3] == ["earning", "earning", "earning"]
+    pdf = client.get(f"/api/v1/me/payslips/{MONTH}/pdf", headers=s["emp"])
+    assert pdf.content.startswith(b"%PDF") and "payslip-" in pdf.headers["content-disposition"]
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["new"]).status_code == 404  # on hold: nothing released
+    assert client.get(f"/api/v1/payroll/payslips/{s['ids']['emp']}/{MONTH}/pdf", headers=s["admin"]).status_code == 403
+
+    # Reopen needs a reason; the released payslip stays until a corrected one replaces it.
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={}).status_code == 422
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={"reason": "Bonus was wrong"}).json()["status"] == "draft"
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()["version"] == 1
+    client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={"manual": {ids["BONUS"]: 3000}})
+    r = client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"]).json()
+    assert r["version"] == 2 and [e["action"] for e in r["events"]] == ["started", "recalculated", "finalized", "reopened", "finalized"]
+    slip = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
+    assert slip["version"] == 2 and any(b["code"] == "BONUS" and b["amount"] == "3000" for b in slip["breakdown"])
+    assert len(client.get("/api/v1/me/payslips", headers=s["emp"]).json()) == 1
+
+    # Files for the accountant and the bank.
+    reg = client.get(f"/api/v1/payroll/runs/{MONTH}/register.csv", headers=s["hr"]).text
+    assert reg.startswith("Employee ID,Name") and "BASIC (earning)" in reg and "Esha Nair" in reg
+    bank = client.get(f"/api/v1/payroll/runs/{MONTH}/bank.csv", headers=s["hr"]).text
+    assert bank.startswith("Employee ID,Name,Bank,IFSC") and "Sam Iyer" not in bank
+    runs = client.get("/api/v1/payroll/runs", headers=s["hr"]).json()
+    assert runs[0]["status"] == "finalized" and runs[0]["totals"]["people"] == 2

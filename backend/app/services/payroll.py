@@ -1,0 +1,709 @@
+"""Payroll: components, salaries (CTC, effective-dated), monthly runs and payslips.
+
+Who: HR (payroll.manage) prepares and finalises; there is no separate approval (decided 10 Nov 2026).
+Nobody changes their own salary or their own line in a run. Super Admin has no payroll access.
+
+A month: HR starts the run, which works out a line for everyone employed that month with a salary.
+HR can add manual amounts (bonus, TDS...), extra unpaid days, or put someone on hold, and
+recalculate after leave or salaries change. Finalising locks the month and releases payslips (a
+frozen copy). Reopening needs a reason; the payslips already released stay until the month is
+finalised again, which releases a new version.
+"""
+
+import csv
+import io
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core import crypto
+from app.core.config import get_settings
+from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.models import (
+    ComponentKind,
+    ComponentMethod,
+    Employee,
+    EmployeeSalary,
+    EmploymentStatus,
+    LeaveRequest,
+    LeaveStatus,
+    PayrollLine,
+    PayrollRun,
+    Payslip,
+    RunEvent,
+    RunStatus,
+    SalaryComponent,
+    User,
+)
+from app.schemas.payroll import (
+    ComponentIn,
+    ComponentOut,
+    ComponentPatch,
+    EventOut,
+    LineIn,
+    LineOut,
+    Override,
+    PayslipOut,
+    PayslipSummary,
+    PreviewOut,
+    RunDetail,
+    RunSummary,
+    SalaryDetail,
+    SalaryIn,
+    SalaryOut,
+    SalaryRow,
+    Totals,
+)
+from app.services import attendance as att
+from app.services import audit
+from app.services import employees as emp_service
+from app.services import settings as settings_service
+from app.services.audit import RequestMeta
+from app.services.email import OutgoingEmail, queue_email
+from app.services.payroll_calc import Comp, basis_text, calculate
+
+ZERO = Decimal(0)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _names(db: Session, user_ids: set) -> dict:
+    ids = {i for i in user_ids if i}
+    if not ids:
+        return {}
+    return dict(db.execute(select(User.id, Employee.full_name).join(Employee, Employee.id == User.employee_id)
+                           .where(User.id.in_(ids))).all())
+
+
+def _not_self(actor: User, employee_id: uuid.UUID, what: str) -> None:
+    if actor.employee_id == employee_id:
+        raise forbidden("self_change_not_allowed", f"Another HR admin has to change your own {what}.")
+
+
+# ---------------------------------------------------------------- components
+
+def _comp(c: SalaryComponent) -> Comp:
+    return Comp(id=str(c.id), name=c.name, code=c.code, kind=c.kind.value, method=c.method.value, value=c.value,
+                base_code=c.base_code, base_cap=c.base_cap, gross_limit=c.gross_limit, slabs=c.slabs, prorate=c.prorate,
+                position=c.position)
+
+
+def component_out(c: SalaryComponent) -> ComponentOut:
+    return ComponentOut(id=c.id, name=c.name, code=c.code, kind=c.kind, method=c.method, value=c.value, base_code=c.base_code,
+                        base_cap=c.base_cap, gross_limit=c.gross_limit, slabs=c.slabs, prorate=c.prorate,
+                        applies_by_default=c.applies_by_default, is_active=c.is_active, description=c.description,
+                        basis=basis_text(_comp(c)), position=c.position)
+
+
+def list_components(db: Session) -> list[ComponentOut]:
+    return [component_out(c) for c in db.scalars(select(SalaryComponent).order_by(SalaryComponent.position, SalaryComponent.name)).all()]
+
+
+def _validate_component(db: Session, data: ComponentIn, exclude: uuid.UUID | None = None) -> None:
+    for field in ("code", "name"):
+        q = select(SalaryComponent.id).where(func.lower(getattr(SalaryComponent, field)) == getattr(data, field).lower())
+        if exclude:
+            q = q.where(SalaryComponent.id != exclude)
+        if db.scalar(q):
+            raise conflict("component_exists", f"Another component already uses that {field}.", {field: "Already used."})
+    if data.method == ComponentMethod.percent_of:
+        base = db.scalar(select(SalaryComponent).where(func.lower(SalaryComponent.code) == data.base_code.lower()))
+        if base is None or base.kind != ComponentKind.earning or base.id == exclude:
+            raise bad_request("invalid_base", "Choose an earning to take the percentage of.", {"base_code": "Choose an earning."})
+        if data.kind == ComponentKind.employer and base.method == ComponentMethod.remainder:
+            raise bad_request("invalid_base", "An employer cost can’t be based on the earning that takes the rest of the CTC.",
+                              {"base_code": "Not this one."})
+    if data.method == ComponentMethod.remainder:
+        q = select(SalaryComponent.id).where(SalaryComponent.method == ComponentMethod.remainder, SalaryComponent.is_active.is_(True))
+        if exclude:
+            q = q.where(SalaryComponent.id != exclude)
+        if db.scalar(q):
+            raise conflict("one_remainder", "Another earning already takes the rest of the CTC.", {"method": "Only one is allowed."})
+
+
+def _set_fields(c: SalaryComponent, data: ComponentIn) -> None:
+    for f in ("name", "code", "kind", "method", "value", "base_code", "base_cap", "gross_limit", "prorate",
+              "applies_by_default", "description"):
+        setattr(c, f, getattr(data, f))
+    c.slabs = [{"up_to": str(s.up_to) if s.up_to is not None else None, "amount": str(s.amount)} for s in data.slabs] \
+        if data.slabs else None
+
+
+def create_component(db: Session, data: ComponentIn, actor: User, meta: RequestMeta) -> ComponentOut:
+    _validate_component(db, data)
+    c = SalaryComponent(position=(db.scalar(select(func.max(SalaryComponent.position))) or 0) + 1)
+    _set_fields(c, data)
+    db.add(c)
+    db.flush()
+    audit.record(db, "payroll.component.created", actor_id=actor.id, meta=meta, entity_type="salary_component", entity_id=c.id,
+                 details={"name": c.name, "code": c.code, "basis": basis_text(_comp(c))})
+    db.commit()
+    return component_out(c)
+
+
+def update_component(db: Session, comp_id: uuid.UUID, data: ComponentPatch, actor: User, meta: RequestMeta) -> ComponentOut:
+    c = db.get(SalaryComponent, comp_id)
+    if c is None:
+        raise not_found("Component not found.")
+    _validate_component(db, data, exclude=c.id)
+    if c.code != data.code:
+        dependents = db.scalars(select(SalaryComponent.name).where(SalaryComponent.base_code == c.code)).all()
+        if dependents:
+            raise conflict("in_use", f"{', '.join(dependents)} {'is' if len(dependents) == 1 else 'are'} worked out from this code.",
+                           {"code": "Used by other components."})
+    before = basis_text(_comp(c))
+    _set_fields(c, data)
+    c.is_active = data.is_active
+    audit.record(db, "payroll.component.updated", actor_id=actor.id, meta=meta, entity_type="salary_component", entity_id=c.id,
+                 details={"name": c.name, "before": before, "after": basis_text(_comp(c)), "active": c.is_active})
+    db.commit()
+    return component_out(c)
+
+
+def reorder_components(db: Session, ids: list[uuid.UUID]) -> list[ComponentOut]:
+    rows = {c.id: c for c in db.scalars(select(SalaryComponent)).all()}
+    for i, cid in enumerate(ids):
+        if cid in rows:
+            rows[cid].position = i + 1
+    db.commit()
+    return list_components(db)
+
+
+# A starting point HR can apply and then change. Statutory items are added switched off: the rates
+# are examples to be confirmed with the company's accountant before use.
+TEMPLATE = [
+    dict(name="Basic", code="BASIC", kind="earning", method="percent_ctc", value=50, description="Example: half of CTC."),
+    dict(name="House Rent Allowance", code="HRA", kind="earning", method="percent_of", value=40, base_code="BASIC"),
+    dict(name="Special Allowance", code="SPECIAL", kind="earning", method="remainder"),
+    dict(name="Bonus / incentive", code="BONUS", kind="earning", method="manual", prorate=False),
+    dict(name="Employer PF", code="PF_ER", kind="employer", method="percent_of", value=12, base_code="BASIC", base_cap=15000,
+         applies_by_default=False, description="Check the rate and wage ceiling with your accountant before switching on."),
+    dict(name="Employer ESI", code="ESI_ER", kind="employer", method="percent_gross", value="3.25", gross_limit=21000,
+         applies_by_default=False, description="Check the rate and gross limit with your accountant before switching on."),
+    dict(name="Provident Fund", code="PF", kind="deduction", method="percent_of", value=12, base_code="BASIC", base_cap=15000,
+         applies_by_default=False, description="Check the rate and wage ceiling with your accountant before switching on."),
+    dict(name="ESI", code="ESI", kind="deduction", method="percent_gross", value="0.75", gross_limit=21000,
+         applies_by_default=False, description="Check the rate and gross limit with your accountant before switching on."),
+    dict(name="Professional Tax", code="PT", kind="deduction", method="slab", prorate=False, applies_by_default=False,
+         slabs=[{"up_to": 15000, "amount": 0}, {"up_to": 20000, "amount": 150}, {"up_to": None, "amount": 200}],
+         description="Telangana slabs as an example; confirm with your accountant before switching on."),
+    dict(name="TDS (income tax)", code="TDS", kind="deduction", method="manual", prorate=False, applies_by_default=False,
+         description="Enter each person’s monthly tax as worked out by your accountant."),
+]
+
+
+def apply_template(db: Session, actor: User, meta: RequestMeta) -> list[ComponentOut]:
+    if db.scalar(select(SalaryComponent.id).limit(1)):
+        raise conflict("not_empty", "The example can only be added when there are no components yet.")
+    for i, t in enumerate(TEMPLATE):
+        data = ComponentIn(**{k: v for k, v in t.items()})
+        c = SalaryComponent(position=i + 1)
+        _set_fields(c, data)
+        db.add(c)
+    audit.record(db, "payroll.component.template", actor_id=actor.id, meta=meta, entity_type="salary_component",
+                 details={"count": len(TEMPLATE)})
+    db.commit()
+    return list_components(db)
+
+
+# ---------------------------------------------------------------- one person's components
+
+def comps_for(components: list[SalaryComponent], overrides: dict) -> list[Comp]:
+    """The components that apply to someone, with their own values."""
+    out = []
+    for c in components:
+        if not c.is_active:
+            continue
+        o = Override(**(overrides or {}).get(str(c.id), {}))
+        if not (o.enabled if o.enabled is not None else c.applies_by_default):
+            continue
+        comp = _comp(c)
+        if o.value is not None and c.method not in (ComponentMethod.remainder, ComponentMethod.slab, ComponentMethod.manual):
+            comp.value = o.value
+        out.append(comp)
+    return out
+
+
+def _active_components(db: Session) -> list[SalaryComponent]:
+    return list(db.scalars(select(SalaryComponent).where(SalaryComponent.is_active.is_(True))
+                           .order_by(SalaryComponent.position)).all())
+
+
+def preview(db: Session, annual_ctc: Decimal, overrides: dict) -> PreviewOut:
+    comps = db.scalars(select(SalaryComponent).order_by(SalaryComponent.position)).all()
+    plain = {str(k): (v.model_dump() if hasattr(v, "model_dump") else v) for k, v in (overrides or {}).items()}
+    manual = {c.id: Decimal(str(o.get("value"))) for c in comps_for(comps, plain) if c.method == "manual"
+              for o in [plain.get(c.id, {})] if o.get("value") is not None}
+    r = calculate(comps_for(comps, plain), annual_ctc, Decimal(1), manual)
+    return PreviewOut(monthly_ctc=r.monthly_ctc, gross=r.gross, employer_costs=r.employer_costs, deductions=r.deductions,
+                      net=r.net, lines=r.lines, exceptions=r.exceptions)
+
+
+# ---------------------------------------------------------------- salaries
+
+def _salary_out(db: Session, s: EmployeeSalary, names: dict) -> SalaryOut:
+    used = db.scalar(select(PayrollLine.id).where(PayrollLine.salary_id == s.id).limit(1)) is not None
+    return SalaryOut(id=s.id, effective_from=s.effective_from, annual_ctc=s.annual_ctc, monthly_ctc=(s.annual_ctc / 12).quantize(Decimal("1")),
+                     overrides={k: Override(**v) for k, v in (s.overrides or {}).items()}, note=s.note,
+                     created_by=names.get(s.created_by_id), created_at=s.created_at, can_delete=not used)
+
+
+def salary_on(db: Session, emp_id: uuid.UUID, d: date) -> EmployeeSalary | None:
+    return db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp_id, EmployeeSalary.effective_from <= d)
+                     .order_by(EmployeeSalary.effective_from.desc()).limit(1))
+
+
+def list_salaries(db: Session) -> list[SalaryRow]:
+    today = att.org_today()
+    comps = db.scalars(select(SalaryComponent).order_by(SalaryComponent.position)).all()
+    people = db.scalars(select(Employee).where(Employee.employment_status == EmploymentStatus.active)
+                        .order_by(Employee.full_name)).unique().all()
+    rows = []
+    for p in people:
+        cur = salary_on(db, p.id, today)
+        nxt = db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == p.id, EmployeeSalary.effective_from > today)
+                        .order_by(EmployeeSalary.effective_from).limit(1))
+        names = _names(db, {cur.created_by_id if cur else None, nxt.created_by_id if nxt else None})
+        gross = net = None
+        if cur:
+            r = calculate(comps_for(comps, cur.overrides), cur.annual_ctc)
+            gross, net = r.gross, r.net
+        rows.append(SalaryRow(employee=emp_service.to_list_item(p), current=_salary_out(db, cur, names) if cur else None,
+                              upcoming=_salary_out(db, nxt, names) if nxt else None, monthly_gross=gross, monthly_net=net))
+    return rows
+
+
+def salary_detail(db: Session, actor: User, emp: Employee) -> SalaryDetail:
+    history = db.scalars(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp.id)
+                         .order_by(EmployeeSalary.effective_from.desc())).all()
+    names = _names(db, {h.created_by_id for h in history})
+    cur = salary_on(db, emp.id, att.org_today()) or (history[-1] if history else None)
+    return SalaryDetail(employee=emp_service.to_list_item(emp), history=[_salary_out(db, h, names) for h in history],
+                        preview=preview(db, cur.annual_ctc, cur.overrides) if cur else None, can_edit=actor.employee_id != emp.id)
+
+
+def _finalized_month_covering(db: Session, d: date) -> PayrollRun | None:
+    return db.scalar(select(PayrollRun).where(PayrollRun.status == RunStatus.finalized, PayrollRun.month >= d.replace(day=1)).limit(1))
+
+
+def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: RequestMeta) -> None:
+    _not_self(actor, emp.id, "salary")
+    locked = _finalized_month_covering(db, data.effective_from)
+    if locked:
+        raise conflict("month_finalized", f"Payroll for {locked.month.strftime('%B %Y')} is finalised. Choose a date after it, "
+                       "or reopen that month first.", {"effective_from": "Inside a finalised month."})
+    if emp.date_of_joining and data.effective_from < emp.date_of_joining:
+        raise bad_request("invalid_date", "That’s before they joined.", {"effective_from": "Before the joining date."})
+    known = {str(i) for i in db.scalars(select(SalaryComponent.id)).all()}
+    overrides = {str(k): v.model_dump(mode="json", exclude_none=True) for k, v in data.overrides.items()
+                 if str(k) in known and (v.enabled is not None or v.value is not None)}
+    s = EmployeeSalary(employee_id=emp.id, effective_from=data.effective_from, annual_ctc=data.annual_ctc, overrides=overrides,
+                       note=data.note, created_by_id=actor.id)
+    db.add(s)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise conflict("date_taken", "There’s already a salary from that date. Choose another date.",
+                       {"effective_from": "Already has a salary."}) from None
+    prev = db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp.id, EmployeeSalary.effective_from < data.effective_from)
+                     .order_by(EmployeeSalary.effective_from.desc()).limit(1))
+    audit.record(db, "payroll.salary.set", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "effective_from": data.effective_from.isoformat(),
+                          "annual_ctc": str(data.annual_ctc), "previous_ctc": str(prev.annual_ctc) if prev else None,
+                          "overrides": len(overrides)})
+    db.commit()
+
+
+def delete_salary(db: Session, actor: User, emp: Employee, salary_id: uuid.UUID, meta: RequestMeta) -> None:
+    _not_self(actor, emp.id, "salary")
+    s = db.get(EmployeeSalary, salary_id)
+    if s is None or s.employee_id != emp.id:
+        raise not_found("Salary not found.")
+    if db.scalar(select(PayrollLine.id).where(PayrollLine.salary_id == s.id).limit(1)):
+        raise conflict("in_use", "This salary has been used in a payroll run, so it’s kept. Add a new revision instead.")
+    audit.record(db, "payroll.salary.removed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "effective_from": s.effective_from.isoformat(), "annual_ctc": str(s.annual_ctc)})
+    db.delete(s)
+    db.commit()
+
+
+# ---------------------------------------------------------------- the month's inputs
+
+def _month_range(month: date) -> tuple[date, date]:
+    start = month.replace(day=1)
+    end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return start, end
+
+
+def _days(a: date, b: date):
+    d = a
+    while d <= b:
+        yield d
+        d += timedelta(days=1)
+
+
+def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, extra: Decimal) -> dict:
+    from app.services import leave as leave_service  # leave imports attendance; keep payroll importable on its own
+
+    first = max(start, emp.date_of_joining) if emp.date_of_joining else start
+    last = min(end, emp.date_of_exit) if emp.date_of_exit else end
+    working = settings["lop_basis"] == "working"
+    if working:
+        shift = att.shift_for(emp, att.default_shift(db))
+        holidays = set(att.load_context(db, [], start, end).holidays)
+        is_work = lambda d: d not in holidays and att.rules_on(shift, d) is not None  # noqa: E731
+        period = Decimal(sum(1 for d in _days(start, end) if is_work(d)))
+        employed = Decimal(sum(1 for d in _days(first, last) if is_work(d))) if first <= last else ZERO
+    else:
+        period = Decimal((end - start).days + 1)
+        employed = Decimal((last - first).days + 1) if first <= last else ZERO
+    unpaid = ZERO
+    if first <= last:
+        for lr in db.scalars(select(LeaveRequest).where(
+                LeaveRequest.employee_id == emp.id, LeaveRequest.status == LeaveStatus.approved,
+                LeaveRequest.start_date <= last, LeaveRequest.end_date >= first)).unique().all():
+            if lr.leave_type.is_paid:
+                continue
+            unpaid += leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last), lr.half_day)
+        if settings.get("absent_as_unpaid"):
+            ctx = att.load_context(db, [emp.id], first, min(last, att.org_today()))
+            for d in _days(first, min(last, att.org_today() - timedelta(days=1))):
+                status = att.build_day(emp, d, ctx).status
+                unpaid += Decimal(1) if status == "absent" else (Decimal("0.5") if status == "half_day" else ZERO)
+    paid = max(ZERO, employed - unpaid - extra)
+    return {"period": period, "employed": employed, "unpaid": unpaid, "paid": paid,
+            "factor": (paid / period) if period else ZERO}
+
+
+def _snapshot(emp: Employee) -> dict:
+    return {
+        "id": str(emp.id), "employee_id": emp.employee_code, "full_name": emp.full_name,
+        "designation": emp.designation.name if emp.designation else None, "department": emp.department.name if emp.department else None,
+        "location": emp.location.name if emp.location else None,
+        "date_of_joining": emp.date_of_joining.isoformat() if emp.date_of_joining else None,
+        "date_of_exit": emp.date_of_exit.isoformat() if emp.date_of_exit else None,
+        "pan": crypto.mask_pan(crypto.decrypt(emp.pan_encrypted)), "bank_name": emp.bank_name, "bank_ifsc": emp.bank_ifsc,
+        "bank_account": crypto.mask_account(crypto.decrypt(emp.bank_account_encrypted)),
+    }
+
+
+def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list[SalaryComponent]) -> None:
+    start, end = _month_range(run.month)
+    emp = line.employee
+    sal = salary_on(db, emp.id, min(end, emp.date_of_exit) if emp.date_of_exit else end)
+    inputs = _inputs(db, emp, start, end, run.settings, Decimal(line.extra_unpaid_days or 0))
+    comps = comps_for(components, sal.overrides if sal else {})
+    manual = {k: Decimal(str(v)) for k, v in (line.manual or {}).items()}
+    r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual)
+    issues = list(r.exceptions)
+    if not emp.bank_account_encrypted or not emp.bank_ifsc:
+        issues.append({"level": "warn", "message": "No bank account on file."})
+    changed = db.scalar(select(EmployeeSalary.effective_from).where(
+        EmployeeSalary.employee_id == emp.id, EmployeeSalary.effective_from > start, EmployeeSalary.effective_from <= end))
+    if changed:
+        issues.append({"level": "warn", "message": f"Salary changed on {changed.strftime('%d %b')}; the whole month uses the new "
+                                                   "salary. Add a manual amount if part of the month should differ."})
+    if inputs["paid"] == 0 and inputs["employed"] > 0:
+        issues.append({"level": "warn", "message": "No paid days this month."})
+    line.salary_id = sal.id if sal else None
+    line.annual_ctc = sal.annual_ctc if sal else ZERO
+    line.monthly_ctc = r.monthly_ctc
+    line.period_days, line.employed_days = inputs["period"], inputs["employed"]
+    line.leave_unpaid_days, line.paid_days = inputs["unpaid"], inputs["paid"]
+    line.gross, line.employer_costs, line.deductions, line.net = r.gross, r.employer_costs, r.deductions, r.net
+    line.breakdown = r.lines
+    line.exceptions = issues
+    line.employee_snapshot = _snapshot(emp)
+
+
+def _people_for(db: Session, start: date, end: date) -> tuple[list[Employee], list[Employee]]:
+    people = db.scalars(select(Employee).where(
+        or_(Employee.date_of_joining.is_(None), Employee.date_of_joining <= end),
+        or_(Employee.date_of_exit.is_(None), Employee.date_of_exit >= start),
+        or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= start),
+    ).order_by(Employee.full_name)).unique().all()
+    paid, missing = [], []
+    for p in people:
+        (paid if salary_on(db, p.id, min(end, p.date_of_exit) if p.date_of_exit else end) else missing).append(p)
+    return paid, missing
+
+
+# ---------------------------------------------------------------- runs
+
+def _event(db: Session, run: PayrollRun, action: str, actor: User, note: str | None = None) -> None:
+    db.add(RunEvent(run_id=run.id, action=action, note=note, actor_id=actor.id))
+
+
+def get_run(db: Session, month: date) -> PayrollRun:
+    run = db.scalar(select(PayrollRun).where(PayrollRun.month == month.replace(day=1)))
+    if run is None:
+        raise not_found("No payroll for that month yet.")
+    return run
+
+
+def start_run(db: Session, actor: User, month: date, meta: RequestMeta) -> PayrollRun:
+    month = month.replace(day=1)
+    if month > att.org_today().replace(day=1):
+        raise bad_request("future_month", "Payroll can be run for this month or earlier.")
+    if db.scalar(select(PayrollRun.id).where(PayrollRun.month == month)):
+        raise conflict("run_exists", "Payroll for that month has already been started.")
+    components = _active_components(db)
+    if not any(c.kind == ComponentKind.earning for c in components):
+        raise bad_request("no_components", "Set up salary components first (at least one earning).")
+    run = PayrollRun(month=month, created_by_id=actor.id, settings=settings_service.get(db, "payroll"))
+    db.add(run)
+    db.flush()
+    start, end = _month_range(month)
+    people, _ = _people_for(db, start, end)
+    for p in people:
+        line = PayrollLine(run_id=run.id, employee_id=p.id, manual=_default_manual(db, p.id, end), extra_unpaid_days=ZERO)
+        line.employee = p
+        run.lines.append(line)
+        _calc_line(db, line, run, components)
+    run.calculated_at = _now()
+    _event(db, run, "started", actor)
+    audit.record(db, "payroll.run.started", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": month.isoformat(), "people": len(people)})
+    db.commit()
+    return run
+
+
+def _default_manual(db: Session, emp_id: uuid.UUID, end: date) -> dict:
+    """Manual items someone's salary carries a usual amount for (e.g. a fixed monthly TDS)."""
+    sal = salary_on(db, emp_id, end)
+    if not sal:
+        return {}
+    return {k: str(v["value"]) for k, v in (sal.overrides or {}).items() if v.get("value") is not None
+            and db.scalar(select(SalaryComponent.method).where(SalaryComponent.id == uuid.UUID(k))) == ComponentMethod.manual}
+
+
+def recalculate(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
+    if run.status != RunStatus.draft:
+        raise conflict("finalized", "Reopen the month before recalculating.")
+    components = _active_components(db)
+    start, end = _month_range(run.month)
+    people, _ = _people_for(db, start, end)
+    existing = {line.employee_id: line for line in run.lines}
+    for p in people:
+        if p.id not in existing:
+            line = PayrollLine(run_id=run.id, employee_id=p.id, manual=_default_manual(db, p.id, end), extra_unpaid_days=ZERO)
+            line.employee = p
+            run.lines.append(line)
+            existing[p.id] = line
+    keep = {p.id for p in people}
+    for line in list(run.lines):
+        if line.employee_id not in keep:
+            run.lines.remove(line)
+        else:
+            _calc_line(db, line, run, components)
+    run.settings = settings_service.get(db, "payroll")
+    run.calculated_at = _now()
+    _event(db, run, "recalculated", actor)
+    audit.record(db, "payroll.run.recalculated", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+
+
+def update_line(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, data: LineIn, meta: RequestMeta) -> PayrollLine:
+    if run.status != RunStatus.draft:
+        raise conflict("finalized", "Reopen the month before changing it.")
+    line = next((x for x in run.lines if x.id == line_id), None)
+    if line is None:
+        raise not_found("Line not found.")
+    _not_self(actor, line.employee_id, "pay")
+    manual_ids = {str(c.id) for c in _active_components(db) if c.method == ComponentMethod.manual}
+    before = {"manual": line.manual, "extra_unpaid_days": str(line.extra_unpaid_days), "on_hold": line.on_hold}
+    line.manual = {str(k): str(v) for k, v in data.manual.items() if str(k) in manual_ids and v > 0}
+    line.extra_unpaid_days = data.extra_unpaid_days
+    line.on_hold = data.on_hold
+    line.note = data.note
+    _calc_line(db, line, run, _active_components(db))
+    audit.record(db, "payroll.line.updated", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat(), "employee_id": line.employee.employee_code, "before": before,
+                          "after": {"manual": line.manual, "extra_unpaid_days": str(line.extra_unpaid_days), "on_hold": line.on_hold},
+                          "note": data.note})
+    db.commit()
+    return line
+
+
+def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.draft:
+        raise conflict("finalized", "This month is already finalised.")
+    paid = [line for line in run.lines if not line.on_hold]
+    blocked = [line for line in paid if any(e["level"] == "block" for e in line.exceptions)]
+    if blocked:
+        names = ", ".join(line.employee.full_name for line in blocked[:3])
+        raise conflict("has_problems", f"Fix the problems first ({names}{' and others' if len(blocked) > 3 else ''}), "
+                       "or put them on hold.")
+    if not paid:
+        raise conflict("nobody", "Nobody is being paid in this run.")
+    run.version += 1
+    run.status = RunStatus.finalized
+    run.finalized_by_id = actor.id
+    run.finalized_at = _now()
+    emails = []
+    for line in paid:
+        db.add(Payslip(run_id=run.id, employee_id=line.employee_id, month=run.month, version=run.version, data=_line_data(line)))
+        emp = line.employee
+        if emp.user is not None and emp.user.is_active:
+            emails.append(queue_email(db, to=emp.work_email or emp.personal_email, template="payslip_ready",
+                                      related_user_id=emp.user.id,
+                                      context={"full_name": emp.full_name, "month": run.month.strftime("%B %Y"),
+                                               "corrected": run.version > 1}))
+    _event(db, run, "finalized", actor, f"Version {run.version}")
+    audit.record(db, "payroll.run.finalized", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat(), "version": run.version, "people": len(paid),
+                          "net": str(sum((line.net for line in paid), ZERO))})
+    db.commit()
+    return emails
+
+
+def reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: RequestMeta) -> None:
+    if run.status != RunStatus.finalized:
+        raise conflict("not_finalized", "Only a finalised month can be reopened.")
+    later = db.scalar(select(PayrollRun.month).where(PayrollRun.month > run.month, PayrollRun.status == RunStatus.finalized).limit(1))
+    if later:
+        raise conflict("later_finalized", f"{later.strftime('%B %Y')} is already finalised. Reopen it first.")
+    run.status = RunStatus.draft
+    _event(db, run, "reopened", actor, reason)
+    audit.record(db, "payroll.run.reopened", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat(), "note": reason})
+    db.commit()
+
+
+def delete_run(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
+    if run.version > 0:
+        raise conflict("was_finalized", "A month that has been finalised is kept. Reopen it to make changes.")
+    audit.record(db, "payroll.run.deleted", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.delete(run)
+    db.commit()
+
+
+# ---------------------------------------------------------------- output
+
+def _line_data(line: PayrollLine) -> dict:
+    return {
+        "employee": line.employee_snapshot, "annual_ctc": str(line.annual_ctc), "monthly_ctc": str(line.monthly_ctc),
+        "period_days": str(line.period_days), "employed_days": str(line.employed_days),
+        "leave_unpaid_days": str(line.leave_unpaid_days), "extra_unpaid_days": str(line.extra_unpaid_days),
+        "paid_days": str(line.paid_days), "gross": str(line.gross), "employer_costs": str(line.employer_costs),
+        "deductions": str(line.deductions), "net": str(line.net), "breakdown": line.breakdown,
+    }
+
+
+def _totals(lines: list[PayrollLine]) -> Totals:
+    paid = [x for x in lines if not x.on_hold]
+    s = lambda f: sum((getattr(x, f) for x in paid), ZERO)  # noqa: E731
+    return Totals(people=len(paid), on_hold=len(lines) - len(paid), gross=s("gross"), employer_costs=s("employer_costs"),
+                  deductions=s("deductions"), net=s("net"), ctc=s("gross") + s("employer_costs"),
+                  blocking=sum(1 for x in paid if any(e["level"] == "block" for e in x.exceptions)),
+                  warnings=sum(1 for x in paid if any(e["level"] == "warn" for e in x.exceptions)))
+
+
+def run_summary(db: Session, run: PayrollRun) -> RunSummary:
+    return RunSummary(id=run.id, month=run.month, status=run.status, version=run.version, finalized_at=run.finalized_at,
+                      finalized_by=_names(db, {run.finalized_by_id}).get(run.finalized_by_id), totals=_totals(run.lines))
+
+
+def list_runs(db: Session) -> list[RunSummary]:
+    return [run_summary(db, r) for r in db.scalars(select(PayrollRun).order_by(PayrollRun.month.desc())).all()]
+
+
+def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
+    start, end = _month_range(run.month)
+    _, missing = _people_for(db, start, end)
+    events = db.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.created_at)).all()
+    names = _names(db, {e.actor_id for e in events} | {run.finalized_by_id})
+    draft = run.status == RunStatus.draft
+    lines = sorted(run.lines, key=lambda x: x.employee.full_name)
+    s = run_summary(db, run)
+    return RunDetail(
+        **s.model_dump(),
+        lines=[LineOut(id=x.id, employee=emp_service.to_list_item(x.employee), on_hold=x.on_hold,
+                       manual={k: Decimal(v) for k, v in (x.manual or {}).items()}, extra_unpaid_days=x.extra_unpaid_days, note=x.note,
+                       annual_ctc=x.annual_ctc, monthly_ctc=x.monthly_ctc, period_days=x.period_days, employed_days=x.employed_days,
+                       leave_unpaid_days=x.leave_unpaid_days, paid_days=x.paid_days, gross=x.gross, employer_costs=x.employer_costs,
+                       deductions=x.deductions, net=x.net, breakdown=x.breakdown, exceptions=x.exceptions,
+                       can_edit=draft and x.employee_id != actor.employee_id) for x in lines],
+        not_included=[emp_service.to_list_item(p) for p in missing],
+        manual_components=[component_out(c) for c in _active_components(db) if c.method == ComponentMethod.manual],
+        events=[EventOut(action=e.action, note=e.note, by=names.get(e.actor_id), at=e.created_at) for e in events],
+        settings=run.settings, can_edit=draft, can_finalize=draft and s.totals.blocking == 0 and s.totals.people > 0,
+        can_reopen=run.status == RunStatus.finalized,
+    )
+
+
+def register_csv(run: PayrollRun) -> str:
+    """Every line with each component as a column, for the accountant."""
+    lines = sorted(run.lines, key=lambda x: x.employee.full_name)
+    cols: list[tuple[str, str]] = []
+    for line in lines:
+        for b in line.breakdown:
+            if (b["code"], b["kind"]) not in cols:
+                cols.append((b["code"], b["kind"]))
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Employee ID", "Name", "Department", "On hold", "Annual CTC", "Monthly CTC", "Period days", "Unpaid days",
+                "Paid days", *[f"{code} ({kind})" for code, kind in cols], "Gross", "Employer costs", "Deductions", "Net pay"])
+    for x in lines:
+        amounts = {(b["code"], b["kind"]): b["amount"] for b in x.breakdown}
+        w.writerow([x.employee.employee_code, x.employee.full_name, (x.employee_snapshot or {}).get("department") or "",
+                    "yes" if x.on_hold else "", x.annual_ctc, x.monthly_ctc, x.period_days,
+                    x.leave_unpaid_days + x.extra_unpaid_days, x.paid_days, *[amounts.get(c, "") for c in cols], x.gross,
+                    x.employer_costs, x.deductions, x.net])
+    return out.getvalue()
+
+
+def bank_csv(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> str:
+    if run.status != RunStatus.finalized:
+        raise conflict("not_finalized", "Finalise the month first.")
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Employee ID", "Name", "Bank", "IFSC", "Account number", "Net pay"])
+    for x in sorted(run.lines, key=lambda x: x.employee.full_name):
+        if x.on_hold:
+            continue
+        e = x.employee
+        w.writerow([e.employee_code, e.full_name, e.bank_name or "", e.bank_ifsc or "", crypto.decrypt(e.bank_account_encrypted) or "", x.net])
+    audit.record(db, "payroll.bank_file.downloaded", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return out.getvalue()
+
+
+# ---------------------------------------------------------------- payslips
+
+def _latest_payslips(db: Session, emp_id: uuid.UUID) -> list[Payslip]:
+    rows = db.scalars(select(Payslip).where(Payslip.employee_id == emp_id).order_by(Payslip.month.desc(), Payslip.version.desc())).all()
+    seen, out = set(), []
+    for p in rows:
+        if p.month not in seen:
+            seen.add(p.month)
+            out.append(p)
+    return out
+
+
+def my_payslips(db: Session, user: User) -> list[PayslipSummary]:
+    return [PayslipSummary(month=p.month, version=p.version, released_at=p.released_at, gross=Decimal(p.data["gross"]),
+                           net=Decimal(p.data["net"])) for p in _latest_payslips(db, user.employee_id)]
+
+
+def payslip(db: Session, emp_id: uuid.UUID, month: date) -> PayslipOut:
+    p = db.scalar(select(Payslip).where(Payslip.employee_id == emp_id, Payslip.month == month.replace(day=1))
+                  .order_by(Payslip.version.desc()).limit(1))
+    if p is None:
+        raise not_found("No payslip for that month.")
+    d = p.data
+    return PayslipOut(month=p.month, version=p.version, released_at=p.released_at, company=get_settings().organization_name,
+                      employee=d["employee"], annual_ctc=d["annual_ctc"], monthly_ctc=d["monthly_ctc"], period_days=d["period_days"],
+                      employed_days=d["employed_days"], leave_unpaid_days=d["leave_unpaid_days"],
+                      extra_unpaid_days=d["extra_unpaid_days"], paid_days=d["paid_days"], gross=d["gross"],
+                      employer_costs=d["employer_costs"], deductions=d["deductions"], net=d["net"], breakdown=d["breakdown"])

@@ -15,6 +15,9 @@ DEFAULTS: dict[str, dict] = {
     "leave": {"year_start_month": 1},
     # A day is flagged when the hours on its timesheet and the time in the office differ by more than this.
     "timesheets": {"discrepancy_minutes": 60},
+    # Unpaid days: "calendar" = monthly pay / days in the month; "working" = / working days in the month.
+    # Absences in attendance aren't unpaid unless HR switches that on; HR can always add unpaid days by hand.
+    "payroll": {"lop_basis": "calendar", "absent_as_unpaid": False},
 }
 
 

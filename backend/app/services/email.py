@@ -73,8 +73,8 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             f"The link expires in {ctx['expires_minutes']} minutes and works once.</p>"
             "<p>If you did not ask for this, you can ignore this email.</p>"
         )
-    elif template in ONBOARDING_EMAILS or template in LEAVE_EMAILS:
-        subject, paragraphs = (ONBOARDING_EMAILS.get(template) or LEAVE_EMAILS[template])(ctx, s)
+    elif template in ONBOARDING_EMAILS or template in LEAVE_EMAILS or template in PAYROLL_EMAILS:
+        subject, paragraphs = (ONBOARDING_EMAILS.get(template) or LEAVE_EMAILS.get(template) or PAYROLL_EMAILS[template])(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
         html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + (
@@ -130,6 +130,16 @@ LEAVE_EMAILS = {
         f"Leave cancelled: {c['when']}",
         [f"{c['reviewer']} cancelled {c['partial']}your {c['leave_type']} ({c['when']}).",
          *([f"Reason: {c['note']}"] if c.get("note") else [])],
+    ),
+}
+
+
+PAYROLL_EMAILS = {
+    "payslip_ready": lambda c, s: (
+        f"Your payslip for {c['month']}" + (" (corrected)" if c.get("corrected") else ""),
+        [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else
+         f"HR has corrected payroll for {c['month']}. Your updated payslip is ready.",
+         "Sign in and open My payslips to view or download it."],
     ),
 }
 

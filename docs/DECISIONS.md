@@ -28,6 +28,11 @@ the code does not assume an answer.
 | General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off |
 | Other shifts | HR can create shifts and assign one to any employee; everyone else follows the default |
 | Holidays | HR adds and removes them; none are preset |
+| Salary basis | The employee record holds the yearly CTC. Payroll: CTC − employer contributions = gross; gross − employee deductions = net pay; the full breakdown is stored and shown on the payslip (tech lead, 10 Nov 2026) |
+| Statutory deductions | PF, ESI, Professional Tax and TDS are all built, switched off until HR or the accountant confirms and enters the rates (10 Nov 2026) |
+| Unpaid days | Calendar-day basis by default (monthly pay ÷ days in the month); HR can switch to working days (10 Nov 2026) |
+| Who runs payroll | HR Admin prepares and finalises. No separate approval step: the brief's approval stage was removed. Super Admin has no payroll access (10 Nov 2026) |
+| Payroll month and payslips | Calendar month, run any time after it; payslips released as soon as HR finalises (10 Nov 2026) |
 | Timesheets | Daily; time logged against projects and task categories (both set up by HR); the reporting manager approves, HR when there's none; a day is flagged when its hours and the time in the office differ by more than 1 hour; the standard draft / sent / approved / sent back flow (10 Nov 2026) |
 | Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
 | Leave | One approval level, reporting manager as approver |
@@ -71,7 +76,7 @@ the code does not assume an answer.
 | Cut-off | The hourly job completes exits the day after the last working day: sign-in off, sessions ended, marked exited. HR can also complete from the last day itself | `complete_due_exits()` in `app/services/offboarding.py` |
 | Resignation date | Must be today or later; the last working day can't be before the joining date | `app/services/offboarding.py` |
 | Withdrawing | The employee can withdraw until HR accepts; after that only HR can cancel (with a reason) | `app/services/offboarding.py` |
-| Final settlement | Tracked as "pending payroll" until the payroll phase defines it | Phase 8 |
+| Final settlement | The leaver is paid for their days in their last month's payroll run (the exit date prorates it); anything extra, such as leave encashment or a notice-period recovery, is added as a manual item in that run | Payroll run |
 | Nobody processes their own exit | HR can resign, but another HR admin accepts and runs the exit | `app/services/offboarding.py` |
 | Network check | Check-in and check-out both need an active office network; a VPN counts only if it exits through the office IP | `app/services/attendance.py` |
 | Real client address | Taken from the connection; `X-Forwarded-For` is read only from `TRUSTED_PROXIES`, right to left | `TRUSTED_PROXIES`, `app/core/client_ip.py` |
@@ -108,19 +113,28 @@ the code does not assume an answer.
 | Matching attendance | Compared when read, never forced to match. Flagged: hours differ from office time by more than the limit (HR setting, default 60 minutes); time logged with no check-in or no check-out; time logged on a day of full leave. Approved remote days aren't compared | `flag_for()` |
 | Missing timesheets | A past day with a check-in (or an approved remote day) and nothing sent is counted as "not sent" | `_rows()` |
 | Timesheet reports | Hours sent and approved per person against office time; hours by project and by category (sent and approved days); CSV of every entry | Timesheets → Report |
+| Salary components | HR defines each: earning, employer contribution or deduction; worked out as a fixed amount, % of CTC, % of another earning (with an optional cap on the base), % of gross (with an optional gross limit), the rest of the CTC, by gross range, or entered each month; reduced for unpaid days or not; on for everyone or only where switched on per employee | Payroll → Salary components |
+| Example structure | Optional, one click when there are no components: Basic 50% of CTC, HRA 40% of Basic, Special allowance = the rest, a manual bonus; employer PF 12% of Basic up to 15,000, employer ESI 3.25% up to 21,000 gross, PF 12%, ESI 0.75%, Telangana PT slabs, manual TDS, all statutory items switched off and marked "confirm with your accountant" | `TEMPLATE` in `app/services/payroll.py` |
+| Calculation | Full-month structure first (employer costs that are % of gross are solved exactly so earnings + employer costs = CTC), then the month: prorated earnings plus manual amounts = gross; employer costs and deductions on actual amounts; gross-limit eligibility on the full-month gross. Whole rupees, half up | `app/services/payroll_calc.py` |
+| Unpaid days in a run | Approved leave of unpaid types (counted as leave counts them) plus days HR adds; absences only if HR switches that on. Joining and leaving dates prorate the month | `_inputs()` |
+| Salary revisions | Dated; a revision can't start inside a finalised month. A mid-month change uses the new salary for the whole month and is flagged (add a manual amount for the difference). An unused revision can be removed | `add_salary()` |
+| Payroll run | One per month, for anyone employed that month with a salary (others are listed). HR can recalculate, add manual amounts and extra unpaid days, or hold someone. "Must fix" problems (e.g. deductions above gross) block finalising unless held; "check" ones (e.g. no bank account) don't | `app/services/payroll.py` |
+| Finalising | Locks the month, releases a frozen payslip to each person paid and emails them. A never-finalised draft can be deleted | `finalize()` |
+| Corrections | Reopen with a reason (latest finalised month first). Released payslips stay until the month is finalised again, which releases a new version marked "corrected" | `reopen()` |
+| Payroll access | HR Admin (payroll.read, payroll.manage). Nobody changes their own salary or their own line. Viewing someone's salary is logged; so is downloading the bank file | `app/core/permissions.py` |
+| Payroll files | Register CSV (every component as a column) any time; bank-transfer CSV (full account numbers) only once finalised | Run page |
 | Turned-away attempts | Every refused check-in is logged with its address; HR sees the last 7 days to spot a changed office IP | Attendance → Settings |
 
 ## Open
 
 | Topic | Needed by |
 | --- | --- |
-| Payroll reviewer and approver (no role has payroll access until decided) | Phase 8 |
-| Whether Super Admin may see salaries | Phase 8 |
 | Whether Aadhaar is collected, and on what legal basis | Before go-live |
 | Is the office IPv4 address static? (ask ACT Fibernet) | Before go-live |
 | Should "left early" be flagged? (switched off until decided) | Any time |
 | Email notifications for attendance requests (today they show in the app only) | Any time |
 | Leave types and their rules (HR enters them in the app; check against the Telangana Shops and Establishments Act) | Before go-live |
 | Should a Saturday (half-day shift) count as a half day of leave? Today it counts as one day | Any time |
-| Leave encashment and how unpaid leave reduces pay | Phase 8 |
-| Entire payroll discovery checklist (salary basis, proration, statutory deductions) | Phase 8 |
+| Statutory rates and which apply (PF, ESI, PT, TDS): confirm with your accountant, then switch them on | Before the first payroll |
+| Salary component structure and proportions (the example is only a starting point) | Before the first payroll |
+| Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |

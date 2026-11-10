@@ -1,8 +1,9 @@
 """Permission catalog and default role grants.
 
 Permissions are what the backend checks. Roles are just named bundles of them.
-Payroll permissions are deliberately granted to no role yet: who reviews and
-approves payroll is an open business decision (see the design package).
+Payroll: HR Admin prepares and finalises payroll (decided 10 Nov 2026; no separate
+approval). Super Admin has no payroll access, so salaries stay with HR.
+"payroll.approve" is kept for a future approval step and granted to no role.
 """
 
 from typing import Final
@@ -52,7 +53,7 @@ ROLES: Final[dict[str, dict]] = {
     },
     "hr_admin": {
         "name": "HR Admin",
-        "description": "Employee records, onboarding, attendance, leave and training.",
+        "description": "Employee records, onboarding, attendance, leave, timesheets, payroll and training.",
         "permissions": {
             "dashboard.hr",
             "settings.manage",
@@ -63,6 +64,8 @@ ROLES: Final[dict[str, dict]] = {
             "attendance.manage",
             "leave.manage",
             "timesheets.manage",
+            "payroll.read",
+            "payroll.manage",  # HR prepares and finalises payroll; there is no separate approval (10 Nov 2026)
             "training.manage",
             "audit.read",
         }

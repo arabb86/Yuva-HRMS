@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api.v1 import admin, attendance, auth, employees, leave, offboarding, onboarding, timesheets
+from app.api.v1 import admin, attendance, auth, employees, leave, offboarding, onboarding, payroll, timesheets
 from app.core.config import get_settings
 from app.core.db import engine
 from app.core.errors import register_error_handlers
@@ -59,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(attendance.router, prefix="/api/v1")
     app.include_router(leave.router, prefix="/api/v1")
     app.include_router(timesheets.router, prefix="/api/v1")
+    app.include_router(payroll.router, prefix="/api/v1")
     app.include_router(employees.router, prefix="/api/v1")
 
     @app.get("/api/health", tags=["health"])

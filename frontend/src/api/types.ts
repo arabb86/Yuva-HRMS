@@ -479,3 +479,47 @@ export type TsReport = {
   by_category: { project: string; client: string | null; minutes: number; people: number }[]
   by_person: { employee: EmployeeListItem; logged_minutes: number; approved_minutes: number; office_minutes: number; submitted_days: number; missing_days: number; flagged_days: number }[]
 }
+
+/* ---------------- Payroll ---------------- */
+
+export type ComponentKind = 'earning' | 'employer' | 'deduction'
+export type ComponentMethod = 'fixed' | 'percent_ctc' | 'percent_of' | 'percent_gross' | 'remainder' | 'slab' | 'manual'
+export type Slab = { up_to: string | number | null; amount: string | number }
+
+export type SalaryComponent = {
+  id: string; name: string; code: string; kind: ComponentKind; method: ComponentMethod
+  value: string | null; base_code: string | null; base_cap: string | null; gross_limit: string | null; slabs: Slab[] | null
+  prorate: boolean; applies_by_default: boolean; is_active: boolean; description: string | null; basis: string; position: number
+}
+
+export type BreakdownLine = { component_id: string; code: string; name: string; kind: ComponentKind; basis: string; full: string | null; amount: string }
+export type PayIssue = { level: 'block' | 'warn'; message: string }
+export type PayPreview = { monthly_ctc: string; gross: string; employer_costs: string; deductions: string; net: string; lines: BreakdownLine[]; exceptions: PayIssue[] }
+export type Override = { enabled?: boolean | null; value?: string | number | null }
+
+export type Salary = {
+  id: string; effective_from: string; annual_ctc: string; monthly_ctc: string; overrides: Record<string, Override>
+  note: string | null; created_by: string | null; created_at: string; can_delete: boolean
+}
+export type SalaryRow = { employee: EmployeeListItem; current: Salary | null; upcoming: Salary | null; monthly_gross: string | null; monthly_net: string | null }
+export type SalaryDetail = { employee: EmployeeListItem; history: Salary[]; preview: PayPreview | null; can_edit: boolean }
+
+export type PayTotals = { people: number; on_hold: number; gross: string; employer_costs: string; deductions: string; net: string; ctc: string; blocking: number; warnings: number }
+export type RunSummary = { id: string; month: string; status: 'draft' | 'finalized'; version: number; finalized_at: string | null; finalized_by: string | null; totals: PayTotals }
+export type PayLine = {
+  id: string; employee: EmployeeListItem; on_hold: boolean; manual: Record<string, string>; extra_unpaid_days: string; note: string | null
+  annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; paid_days: string
+  gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]; exceptions: PayIssue[]; can_edit: boolean
+}
+export type RunDetail = RunSummary & {
+  lines: PayLine[]; not_included: EmployeeListItem[]; manual_components: SalaryComponent[]
+  events: { action: string; note: string | null; by: string | null; at: string }[]
+  settings: { lop_basis?: string; absent_as_unpaid?: boolean }; can_edit: boolean; can_finalize: boolean; can_reopen: boolean
+}
+export type PayslipSummary = { month: string; version: number; released_at: string; gross: string; net: string }
+export type Payslip = {
+  month: string; version: number; released_at: string; company: string
+  employee: { full_name: string; employee_id: string; designation: string | null; department: string | null; date_of_joining: string | null; pan: string | null; bank_name: string | null; bank_account: string | null; bank_ifsc: string | null }
+  annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; extra_unpaid_days: string; paid_days: string
+  gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]
+}

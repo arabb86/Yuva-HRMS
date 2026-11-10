@@ -41,7 +41,8 @@ def _schema():
 def _clean():
     with engine.begin() as conn:
         conn.execute(text(
-            "TRUNCATE timesheet_entries, timesheets, projects, task_categories, leave_ledger, leave_requests, leave_types, "
+            "TRUNCATE payslips, payroll_run_events, payroll_lines, payroll_runs, employee_salaries, salary_components, "
+            "timesheet_entries, timesheets, projects, task_categories, leave_ledger, leave_requests, leave_types, "
             "attendance_requests, attendance_days, holidays, "
             "office_networks, shift_days, shifts, "
             "exit_checklist_items, exit_cases, exit_checklist_template, audit_logs, email_logs, password_reset_tokens, "

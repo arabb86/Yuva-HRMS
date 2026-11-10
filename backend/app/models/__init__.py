@@ -39,10 +39,30 @@ from app.models.leave import (
     LedgerKind,
 )
 from app.models.offboarding import ChecklistOwner, ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
+from app.models.payroll import (
+    ComponentKind,
+    ComponentMethod,
+    EmployeeSalary,
+    PayrollLine,
+    PayrollRun,
+    Payslip,
+    RunEvent,
+    RunStatus,
+    SalaryComponent,
+)
 from app.models.settings import AppSetting
 from app.models.timesheet import Project, TaskCategory, Timesheet, TimesheetEntry, TimesheetStatus
 
 __all__ = [
+    "ComponentKind",
+    "ComponentMethod",
+    "EmployeeSalary",
+    "PayrollLine",
+    "PayrollRun",
+    "Payslip",
+    "RunEvent",
+    "RunStatus",
+    "SalaryComponent",
     "Project",
     "TaskCategory",
     "Timesheet",

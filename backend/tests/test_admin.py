@@ -83,11 +83,12 @@ def test_permission_denials(client):
     assert client.get("/api/v1/audit-logs", headers=auth(hr_t)).status_code == 200
     assert client.get("/api/v1/audit-logs", headers=auth(emp_t)).status_code == 403
     assert client.get("/api/v1/audit-logs", headers=auth(mgr_t)).status_code == 403
-    # No payroll access for anyone yet: the approver is still an open decision.
+    # Payroll belongs to HR Admin alone (no separate approval); Super Admin can't see pay.
     with SessionLocal() as db:
         from app.models import Role
         for role in db.scalars(select(Role)).all():
-            assert not {p.code for p in role.permissions} & {"payroll.read", "payroll.manage", "payroll.approve"}
+            payroll = {p.code for p in role.permissions} & {"payroll.read", "payroll.manage", "payroll.approve"}
+            assert payroll == ({"payroll.read", "payroll.manage"} if role.code == "hr_admin" else set())
 
 
 def test_admin_cannot_change_own_account(client):

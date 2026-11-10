@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 7 (Timesheets) complete.**
+**Status: Phase 8 (Payroll) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
@@ -34,8 +34,16 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   many at once (HR when there's no manager); HR can reopen an approved day. Each day is compared with
   attendance and flagged when they differ by more than HR's limit (1 hour by default), but nothing is
   blocked. Reports by person, project and category, with a CSV of all entries.
+- Phase 8: payroll. HR defines the salary components (earnings, employer contributions, deductions) and
+  how each is worked out; an example Indian structure can be added and changed, with PF, ESI, Professional
+  Tax and TDS switched off until confirmed. Each employee has a yearly CTC with dated revisions and their
+  own switches. A month's run works CTC → employer contributions → gross → deductions → net for everyone,
+  reduced for unpaid leave and part months (calendar or working days), with manual amounts, extra unpaid
+  days and holds, and flags problems. HR finalises it (no separate approval), which locks it and releases
+  payslips (on screen and PDF) with an email; reopening needs a reason and re-releases a corrected version.
+  Register and bank-transfer CSVs. Super Admin can't see pay; nobody changes their own.
 
-Later modules (payroll, training) arrive in
+Later modules (training) arrive in
 phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
 
 ## Layout
