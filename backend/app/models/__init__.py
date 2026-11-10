@@ -40,8 +40,14 @@ from app.models.leave import (
 )
 from app.models.offboarding import ChecklistOwner, ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
 from app.models.settings import AppSetting
+from app.models.timesheet import Project, TaskCategory, Timesheet, TimesheetEntry, TimesheetStatus
 
 __all__ = [
+    "Project",
+    "TaskCategory",
+    "Timesheet",
+    "TimesheetEntry",
+    "TimesheetStatus",
     "CarryForward",
     "CreditMethod",
     "HalfDay",

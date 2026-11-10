@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 6 (Leave) complete.**
+**Status: Phase 7 (Timesheets) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
@@ -28,8 +28,14 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   day count; the reporting manager approves by email notification (HR when there's none, and HR can act
   on any request). Cancelling returns days; a leave that has started can be cut short by the manager or
   HR. Approved leave shows as "On leave" in attendance. Team calendar, balances report with CSV.
+- Phase 7: timesheets. A daily record of work (hours and a description) against HR's projects and task
+  categories, filled in up to 30 days back. Draft, sent (locked), approved (final) or sent back with a
+  comment; the employee can recall a day before it's decided. The reporting manager reviews, one day or
+  many at once (HR when there's no manager); HR can reopen an approved day. Each day is compared with
+  attendance and flagged when they differ by more than HR's limit (1 hour by default), but nothing is
+  blocked. Reports by person, project and category, with a CSV of all entries.
 
-Later modules (timesheets, payroll, training) arrive in
+Later modules (payroll, training) arrive in
 phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
 
 ## Layout

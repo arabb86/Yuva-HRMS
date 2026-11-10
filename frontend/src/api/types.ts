@@ -439,3 +439,43 @@ export type CalendarLeave = { id: string; start_date: string; end_date: string; 
 export type CalendarRow = { employee: EmployeeListItem; leaves: CalendarLeave[] }
 export type EmployeeLeave = { employee: EmployeeListItem; year: number; balances: LeaveBalance[]; requests: LeaveRequest[]; ledger: LedgerLine[]; can_adjust: boolean }
 export type LeaveReportRow = { employee: EmployeeListItem; balances: LeaveBalance[] }
+
+/* ---------------- Timesheets ---------------- */
+
+export type TimesheetStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
+export type Project = { id: string; name: string; client: string | null; description: string | null; is_active: boolean }
+export type TaskCategory = { id: string; name: string; is_active: boolean }
+export type TsAttendance = { status: DayStatus; day_type: string; minutes: number | null; leave: string | null; remote: string | null }
+export type TsFlag = { kind: 'more_than_office' | 'less_than_office' | 'no_attendance' | 'on_leave'; message: string }
+
+export type Timesheet = {
+  id: string | null
+  work_date: string
+  employee: EmployeeListItem
+  status: TimesheetStatus | null
+  total_minutes: number
+  entries: { id: string; project: Project | null; category: TaskCategory; minutes: number; description: string }[]
+  submitted_at: string | null
+  times_submitted: number
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  decided_by_hr: boolean
+  attendance: TsAttendance
+  flag: TsFlag | null
+  history: { action: string; by: string | null; note: string | null; at: string }[]
+  can_edit: boolean
+  can_submit: boolean
+  can_recall: boolean
+  can_review: boolean
+  can_reopen: boolean
+}
+
+export type TsDay = { date: string; day_type: string; attendance: TsAttendance; timesheet_id: string | null; status: TimesheetStatus | null; total_minutes: number; flag: TsFlag | null; missing: boolean }
+export type TsMonth = { month: string; employee: EmployeeListItem; days: TsDay[]; logged_minutes: number; approved_minutes: number; missing_days: number; flagged_days: number }
+export type TsReport = {
+  month: string
+  by_project: { project: string; client: string | null; minutes: number; people: number }[]
+  by_category: { project: string; client: string | null; minutes: number; people: number }[]
+  by_person: { employee: EmployeeListItem; logged_minutes: number; approved_minutes: number; office_minutes: number; submitted_days: number; missing_days: number; flagged_days: number }[]
+}

@@ -13,6 +13,8 @@ DEFAULTS: dict[str, dict] = {
     "attendance": {"left_early_enabled": False},
     # Leave year: 1 = January to December, 4 = April to March.
     "leave": {"year_start_month": 1},
+    # A day is flagged when the hours on its timesheet and the time in the office differ by more than this.
+    "timesheets": {"discrepancy_minutes": 60},
 }
 
 

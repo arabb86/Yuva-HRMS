@@ -1,0 +1,178 @@
+import uuid
+from datetime import date
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from sqlalchemy.orm import Session
+
+from app.core.db import get_db
+from app.core.deps import current_user, require, require_any
+from app.models import User
+from app.schemas.timesheets import (
+    ApproveManyIn,
+    CategoryIn,
+    CategoryOut,
+    CategoryPatch,
+    MonthOut,
+    NoteIn,
+    OptionsOut,
+    ProjectIn,
+    ProjectOut,
+    ProjectPatch,
+    ReportOut,
+    SaveIn,
+    SettingsIn,
+    TimesheetOut,
+)
+from app.services import settings as settings_service
+from app.services import timesheets as svc
+from app.services.audit import RequestMeta
+
+router = APIRouter(tags=["timesheets"])
+MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
+SCOPE = Query(default="all", pattern="^(all|team)$")
+
+me_dep = require("me.timesheets")
+hr_dep = require("timesheets.manage")
+team_dep = require_any("timesheets.manage", "timesheets.approve.team", "team.read")
+review_dep = require_any("timesheets.manage", "timesheets.approve.team")
+
+
+# ---------------------------------------------------------------- the employee
+
+@router.get("/me/timesheets/options", response_model=OptionsOut)
+def options(_: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return svc.options(db)
+
+
+@router.get("/me/timesheets", response_model=MonthOut)
+def my_month(month: str | None = MONTH, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return svc.month_view(db, user.employee, month)
+
+
+@router.get("/me/timesheets/{day}", response_model=TimesheetOut)
+def my_day(day: date, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return svc.day_view(db, user, user.employee, "self", day)
+
+
+@router.put("/me/timesheets/{day}", response_model=TimesheetOut)
+def save(day: date, body: SaveIn, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    svc.save(db, user, day, body, RequestMeta.from_request(request))
+    return svc.day_view(db, user, user.employee, "self", day)
+
+
+@router.post("/me/timesheets/{day}/submit", response_model=TimesheetOut)
+def submit(day: date, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    svc.submit(db, user, day, RequestMeta.from_request(request))
+    return svc.day_view(db, user, user.employee, "self", day)
+
+
+@router.post("/me/timesheets/{day}/recall", response_model=TimesheetOut)
+def recall(day: date, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    svc.recall(db, user, day, RequestMeta.from_request(request))
+    return svc.day_view(db, user, user.employee, "self", day)
+
+
+# ---------------------------------------------------------------- managers and HR
+
+@router.get("/timesheets", response_model=list[TimesheetOut])
+def queue(status_filter: str | None = Query(default="submitted", alias="status", pattern="^(submitted|approved|rejected|all)$"),
+          scope: str = SCOPE, employee_id: uuid.UUID | None = None, month: str | None = MONTH,
+          user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.queue(db, user, None if status_filter == "all" else status_filter, scope == "team", employee_id, month)
+
+
+@router.get("/timesheets/summary")
+def summary(scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return {"pending": svc.pending_count(db, user, scope == "team")}
+
+
+@router.post("/timesheets/approve")
+def approve_many(body: ApproveManyIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return svc.approve_many(db, user, body.ids, body.note, RequestMeta.from_request(request))
+
+
+@router.get("/timesheets/report", response_model=ReportOut)
+def report(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.report(db, user, month, scope == "team")
+
+
+@router.get("/timesheets/entries.csv")
+def entries_csv(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    label, text = svc.entries_csv(db, user, month, scope == "team")
+    return Response(content=text, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="timesheets-{label}.csv"'})
+
+
+@router.get("/timesheets/employees/{employee_id}", response_model=MonthOut)
+def employee_month(employee_id: uuid.UUID, month: str | None = MONTH, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, _ = svc.visible_employee(db, user, employee_id)
+    return svc.month_view(db, emp, month)
+
+
+@router.get("/timesheets/employees/{employee_id}/{day}", response_model=TimesheetOut)
+def employee_day(employee_id: uuid.UUID, day: date, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, rel = svc.visible_employee(db, user, employee_id)
+    return svc.day_view(db, user, emp, rel, day)
+
+
+@router.post("/timesheets/{ts_id}/approve", response_model=TimesheetOut)
+def approve(ts_id: uuid.UUID, body: NoteIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    ts, rel = svc.view_by_id(db, user, ts_id)
+    svc.decide(db, user, ts, True, body.note, RequestMeta.from_request(request))
+    return svc.day_view(db, user, ts.employee, rel, ts.work_date)
+
+
+@router.post("/timesheets/{ts_id}/reject", response_model=TimesheetOut)
+def reject(ts_id: uuid.UUID, body: NoteIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    ts, rel = svc.view_by_id(db, user, ts_id)
+    svc.decide(db, user, ts, False, body.note, RequestMeta.from_request(request))
+    return svc.day_view(db, user, ts.employee, rel, ts.work_date)
+
+
+@router.post("/timesheets/{ts_id}/reopen", response_model=TimesheetOut)
+def reopen(ts_id: uuid.UUID, body: NoteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    ts, rel = svc.view_by_id(db, user, ts_id)
+    svc.reopen(db, user, ts, rel, body.note, RequestMeta.from_request(request))
+    return svc.day_view(db, user, ts.employee, rel, ts.work_date)
+
+
+# ---------------------------------------------------------------- setup (HR)
+
+@router.get("/timesheets/setup/projects", response_model=list[ProjectOut])
+def projects(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.list_projects(db)
+
+
+@router.post("/timesheets/setup/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
+def add_project(body: ProjectIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.save_project(db, body, user, RequestMeta.from_request(request))
+
+
+@router.put("/timesheets/setup/projects/{project_id}", response_model=ProjectOut)
+def edit_project(project_id: uuid.UUID, body: ProjectPatch, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.save_project(db, body, user, RequestMeta.from_request(request), project_id)
+
+
+@router.get("/timesheets/setup/categories", response_model=list[CategoryOut])
+def categories(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.list_categories(db)
+
+
+@router.post("/timesheets/setup/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
+def add_category(body: CategoryIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.save_category(db, body, user, RequestMeta.from_request(request))
+
+
+@router.put("/timesheets/setup/categories/{category_id}", response_model=CategoryOut)
+def edit_category(category_id: uuid.UUID, body: CategoryPatch, request: Request, user: User = Depends(hr_dep),
+                  db: Session = Depends(get_db)):
+    return svc.save_category(db, body, user, RequestMeta.from_request(request), category_id)
+
+
+@router.get("/timesheets/setup/settings", response_model=SettingsIn)
+def get_settings_(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return settings_service.get(db, "timesheets")
+
+
+@router.put("/timesheets/setup/settings", response_model=SettingsIn)
+def put_settings(body: SettingsIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return settings_service.put(db, "timesheets", body.model_dump(), user, RequestMeta.from_request(request))

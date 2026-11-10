@@ -28,6 +28,7 @@ the code does not assume an answer.
 | General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off |
 | Other shifts | HR can create shifts and assign one to any employee; everyone else follows the default |
 | Holidays | HR adds and removes them; none are preset |
+| Timesheets | Daily; time logged against projects and task categories (both set up by HR); the reporting manager approves, HR when there's none; a day is flagged when its hours and the time in the office differ by more than 1 hour; the standard draft / sent / approved / sent back flow (10 Nov 2026) |
 | Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
 | Leave | One approval level, reporting manager as approver |
 | Payroll | Monthly; everything configurable |
@@ -100,6 +101,13 @@ the code does not assume an answer.
 | HR adjustments | Add or remove days with a reason, in half days; not on their own balance | Employee leave page |
 | Leave emails | The approver (manager, or every HR admin) when leave is requested; the employee when it's approved, rejected or cancelled by someone else | `LEAVE_EMAILS` in `app/services/email.py` |
 | Leave and attendance | Approved full-day leave shows "On leave" instead of absent. Half-day leave plus at least the half-day hours worked is present; a morning off isn't a late start | `build_day()` in `app/services/attendance.py` |
+| Timesheet entries | Hours in 15-minute steps, at most 24 hours a day; a category and a description on every entry, a project optional | `app/schemas/timesheets.py` |
+| Timesheet window | Today and up to 30 days back, within the employment dates; not the future | `EDIT_DAYS_BACK` in `app/services/timesheets.py` |
+| Timesheet flow | Draft → sent (locked) → approved (final) or sent back with a comment. The employee can recall a sent day before it's decided. HR can reopen an approved day with a reason. Every step is shown as the day's history | `app/services/timesheets.py` |
+| Timesheet approver | The reporting manager (one day or many at once); HR (timesheets admins) when there's no manager, and HR can decide any day. Nobody decides their own. Sending back needs a comment. No emails: daily emails would be noise, so waiting days show in the app | `can_review()` |
+| Matching attendance | Compared when read, never forced to match. Flagged: hours differ from office time by more than the limit (HR setting, default 60 minutes); time logged with no check-in or no check-out; time logged on a day of full leave. Approved remote days aren't compared | `flag_for()` |
+| Missing timesheets | A past day with a check-in (or an approved remote day) and nothing sent is counted as "not sent" | `_rows()` |
+| Timesheet reports | Hours sent and approved per person against office time; hours by project and by category (sent and approved days); CSV of every entry | Timesheets → Report |
 | Turned-away attempts | Every refused check-in is logged with its address; HR sees the last 7 days to spot a changed office IP | Attendance → Settings |
 
 ## Open
@@ -115,5 +123,4 @@ the code does not assume an answer.
 | Leave types and their rules (HR enters them in the app; check against the Telangana Shops and Establishments Act) | Before go-live |
 | Should a Saturday (half-day shift) count as a half day of leave? Today it counts as one day | Any time |
 | Leave encashment and how unpaid leave reduces pay | Phase 8 |
-| Timesheet categories and discrepancy threshold | Phase 7 |
 | Entire payroll discovery checklist (salary basis, proration, statutory deductions) | Phase 8 |
