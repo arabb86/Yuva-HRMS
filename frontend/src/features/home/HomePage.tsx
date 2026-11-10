@@ -12,6 +12,7 @@ import { actionLabel, timeAgo, todayLong } from '@/lib/format'
 import { cx } from '@/lib/cx'
 import { eventIcon } from '@/features/admin/auditMeta'
 import { TodayCard } from '@/features/attendance/TodayCard'
+import { LeaveCard } from '@/features/leave/LeaveCard'
 
 function greeting() {
   const hour = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -109,6 +110,7 @@ export function HomePage() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           {can('me.attendance') && <TodayCard />}
+          <LeaveCard />
           {canOnboard && (
             <Card className="p-6">
               <div className="mb-4 flex items-center justify-between">

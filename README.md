@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 5 (Attendance) complete.**
+**Status: Phase 6 (Leave) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
@@ -21,8 +21,15 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   the office. HR manages office networks, shifts (per-weekday hours, assigned per employee), holidays and
   the "left early" rule. Employees request corrections or work-from-home / on-duty days; the reporting
   manager approves (HR when there's none). Day register, monthly report with CSV export, team view.
+- Phase 6: leave. HR defines every leave type and its rules (days a year, yearly or monthly credit,
+  pro-rating, carry forward, half days, counting weekly offs and holidays, negative balances,
+  backdating, supporting documents, who it applies to) and the leave year. Balances are a ledger of
+  credits, carry forward, lapses, HR adjustments, leave taken and refunds. Employees apply with a live
+  day count; the reporting manager approves by email notification (HR when there's none, and HR can act
+  on any request). Cancelling returns days; a leave that has started can be cut short by the manager or
+  HR. Approved leave shows as "On leave" in attendance. Team calendar, balances report with CSV.
 
-Later modules (leave, timesheets, payroll, training) arrive in
+Later modules (timesheets, payroll, training) arrive in
 phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
 
 ## Layout

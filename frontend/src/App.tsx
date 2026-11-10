@@ -14,6 +14,7 @@ import { EmployeeProfilePage, MyProfilePage, OrganisationPage, TeamMemberPage, T
 import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
 import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
+import { EmployeeLeavePage, HrLeavePage, MyLeavePage, TeamLeavePage } from '@/features/leave/pages'
 import { EmployeeAttendancePage, HrAttendancePage, MyAttendancePage, TeamAttendancePage } from '@/features/attendance/pages'
 import { NewHirePage } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
@@ -69,6 +70,11 @@ export default function App() {
                 <Route path="/team/attendance/:id" element={<RequirePermission permission="team.read"><EmployeeAttendancePage back={{ to: '/team/attendance', label: 'Team attendance' }} /></RequirePermission>} />
                 <Route path="/hr/attendance" element={<RequirePermission permission="attendance.manage"><HrAttendancePage /></RequirePermission>} />
                 <Route path="/hr/attendance/:id" element={<RequirePermission permission="attendance.manage"><EmployeeAttendancePage back={{ to: '/hr/attendance', label: 'Attendance' }} /></RequirePermission>} />
+                <Route path="/me/leave" element={<RequirePermission permission="me.leave"><MyLeavePage /></RequirePermission>} />
+                <Route path="/team/leave" element={<RequirePermission permission="leave.approve.team"><TeamLeavePage /></RequirePermission>} />
+                <Route path="/team/leave/:id" element={<RequirePermission permission="leave.approve.team"><EmployeeLeavePage back={{ to: '/team/leave?view=balances', label: 'Team leave' }} /></RequirePermission>} />
+                <Route path="/hr/leave" element={<RequirePermission permission="leave.manage"><HrLeavePage /></RequirePermission>} />
+                <Route path="/hr/leave/:id" element={<RequirePermission permission="leave.manage"><EmployeeLeavePage back={{ to: '/hr/leave?view=balances', label: 'Leave' }} /></RequirePermission>} />
                 <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />

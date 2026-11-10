@@ -28,6 +28,7 @@ the code does not assume an answer.
 | General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off |
 | Other shifts | HR can create shifts and assign one to any employee; everyone else follows the default |
 | Holidays | HR adds and removes them; none are preset |
+| Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
 | Leave | One approval level, reporting manager as approver |
 | Payroll | Monthly; everything configurable |
 | Training | Internal only |
@@ -46,7 +47,6 @@ the code does not assume an answer.
 | Phase 1 accounts | Created with onboarding already complete (staff who need access before the onboarding module exists) | `app/services/users.py` |
 | Duplicate accounts | Two active employees can't share a personal email | `app/services/users.py` |
 | Super Admin role | All permissions except payroll; only a Super Admin can grant it; at least one must stay active | `app/core/permissions.py` |
-| Leave fallback approver | HR Admin when there is no available manager | Phase 6 |
 | Hosting | Docker on Google Cloud Run | Phase 11 |
 | Employment types | Full-time, Intern, Contract, Consultant | `EmploymentType` in `app/models/employee.py` |
 | Employee self-edit | Mobile, address, emergency contacts (up to 3); everything else HR-only | `SELF_FIELDS` in `app/services/employees.py` |
@@ -84,6 +84,22 @@ the code does not assume an answer.
 | Approver | The reporting manager; HR (attendance admins) when there is no manager, and HR can approve anything. Rejecting needs a reason. Nobody approves their own | `can_review()` |
 | HR corrections | HR can set or clear any day's times with a note; not their own days | Employee attendance page |
 | Statuses | Worked out when read, never stored, so rule changes apply to past days too. A day keeps the shift times it had when first recorded | `build_day()` |
+| Leave rules per type | Days a year with yearly or monthly credit, or "HR grants when needed"; pro-rating on joining; carry forward none / all / capped; half days; counting weekly offs and holidays; negative balance; days of backdating; document above N days; employment types | Leave → Leave policy |
+| Leave year | January–December by default; HR can change it until leave is taken or a balance adjusted (automatic credits are redone) | Leave → Leave policy |
+| Pro-rating | Joining by the 15th earns that month; later, from the next month. Yearly credits rounded to the nearest half day | `ensure_credits()` in `app/services/leave.py` |
+| Monthly credit | A twelfth of the yearly days on the first of each month, to two decimals | `ensure_credits()` |
+| Year end | Carry forward per type; the rest lapses (shown in history). A negative balance always carries into the next year | `_carry()` |
+| Balance | Never stored: the sum of ledger lines (credits, carry forward, lapses, HR adjustments, leave taken, refunds). Waiting requests are "booked" and reduce what's available | `app/services/leave.py` |
+| Day count | Days the person's shift works, minus holidays, unless the type counts weekly offs and holidays. Saturday counts as one working day on the General shift | `count_days()` |
+| Half days | Morning or afternoon, one date only. Two halves of one day can be separate requests | `app/schemas/leave.py` |
+| Leave years | A request can't cross the end of the leave year; apply for each year separately | `_validate()` |
+| Leave approver | The reporting manager. With no manager (or one who has left), HR admins. HR can decide any request; it's recorded as decided by HR. Nobody decides their own. Rejecting needs a reason | `can_review()` |
+| Manager on leave | Their team's requests are tagged "Manager on leave" in HR's queue so HR can step in | Leave → Requests |
+| Documents | Optional on any leave; when a type needs one above N days, the manager can't approve without it. HR can approve without it by adding a note | `decide()` |
+| Cancelling leave | Waiting: the employee. Approved, not started: employee, manager or HR (others give a reason); days returned. Started: manager or HR cancels from a chosen date; earlier days stay | `cancel()` |
+| HR adjustments | Add or remove days with a reason, in half days; not on their own balance | Employee leave page |
+| Leave emails | The approver (manager, or every HR admin) when leave is requested; the employee when it's approved, rejected or cancelled by someone else | `LEAVE_EMAILS` in `app/services/email.py` |
+| Leave and attendance | Approved full-day leave shows "On leave" instead of absent. Half-day leave plus at least the half-day hours worked is present; a morning off isn't a late start | `build_day()` in `app/services/attendance.py` |
 | Turned-away attempts | Every refused check-in is logged with its address; HR sees the last 7 days to spot a changed office IP | Attendance → Settings |
 
 ## Open
@@ -96,6 +112,8 @@ the code does not assume an answer.
 | Is the office IPv4 address static? (ask ACT Fibernet) | Before go-live |
 | Should "left early" be flagged? (switched off until decided) | Any time |
 | Email notifications for attendance requests (today they show in the app only) | Any time |
-| Leave types, allocations, carry-forward, cancellation rules | Phase 6 |
+| Leave types and their rules (HR enters them in the app; check against the Telangana Shops and Establishments Act) | Before go-live |
+| Should a Saturday (half-day shift) count as a half day of leave? Today it counts as one day | Any time |
+| Leave encashment and how unpaid leave reduces pay | Phase 8 |
 | Timesheet categories and discrepancy threshold | Phase 7 |
 | Entire payroll discovery checklist (salary basis, proration, statutory deductions) | Phase 8 |

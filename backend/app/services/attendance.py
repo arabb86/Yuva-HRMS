@@ -408,6 +408,7 @@ class Context:
     rows: dict  # (employee_id, date) -> AttendanceDay
     remote: dict  # (employee_id, date) -> RequestKind
     pending: set  # (employee_id, date)
+    leave: dict  # (employee_id, date) -> (leave type name, half: "first" / "second" / None)
 
 
 def load_context(db: Session, emp_ids: list, start: date, end: date) -> Context:
@@ -428,9 +429,21 @@ def load_context(db: Session, emp_ids: list, start: date, end: date) -> Context:
                     pending.add((q.employee_id, d))
                 elif q.kind in REMOTE:
                     remote[(q.employee_id, d)] = q.kind
+    leave: dict = {}
+    if emp_ids:
+        from app.models import LeaveRequest, LeaveStatus
+
+        for lr in db.scalars(select(LeaveRequest).where(
+                LeaveRequest.employee_id.in_(emp_ids), LeaveRequest.status.in_((LeaveStatus.approved, LeaveStatus.pending)),
+                LeaveRequest.start_date <= end, LeaveRequest.end_date >= start)).unique().all():
+            for d in _dates(max(lr.start_date, start), min(lr.end_date, end)):
+                if lr.status == LeaveStatus.pending:
+                    pending.add((lr.employee_id, d))
+                else:
+                    leave[(lr.employee_id, d)] = (lr.leave_type.name, lr.half_day.value if lr.half_day else None)
     holidays = dict(db.execute(select(Holiday.date, Holiday.name).where(Holiday.date.between(start, end))).all())
     return Context(today=org_today(), now=org_now(), left_early=left_early_enabled(db), default=default_shift(db),
-                   holidays=holidays, rows=rows, remote=remote, pending=pending)
+                   holidays=holidays, rows=rows, remote=remote, pending=pending, leave=leave)
 
 
 def _employed(emp: Employee, d: date) -> bool:
@@ -446,6 +459,8 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
     rules = _row_rules(row) if row is not None else rules_on(shift_for(emp, ctx.default), d)
     holiday = ctx.holidays.get(d)
     remote = ctx.remote.get((emp.id, d))
+    leave_name, leave_half = ctx.leave.get((emp.id, d), (None, None))
+    full_leave = leave_name is not None and leave_half is None
     day_type = "holiday" if holiday else ("working" if rules else "weekly_off")
     ci = row.check_in_at if row else None
     co = row.check_out_at if row else None
@@ -458,17 +473,19 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
 
     late_min = early_min = 0
     if rules and day_type == "working":
-        if ci:
+        if ci and leave_half != "first":  # a morning off isn't a late start
             after = _minutes(_local(ci).time()) - _minutes(rules.start)
             if after > rules.grace:
                 late_min = after
-        if co and ctx.left_early:
+        if co and ctx.left_early and leave_half != "second":
             before = _minutes(rules.end) - _minutes(_local(co).time())
             if before > rules.early:
                 early_min = before
 
     if not _employed(emp, d):
         status = "not_employed"
+    elif full_leave and day_type == "working":
+        status = "on_leave"
     elif d > ctx.today:
         status = "upcoming"
     elif ci is None:
@@ -476,6 +493,8 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
             status = "holiday"
         elif not rules:
             status = "weekly_off"
+        elif leave_name and d < ctx.today:
+            status = "half_day"  # half a day of leave, nothing for the other half
         elif remote:
             status = "present"
         elif d == ctx.today:
@@ -486,9 +505,9 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
         status = "working" if d == ctx.today else ("present" if remote else "missing_checkout")
     elif day_type != "working":
         status = "present"  # worked on a day off
-    elif worked >= rules.full or remote:
-        status = "present"
-    elif worked >= rules.half:
+    elif worked >= rules.full or remote or (leave_name and worked >= rules.half):
+        status = "present"  # a half day of leave plus a half day worked is a full day
+    elif worked >= rules.half or leave_name:
         status = "half_day"
     else:
         status = "absent"
@@ -502,14 +521,17 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
         worked_minutes=worked, shift=rules.out() if rules and day_type == "working" else None,
         is_corrected=bool(row and row.is_corrected), note=row.note if row else None,
         has_pending_request=(emp.id, d) in ctx.pending,
+        leave=leave_name, leave_half=leave_half,
     )
 
 
 def summarise(days: list[DayOut]) -> Summary:
-    counted = [d for d in days if d.status not in ("not_employed", "upcoming")]
+    today = org_today()
+    counted = [d for d in days if d.status not in ("not_employed", "upcoming") and d.date <= today]  # planned leave isn't counted yet
     c = lambda s: sum(1 for d in counted if d.status == s)  # noqa: E731
     return Summary(
         working_days=sum(1 for d in counted if d.day_type == "working"),
+        on_leave=sum((0.5 if d.leave_half else 1.0) for d in counted if d.leave and d.day_type == "working"),
         present=c("present"), half_day=c("half_day"), absent=c("absent"), missing_checkout=c("missing_checkout"),
         late=sum(1 for d in counted if d.late), left_early=sum(1 for d in counted if d.left_early),
         remote=sum(1 for d in counted if d.remote and d.day_type == "working"),
@@ -577,12 +599,12 @@ def report(db: Session, viewer: User, month: str | None, team_only: bool) -> tup
 def report_csv(month: str, rows: list[ReportRow]) -> str:
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["Employee ID", "Name", "Department", "Working days", "Present", "Half days", "Absent", "Missing check-out",
+    w.writerow(["Employee ID", "Name", "Department", "Working days", "Present", "Half days", "On leave", "Absent", "Missing check-out",
                 "Late", "Left early", "Remote days", "Holidays", "Hours in office"])
     for r in rows:
         s, e = r.summary, r.employee
         w.writerow([e.employee_id, e.full_name, e.department.name if e.department else "", s.working_days, s.present,
-                    s.half_day, s.absent, s.missing_checkout, s.late, s.left_early, s.remote, s.holidays,
+                    s.half_day, s.on_leave, s.absent, s.missing_checkout, s.late, s.left_early, s.remote, s.holidays,
                     f"{s.worked_minutes / 60:.1f}"])
     return out.getvalue()
 

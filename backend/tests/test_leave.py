@@ -1,0 +1,321 @@
+"""Phase 6: HR-defined leave types, credits and carry forward, applying, approval, cancellation."""
+
+from datetime import date, time, timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.core.db import SessionLocal
+from app.models import AttendanceDay, Employee, LeaveType, User
+from app.seed import ensure_attendance_defaults
+from app.services import attendance as att
+from app.services import email as email_service
+from app.services import leave as svc
+from tests.conftest import auth, login, make_user
+
+TODAY = att.org_today()
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+
+
+def _type(client, hr, **over):
+    body = {"name": "Casual Leave", "code": "cl", "credit_method": "yearly", "annual_days": 12, **over}
+    r = client.post("/api/v1/leave/types", headers=hr, json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _setup(client, year_from_month=True):
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+    codes = {}
+    for key, roles, name, email in (("hr", ["hr_admin"], "Hema Rao", "hema@example.com"),
+                                    ("hr2", ["hr_admin"], "Harsh Pal", "harsh@example.com"),
+                                    ("mgr", ["manager"], "Mohan Das", "mohan@example.com"),
+                                    ("emp", ["employee"], "Esha Nair", "esha@example.com"),
+                                    ("solo", ["employee"], "Sam Iyer", "sam@example.com"),
+                                    ("other", ["manager"], "Omar Khan", "omar@example.com")):
+        codes[key] = make_user(roles, name, email)
+    with SessionLocal() as db:
+        ids = {k: db.get(User, v[2]).employee_id for k, v in codes.items()}
+        for k in ids:
+            db.get(Employee, ids[k]).date_of_joining = date(2024, 1, 1)
+        db.get(Employee, ids["emp"]).manager_id = ids["mgr"]
+        db.get(Employee, ids["hr"]).manager_id = ids["mgr"]
+        db.commit()
+    s = {k: auth(login(client, v[0])["access_token"]) for k, v in codes.items()}
+    s["ids"] = {k: str(v) for k, v in ids.items()}
+    if year_from_month:
+        # Start the leave year a little before today so every date used below is in one leave year.
+        client.put("/api/v1/leave/settings", headers=s["hr"], json={"year_start_month": (TODAY - timedelta(days=20)).month})
+    return s
+
+
+def _weekday(after: date, weekday: int) -> date:
+    d = after + timedelta(days=1)
+    while d.weekday() != weekday:
+        d += timedelta(days=1)
+    return d
+
+
+def _apply(client, h, type_id, start, end=None, half=None, reason="Family function"):
+    return client.post("/api/v1/me/leave/requests", headers=h, json={
+        "leave_type_id": type_id, "start_date": start.isoformat(), "end_date": (end or start).isoformat(),
+        "half_day": half, "reason": reason})
+
+
+# ---------------------------------------------------------------- policy
+
+def test_hr_defines_leave_types(client):
+    s = _setup(client)
+    assert client.get("/api/v1/me/leave", headers=s["emp"]).json()["can_apply"] is False  # nothing set up yet
+    assert client.post("/api/v1/leave/types", headers=s["mgr"], json={"name": "X", "code": "X", "credit_method": "none"}).status_code == 403
+    assert client.post("/api/v1/leave/types", headers=s["hr"], json={"name": "Casual", "code": "CL", "credit_method": "yearly"}).status_code == 422
+    assert client.post("/api/v1/leave/types", headers=s["hr"], json={"name": "Earned", "code": "EL", "credit_method": "yearly",
+                                                                    "annual_days": 15, "carry_forward": "capped"}).status_code == 422
+    assert client.post("/api/v1/leave/types", headers=s["hr"], json={"name": "Odd", "code": "OD", "credit_method": "yearly",
+                                                                    "annual_days": 1.3}).status_code == 422
+    cl = _type(client, s["hr"])
+    assert cl["code"] == "CL" and cl["annual_days"] == "12.00"
+    dup = client.post("/api/v1/leave/types", headers=s["hr"], json={"name": "Other", "code": "CL", "credit_method": "none"})
+    assert dup.json()["code"] == "leave_type_exists"
+    mat = _type(client, s["hr"], name="Maternity Leave", code="ML", credit_method="none", annual_days=50)
+    assert mat["annual_days"] is None
+    interns = _type(client, s["hr"], name="Intern Leave", code="IL", employment_types=["intern"])
+    me = client.get("/api/v1/me/leave", headers=s["emp"]).json()
+    assert me["can_apply"] and {b["leave_type"]["code"]: b["available"] for b in me["balances"]} == {"CL": "12.00", "ML": "0.00"}
+    assert interns["id"] not in [b["leave_type"]["id"] for b in me["balances"]]
+
+    # Switching a type off hides it from people who never used it.
+    body = {**{k: cl[k] for k in ("name", "code", "color", "credit_method", "annual_days")}, "is_active": False}
+    assert client.put(f"/api/v1/leave/types/{cl['id']}", headers=s["hr"], json=body).json()["is_active"] is False
+    assert [b["leave_type"]["code"] for b in client.get("/api/v1/me/leave", headers=s["solo"]).json()["balances"]] == ["ML"]
+    # Credits alone don't fix the leave year: it moves and balances are credited again.
+    assert client.get("/api/v1/leave/settings", headers=s["hr"]).json()["can_change_year"] is True
+    r = client.put("/api/v1/leave/settings", headers=s["hr"], json={"year_start_month": 4})
+    assert r.status_code == 200 and r.json()["year_start_month"] == 4
+    assert client.get("/api/v1/me/leave", headers=s["emp"]).json()["year_start"].endswith("-04-01")
+    # Once someone takes leave, it's fixed.
+    ml = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["code"] == "ML")
+    client.post(f"/api/v1/leave/employees/{s['ids']['emp']}/adjust", headers=s["hr"],
+                json={"leave_type_id": ml["leave_type"]["id"], "days": 1, "note": "Granted"})
+    assert client.put("/api/v1/leave/settings", headers=s["hr"], json={"year_start_month": 1}).json()["code"] == "year_locked"
+
+
+def test_credits_prorating_and_carry_forward(client):
+    s = _setup(client, year_from_month=False)  # January to December
+    _type(client, s["hr"], name="Earned Leave", code="EL", annual_days=15, carry_forward="capped", carry_forward_cap=10)
+    _type(client, s["hr"], name="Casual Leave", code="CL", annual_days=12)
+    _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="monthly", annual_days=15, carry_forward="all")
+    with SessionLocal() as db:
+        types = {t.code: t for t in db.query(LeaveType).all()}
+        emp = db.get(Employee, s["ids"]["emp"])
+        late = db.get(Employee, s["ids"]["solo"])
+        late.date_of_joining = date(2025, 7, 20)  # after the 15th: credited from August
+        db.flush()
+        for _ in range(2):  # idempotent
+            svc.ensure_credits(db, emp, date(2025, 11, 10))
+            svc.ensure_credits(db, late, date(2025, 11, 10))
+        db.commit()
+        b = lambda e, code, y: svc.balance_for(db, e, types[code], y)  # noqa: E731
+        assert b(emp, "EL", 2025).balance == Decimal("15.00")
+        assert b(emp, "SL", 2025).balance == Decimal("13.75")  # Jan to Nov at 1.25
+        assert b(late, "CL", 2025).balance == Decimal("5.00")  # Aug to Dec: 12 x 5/12
+        assert b(late, "SL", 2025).balance == Decimal("5.00")  # Aug to Nov at 1.25
+
+        # New year: Earned carries up to 10, Casual lapses, Sick carries all.
+        svc.ensure_credits(db, emp, date(2026, 1, 5))
+        svc.ensure_credits(db, emp, date(2026, 1, 5))
+        db.commit()
+        assert b(emp, "EL", 2026).carried == Decimal("10.00") and b(emp, "EL", 2026).balance == Decimal("25.00")
+        assert b(emp, "EL", 2025).balance == Decimal("10.00")  # 5 lapsed; the 10 left is what was carried
+        assert b(emp, "CL", 2026).carried == Decimal("0.00") and b(emp, "CL", 2026).balance == Decimal("12.00")
+        assert b(emp, "SL", 2026).carried == Decimal("13.75")
+
+
+# ---------------------------------------------------------------- applying and approving
+
+def test_apply_count_approve_and_attendance(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"], annual_days=10, allow_half_day=True)
+    no_half = _type(client, s["hr"], name="Earned Leave", code="EL", annual_days=15, allow_half_day=False)
+    mon = _weekday(TODAY + timedelta(days=6), 0)
+    sun = mon + timedelta(days=6)
+    client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": (mon + timedelta(days=2)).isoformat(), "name": "Festival"})
+
+    # Mon to Sun: Sunday is a weekly off and Wednesday a holiday, Saturday is a working day: 5 days.
+    p = client.post("/api/v1/me/leave/preview", headers=s["emp"], json={"leave_type_id": cl["id"], "start_date": mon.isoformat(),
+                                                                       "end_date": sun.isoformat(), "reason": "x" * 5}).json()
+    assert p["days"] == "5" and p["available"] == "10.00" and p["enough"]
+    email_service.OUTBOX.clear()
+    r = _apply(client, s["emp"], cl["id"], mon, sun)
+    assert r.status_code == 201, r.text
+    req = r.json()
+    assert req["status"] == "pending" and req["days"] == "5.00" and req["can_cancel"]
+    assert [m["To"] for m in email_service.OUTBOX] == ["mohan@example.com"]
+    mine = client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"]
+    assert next(b for b in mine if b["leave_type"]["code"] == "CL")["available"] == "5.00"
+
+    assert _apply(client, s["emp"], cl["id"], sun + timedelta(days=7)).json()["code"] == "no_working_days"
+    assert _apply(client, s["emp"], cl["id"], mon + timedelta(days=1)).json()["code"] == "overlaps"
+    assert _apply(client, s["emp"], cl["id"], mon + timedelta(days=7), mon + timedelta(days=13)).json()["code"] == "insufficient_balance"
+    assert _apply(client, s["emp"], no_half["id"], mon + timedelta(days=8), half="first").json()["code"] == "no_half_days"
+    assert _apply(client, s["emp"], cl["id"], TODAY - timedelta(days=1)).json()["code"] == "too_late"
+
+    # Only the manager (or HR) decides; rejecting needs a reason.
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["other"], json={}).status_code == 404
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["emp"], json={}).status_code == 403
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/reject", headers=s["mgr"], json={}).json()["code"] == "note_required"
+    q = client.get("/api/v1/leave/requests", headers=s["mgr"]).json()
+    assert [x["id"] for x in q] == [req["id"]] and q[0]["can_review"]
+    email_service.OUTBOX.clear()
+    r = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["mgr"], json={"note": "Enjoy"})
+    assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Mohan Das" and not r.json()["decided_by_hr"]
+    assert [m["To"] for m in email_service.OUTBOX] == ["esha@example.com"] and "approved" in email_service.OUTBOX[0]["Subject"]
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["code"] == "CL")
+    assert bal["used"] == "5.00" and bal["balance"] == "5.00" and bal["booked"] == "0.00"
+
+    # Attendance shows the approved days as leave; the holiday and Sunday stay as they are.
+    month = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={mon.strftime('%Y-%m')}", headers=s["hr"]).json()
+    days = {x["date"]: x for x in month["days"]}
+    if mon.isoformat() in days:
+        assert days[mon.isoformat()]["status"] == "on_leave" and days[mon.isoformat()]["leave"] == "Casual Leave"
+    if sun.isoformat() in days:
+        assert days[sun.isoformat()]["status"] != "on_leave"
+
+    # Two different halves of one day are fine; the same half twice isn't.
+    day = mon + timedelta(days=8)
+    assert _apply(client, s["emp"], cl["id"], day, half="first").status_code == 201
+    assert _apply(client, s["emp"], cl["id"], day, half="first").json()["code"] == "overlaps"
+    r = _apply(client, s["emp"], cl["id"], day, half="second")
+    assert r.status_code == 201 and r.json()["days"] == "0.50"
+
+    # Calendar and summary for the manager.
+    cal = client.get(f"/api/v1/leave/calendar?month={mon.strftime('%Y-%m')}&scope=team", headers=s["mgr"]).json()
+    esha = next(c for c in cal if c["employee"]["full_name"] == "Esha Nair")
+    assert any(l["code"] == "CL" and l["status"] == "approved" for l in esha["leaves"])  # noqa: E741
+    assert client.get("/api/v1/leave/summary?scope=team", headers=s["mgr"]).json()["pending"] == 2
+
+
+def test_fallback_to_hr_and_no_self_approval(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"])
+    start = _weekday(TODAY + timedelta(days=3), 1)
+    email_service.OUTBOX.clear()
+    r = _apply(client, s["solo"], cl["id"], start)  # Sam has no manager
+    assert sorted(m["To"] for m in email_service.OUTBOX) == ["harsh@example.com", "hema@example.com"]
+    req = r.json()
+    q = client.get("/api/v1/leave/requests", headers=s["hr"]).json()
+    assert next(x for x in q if x["id"] == req["id"])["no_manager"] is True
+    assert client.get("/api/v1/leave/requests", headers=s["mgr"]).json() == []
+    r = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["hr"], json={})
+    assert r.json()["status"] == "approved" and r.json()["decided_by_hr"]
+
+    # HR applying for their own leave: they can't decide it, another HR admin or their manager can.
+    own = _apply(client, s["hr"], cl["id"], start).json()
+    assert client.post(f"/api/v1/leave/requests/{own['id']}/approve", headers=s["hr"], json={}).status_code == 403
+    assert client.post(f"/api/v1/leave/requests/{own['id']}/reject", headers=s["hr2"], json={"note": "Audit week"}).json()["status"] == "rejected"
+
+
+def test_cancelling_and_refunds(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"], backdate_days=10)
+    bal = lambda: next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"])  # noqa: E731
+
+    # Waiting: the employee cancels freely.
+    r = _apply(client, s["emp"], cl["id"], _weekday(TODAY + timedelta(days=10), 1)).json()
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["status"] == "cancelled"
+    assert bal()["available"] == "12.00"
+
+    # Approved and not started: the employee cancels, the days come back.
+    r = _apply(client, s["emp"], cl["id"], _weekday(TODAY + timedelta(days=10), 2)).json()
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["mgr"], json={})
+    assert bal()["balance"] == "11.00"
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["status"] == "cancelled"
+    assert bal()["balance"] == "12.00"
+
+    # Started: only the manager or HR, and only the remaining days.
+    start = TODAY - timedelta(days=3)
+    end = TODAY + timedelta(days=3)
+    r = _apply(client, s["emp"], cl["id"], start, end).json()
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["mgr"], json={})
+    used = Decimal(bal()["used"])
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["code"] == "leave_started"
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["mgr"], json={}).json()["code"] == "note_required"
+    email_service.OUTBOX.clear()
+    out = client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["mgr"],
+                      json={"note": "Came back early", "from_date": TODAY.isoformat()}).json()
+    assert out["status"] == "approved" and out["end_date"] == (TODAY - timedelta(days=1)).isoformat()
+    assert out["original_end_date"] == end.isoformat()
+    with SessionLocal() as db:
+        emp = db.get(Employee, s["ids"]["emp"])
+        kept = svc.count_days(db, emp, db.get(LeaveType, cl["id"]), start, TODAY - timedelta(days=1), None)
+    assert Decimal(bal()["used"]) == used - Decimal(r["days"]) + kept
+    assert email_service.OUTBOX and "cancelled" in email_service.OUTBOX[0]["Subject"]
+
+
+def test_documents_adjustments_reports(client):
+    s = _setup(client)
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", backdate_days=7, document_after_days=1)
+    start = _weekday(TODAY + timedelta(days=2), 0)
+    r = _apply(client, s["emp"], sl["id"], start, start + timedelta(days=1)).json()
+    assert r["document_required"] and r["can_attach"]
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["mgr"], json={}).json()["code"] == "document_required"
+    up = client.post(f"/api/v1/me/leave/requests/{r['id']}/document", headers=s["emp"],
+                     files={"file": ("certificate.pdf", PDF, "application/pdf")})
+    assert up.status_code == 200 and up.json()["document_name"] == "certificate.pdf" and not up.json()["document_required"]
+    assert client.post(f"/api/v1/me/leave/requests/{r['id']}/document", headers=s["solo"],
+                       files={"file": ("x.pdf", PDF, "application/pdf")}).status_code == 404
+    assert client.get(f"/api/v1/leave/requests/{r['id']}/document", headers=s["mgr"]).content == PDF
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["mgr"], json={}).json()["status"] == "approved"
+
+    # HR adjusts by hand, with a reason; never their own; the ledger shows who and why.
+    url = f"/api/v1/leave/employees/{s['ids']['emp']}"
+    assert client.post(f"{url}/adjust", headers=s["hr"], json={"leave_type_id": sl["id"], "days": 2.3, "note": "Hospital stay"}).status_code == 422
+    assert client.post(f"{url}/adjust", headers=s["hr"], json={"leave_type_id": sl["id"], "days": 2, "note": "Hospital stay"}).status_code == 204
+    assert client.post(f"{url}/adjust", headers=s["mgr"], json={"leave_type_id": sl["id"], "days": 2, "note": "x" * 5}).status_code == 403
+    own = f"/api/v1/leave/employees/{s['ids']['hr']}/adjust"
+    assert client.post(own, headers=s["hr"], json={"leave_type_id": sl["id"], "days": 1, "note": "Mine"}).json()["code"] == "self_change_not_allowed"
+    view = client.get(url, headers=s["mgr"]).json()
+    assert view["can_adjust"] is False and view["balances"][0]["adjusted"] == "2.00" and view["balances"][0]["balance"] == "12.00"
+    assert any(x["kind"] == "adjustment" and x["by"] == "Hema Rao" for x in view["ledger"])
+    assert client.get(f"/api/v1/leave/employees/{s['ids']['solo']}", headers=s["mgr"]).status_code == 404
+
+    rows = client.get("/api/v1/leave/report", headers=s["hr"]).json()
+    assert len(rows) == 6
+    csv = client.get("/api/v1/leave/report.csv", headers=s["hr"])
+    assert csv.text.startswith("Employee ID,Name") and "Sick Leave" in csv.text
+    assert [r["employee"]["full_name"] for r in client.get("/api/v1/leave/report?scope=team", headers=s["mgr"]).json()] == ["Esha Nair", "Hema Rao"]
+
+
+def test_half_day_leave_plus_half_day_worked(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"], backdate_days=10)
+    d = TODAY - timedelta(days=1)
+    while att.rules_on(_default_shift(), d) is None or d.weekday() == 5:
+        d -= timedelta(days=1)
+    r = _apply(client, s["emp"], cl["id"], d, half="first").json()
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["mgr"], json={})
+    with SessionLocal() as db:
+        emp = db.get(Employee, s["ids"]["emp"])
+        row = AttendanceDay(employee_id=emp.id, work_date=d)
+        att._snapshot(row, att.rules_on(att.shift_for(emp, att.default_shift(db)), d))
+        row.check_in_at, row.check_out_at = att._at(d, time(14, 30)), att._at(d, time(19, 0))
+        db.add(row)
+        db.commit()
+    month = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={d.strftime('%Y-%m')}", headers=s["hr"]).json()
+    day = next(x for x in month["days"] if x["date"] == d.isoformat())
+    assert day["status"] == "present" and not day["late"] and day["leave_half"] == "first"
+    assert month["summary"]["on_leave"] == 0.5
+
+
+def _default_shift():
+    with SessionLocal() as db:
+        sh = att.default_shift(db)
+        db.expunge_all()
+        return sh
+
+
+@pytest.fixture(autouse=True)
+def _outbox():
+    email_service.OUTBOX.clear()
+    yield

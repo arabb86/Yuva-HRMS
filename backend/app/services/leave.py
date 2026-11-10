@@ -1,0 +1,802 @@
+"""Leave: HR-defined leave types, balances kept as a ledger, applications and single-level approval.
+
+Nothing about the policy is built in. Each leave type carries its own settings (days per year, how
+they are credited, pro-rating, carry forward, half days, whether weekly offs and holidays count,
+negative balances, backdating, documents, who it applies to). This module only applies them.
+
+Workflow:
+- The employee applies. The reporting manager approves or rejects (a reason is needed to reject).
+  With no manager, HR does. HR can act on any request (recorded as decided by HR). Nobody decides
+  their own. Days are deducted from the balance on approval; requests waiting count as "booked".
+- A waiting request can be cancelled by the employee. An approved leave that hasn't started can be
+  cancelled by the employee, the manager or HR, and its days are refunded. Once it has started,
+  the manager or HR cancels the remaining days.
+- Credits, carry forward and lapses are added automatically (hourly job, and on reading a balance).
+Every balance change takes a per-person-and-type lock so two approvals can't overspend.
+"""
+
+import csv
+import io
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.core import storage
+from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.models import (
+    CarryForward,
+    CreditMethod,
+    Employee,
+    EmploymentStatus,
+    HalfDay,
+    Holiday,
+    LeaveLedger,
+    LeaveRequest,
+    LeaveStatus,
+    LeaveType,
+    LedgerKind,
+    User,
+)
+from app.schemas.leave import (
+    AdjustIn,
+    ApplyIn,
+    BalanceOut,
+    CalendarLeave,
+    CalendarRow,
+    EmployeeLeaveOut,
+    LeaveRequestOut,
+    LeaveSettingsOut,
+    LeaveSummary,
+    LeaveTypeIn,
+    LeaveTypeOut,
+    LeaveTypePatch,
+    LedgerOut,
+    MyLeaveOut,
+    PreviewOut,
+    ReportRow,
+)
+from app.services import attendance as att
+from app.services import audit
+from app.services import employees as emp_service
+from app.services import settings as settings_service
+from app.services.audit import RequestMeta
+from app.services.email import OutgoingEmail, queue_email
+
+ZERO = Decimal("0")
+OPEN = (LeaveStatus.pending, LeaveStatus.approved)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _d(v) -> Decimal:
+    return Decimal(v or 0).quantize(Decimal("0.01"))
+
+
+def _opt(v) -> Decimal | None:
+    return None if v is None else _d(v)
+
+
+def _half_round(v: Decimal) -> Decimal:
+    return (v * 2).quantize(Decimal("1"), rounding=ROUND_HALF_UP) / 2
+
+
+def fmt_days(v: Decimal) -> str:
+    v = v.normalize()
+    s = format(v, "f")
+    return f"{s} day" if v == 1 else f"{s} days"
+
+
+# ---------------------------------------------------------------- leave year
+
+def start_month(db: Session) -> int:
+    return int(settings_service.get(db, "leave")["year_start_month"])
+
+
+def year_of(d: date, sm: int) -> int:
+    return d.year if d.month >= sm else d.year - 1
+
+
+def year_range(y: int, sm: int) -> tuple[date, date]:
+    start = date(y, sm, 1)
+    end = date(y + 1, sm, 1) - timedelta(days=1)
+    return start, end
+
+
+def _months(start: date, end: date):
+    """First day of every month from start's month to end's month."""
+    m = start.replace(day=1)
+    while m <= end:
+        yield m
+        m = (m.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def settings_view(db: Session) -> LeaveSettingsOut:
+    # Automatic credits don't fix the year (they are redone); real leave or HR adjustments do.
+    used = db.scalar(select(LeaveRequest.id).limit(1)) is not None or db.scalar(select(LeaveLedger.id).where(
+        LeaveLedger.kind.in_((LedgerKind.adjustment, LedgerKind.leave, LedgerKind.refund))).limit(1)) is not None
+    return LeaveSettingsOut(year_start_month=start_month(db), can_change_year=not used)
+
+
+def put_settings(db: Session, year_start_month: int, actor: User, meta: RequestMeta) -> LeaveSettingsOut:
+    view = settings_view(db)
+    if year_start_month == view.year_start_month:
+        return view
+    if not view.can_change_year:
+        raise conflict("year_locked", "The leave year can’t change once leave has been taken or balances adjusted.")
+    db.query(LeaveLedger).filter(LeaveLedger.kind.in_((LedgerKind.credit, LedgerKind.carry_forward, LedgerKind.lapse))) \
+        .delete(synchronize_session=False)
+    settings_service.put(db, "leave", {"year_start_month": year_start_month}, actor, meta)
+    credit_everyone(db)  # credits again for the new leave year
+    return settings_view(db)
+
+
+# ---------------------------------------------------------------- leave types
+
+def type_out(lt: LeaveType, in_use: bool = False) -> LeaveTypeOut:
+    return LeaveTypeOut(
+        id=lt.id, name=lt.name, code=lt.code, color=lt.color, description=lt.description, is_paid=lt.is_paid,
+        credit_method=lt.credit_method, annual_days=_opt(lt.annual_days), prorate_on_joining=lt.prorate_on_joining,
+        carry_forward=lt.carry_forward, carry_forward_cap=_opt(lt.carry_forward_cap), allow_half_day=lt.allow_half_day,
+        count_non_working_days=lt.count_non_working_days, allow_negative=lt.allow_negative, backdate_days=lt.backdate_days,
+        document_after_days=_opt(lt.document_after_days), employment_types=lt.employment_types, is_active=lt.is_active, in_use=in_use,
+    )
+
+
+def list_types(db: Session) -> list[LeaveTypeOut]:
+    used = set(db.scalars(select(LeaveLedger.leave_type_id).distinct()).all()) | set(
+        db.scalars(select(LeaveRequest.leave_type_id).distinct()).all())
+    return [type_out(t, t.id in used) for t in db.scalars(select(LeaveType).order_by(LeaveType.position, LeaveType.name)).all()]
+
+
+def _check_unique(db: Session, data: LeaveTypeIn, exclude: uuid.UUID | None = None) -> None:
+    for field, label in (("name", "name"), ("code", "short code")):
+        q = select(LeaveType.id).where(func.lower(getattr(LeaveType, field)) == getattr(data, field).lower())
+        if exclude:
+            q = q.where(LeaveType.id != exclude)
+        if db.scalar(q):
+            raise conflict("leave_type_exists", f"Another leave type already uses that {label}.", {field: "Already used."})
+
+
+_POLICY_FIELDS = ("name", "code", "color", "description", "is_paid", "credit_method", "annual_days", "prorate_on_joining",
+                  "carry_forward", "carry_forward_cap", "allow_half_day", "count_non_working_days", "allow_negative",
+                  "backdate_days", "document_after_days", "employment_types")
+
+
+def _plain(v):
+    if hasattr(v, "value"):
+        return v.value
+    if isinstance(v, Decimal):
+        return str(v.normalize())
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    return v
+
+
+def create_type(db: Session, data: LeaveTypeIn, actor: User, meta: RequestMeta) -> LeaveTypeOut:
+    _check_unique(db, data)
+    lt = LeaveType(position=(db.scalar(select(func.max(LeaveType.position))) or 0) + 1)
+    for f in _POLICY_FIELDS:
+        setattr(lt, f, getattr(data, f) if f != "employment_types" else _plain(data.employment_types))
+    db.add(lt)
+    db.flush()
+    audit.record(db, "leave.type.created", actor_id=actor.id, meta=meta, entity_type="leave_type", entity_id=lt.id,
+                 details={f: _plain(getattr(data, f)) for f in _POLICY_FIELDS})
+    db.commit()
+    credit_everyone(db)
+    return type_out(lt)
+
+
+def update_type(db: Session, type_id: uuid.UUID, data: LeaveTypePatch, actor: User, meta: RequestMeta) -> LeaveTypeOut:
+    lt = db.get(LeaveType, type_id)
+    if lt is None:
+        raise not_found("Leave type not found.")
+    _check_unique(db, data, exclude=lt.id)
+    changes = {}
+    for f in (*_POLICY_FIELDS, "is_active"):
+        new = getattr(data, f)
+        new = _plain(new) if f == "employment_types" else new
+        if _plain(getattr(lt, f)) != _plain(new):
+            changes[f] = [_plain(getattr(lt, f)), _plain(new)]
+            setattr(lt, f, new)
+    if changes:
+        audit.record(db, "leave.type.updated", actor_id=actor.id, meta=meta, entity_type="leave_type", entity_id=lt.id,
+                     details={"name": lt.name, "changes": changes})
+        db.commit()
+        credit_everyone(db)
+    return type_out(lt)
+
+
+def eligible(lt: LeaveType, emp: Employee) -> bool:
+    if not lt.employment_types:
+        return True
+    return emp.employment_type is not None and emp.employment_type.value in lt.employment_types
+
+
+# ---------------------------------------------------------------- the ledger
+
+def _lock(db: Session, emp_id: uuid.UUID, type_id: uuid.UUID) -> None:
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"leave:{emp_id}:{type_id}"))))
+
+
+def _add_auto(db: Session, emp_id, type_id, year: int, kind: LedgerKind, days: Decimal, period: str, note: str) -> None:
+    """Insert an automatic entry once; a second attempt for the same period does nothing."""
+    db.execute(pg_insert(LeaveLedger).values(
+        id=uuid.uuid4(), employee_id=emp_id, leave_type_id=type_id, leave_year=year, kind=kind, days=days, period=period,
+        note=note,
+    ).on_conflict_do_nothing(index_elements=["employee_id", "leave_type_id", "period"],
+                             index_where=LeaveLedger.period.is_not(None)))
+
+
+def _sum(db: Session, emp_id, type_id, year: int, *kinds: LedgerKind) -> Decimal:
+    q = select(func.coalesce(func.sum(LeaveLedger.days), 0)).where(
+        LeaveLedger.employee_id == emp_id, LeaveLedger.leave_type_id == type_id, LeaveLedger.leave_year == year)
+    if kinds:
+        q = q.where(LeaveLedger.kind.in_(kinds))
+    return _d(db.scalar(q))
+
+
+def _booked(db: Session, emp_id, type_id, year: int, exclude: uuid.UUID | None = None) -> Decimal:
+    q = select(func.coalesce(func.sum(LeaveRequest.days), 0)).where(
+        LeaveRequest.employee_id == emp_id, LeaveRequest.leave_type_id == type_id, LeaveRequest.leave_year == year,
+        LeaveRequest.status == LeaveStatus.pending)
+    if exclude:
+        q = q.where(LeaveRequest.id != exclude)
+    return _d(db.scalar(q))
+
+
+def _effective_month(d: date) -> date:
+    """Someone joining by the 15th earns that month; later in the month, from the next."""
+    first = d.replace(day=1)
+    return first if d.day <= 15 else (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def _carry(db: Session, emp: Employee, lt: LeaveType, y: int) -> None:
+    prev = y - 1
+    has_prev = db.scalar(select(LeaveLedger.id).where(LeaveLedger.employee_id == emp.id, LeaveLedger.leave_type_id == lt.id,
+                                                      LeaveLedger.leave_year == prev).limit(1))
+    if has_prev is None:
+        return
+    if db.scalar(select(LeaveLedger.id).where(LeaveLedger.employee_id == emp.id, LeaveLedger.leave_type_id == lt.id,
+                                              LeaveLedger.period == f"cf:{y}")):
+        return
+    bal = _sum(db, emp.id, lt.id, prev)
+    if bal < 0:
+        carry, lapse = bal, ZERO  # a negative balance always follows the person
+    elif lt.carry_forward == CarryForward.all:
+        carry, lapse = bal, ZERO
+    elif lt.carry_forward == CarryForward.capped:
+        carry = min(bal, _d(lt.carry_forward_cap))
+        lapse = bal - carry
+    else:
+        carry, lapse = ZERO, bal
+    _add_auto(db, emp.id, lt.id, y, LedgerKind.carry_forward, carry, f"cf:{y}", f"Brought forward from {prev}")
+    if lapse > 0:
+        _add_auto(db, emp.id, lt.id, prev, LedgerKind.lapse, -lapse, f"lapse:{prev}", "Not carried forward")
+
+
+def ensure_credits(db: Session, emp: Employee, today: date | None = None, types: list[LeaveType] | None = None) -> None:
+    """Add any credits, carry forward and lapses due up to today. Safe to call any number of times."""
+    today = today or att.org_today()
+    sm = start_month(db)
+    y = year_of(today, sm)
+    ystart, yend = year_range(y, sm)
+    if emp.date_of_joining and emp.date_of_joining > today:
+        return
+    if emp.employment_status == EmploymentStatus.exited and (emp.date_of_exit is None or emp.date_of_exit < ystart):
+        return
+    types = types if types is not None else db.scalars(select(LeaveType).where(LeaveType.is_active.is_(True))).all()
+    for lt in types:
+        if not lt.is_active or not eligible(lt, emp):
+            continue
+        _carry(db, emp, lt, y)
+        if lt.credit_method == CreditMethod.none or lt.annual_days is None:
+            continue
+        annual = _d(lt.annual_days)
+        joined = _effective_month(emp.date_of_joining) if emp.date_of_joining else None
+        first = max(ystart, joined) if (joined and lt.prorate_on_joining) else ystart
+        last_month = min(yend, emp.date_of_exit) if emp.date_of_exit else yend
+        if lt.credit_method == CreditMethod.yearly:
+            months = sum(1 for _ in _months(first, yend))
+            amount = annual if first == ystart else _half_round(annual * months / 12)
+            if months and amount:
+                note = "Yearly credit" if first == ystart else f"Yearly credit, pro-rated for {months} months"
+                _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, amount, str(y), note)
+        else:
+            per_month = (annual / 12).quantize(Decimal("0.01"))
+            for m in _months(first, min(today, last_month)):
+                _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, per_month, m.strftime("%Y-%m"),
+                          f"Monthly credit, {m.strftime('%b %Y')}")
+
+
+def credit_everyone(db: Session, today: date | None = None) -> int:
+    """The hourly job: bring every current employee's credits up to date."""
+    today = today or att.org_today()
+    types = db.scalars(select(LeaveType).where(LeaveType.is_active.is_(True))).all()
+    if not types:
+        return 0
+    people = db.scalars(select(Employee).where(or_(Employee.employment_status == EmploymentStatus.active,
+                                                   Employee.date_of_exit >= today - timedelta(days=400)))).unique().all()
+    for emp in people:
+        ensure_credits(db, emp, today, types)
+        db.commit()
+    return len(people)
+
+
+def balance_for(db: Session, emp: Employee, lt: LeaveType, y: int) -> BalanceOut:
+    credited = _sum(db, emp.id, lt.id, y, LedgerKind.credit)
+    carried = _sum(db, emp.id, lt.id, y, LedgerKind.carry_forward)
+    adjusted = _sum(db, emp.id, lt.id, y, LedgerKind.adjustment)
+    used = -_sum(db, emp.id, lt.id, y, LedgerKind.leave, LedgerKind.refund)
+    lapsed = -_sum(db, emp.id, lt.id, y, LedgerKind.lapse)
+    booked = _booked(db, emp.id, lt.id, y)
+    bal = credited + carried + adjusted - used - lapsed
+    return BalanceOut(leave_type=type_out(lt), credited=credited, carried=carried, adjusted=adjusted, used=used, booked=booked,
+                      balance=bal, available=bal - booked, year_total=_d(lt.annual_days) if lt.annual_days is not None else None)
+
+
+def balances(db: Session, emp: Employee, y: int) -> list[BalanceOut]:
+    types = db.scalars(select(LeaveType).order_by(LeaveType.position, LeaveType.name)).all()
+    out = []
+    for lt in types:
+        has_entries = db.scalar(select(LeaveLedger.id).where(
+            LeaveLedger.employee_id == emp.id, LeaveLedger.leave_type_id == lt.id, LeaveLedger.leave_year == y,
+            LeaveLedger.kind.in_((LedgerKind.leave, LedgerKind.refund, LedgerKind.adjustment))).limit(1)) is not None
+        if (lt.is_active and eligible(lt, emp)) or has_entries:  # a switched-off type still shows if it was used
+            out.append(balance_for(db, emp, lt, y))
+    return out
+
+
+def my_leave(db: Session, user: User) -> MyLeaveOut:
+    emp = user.employee
+    ensure_credits(db, emp)
+    db.commit()
+    sm = start_month(db)
+    y = year_of(att.org_today(), sm)
+    ystart, yend = year_range(y, sm)
+    bals = balances(db, emp, y)
+    return MyLeaveOut(year=y, year_start=ystart, year_end=yend, balances=bals,
+                      can_apply=any(b.leave_type.is_active for b in bals))
+
+
+def ledger(db: Session, emp: Employee, y: int | None = None, limit: int = 200) -> list[LedgerOut]:
+    q = select(LeaveLedger, LeaveType.name).join(LeaveType, LeaveType.id == LeaveLedger.leave_type_id).where(
+        LeaveLedger.employee_id == emp.id)
+    if y is not None:
+        q = q.where(LeaveLedger.leave_year == y)
+    rows = db.execute(q.order_by(LeaveLedger.created_at.desc(), LeaveLedger.period.desc().nulls_last(), LeaveLedger.id)
+                      .limit(limit)).all()
+    names = _names(db, {r.created_by_id for r, _ in rows})
+    return [LedgerOut(id=r.id, leave_type=n, leave_year=r.leave_year, kind=r.kind, days=_d(r.days), note=r.note,
+                      by=names.get(r.created_by_id), created_at=r.created_at) for r, n in rows]
+
+
+def _names(db: Session, user_ids: set) -> dict:
+    ids = {i for i in user_ids if i}
+    if not ids:
+        return {}
+    return dict(db.execute(select(User.id, Employee.full_name).join(Employee, Employee.id == User.employee_id)
+                           .where(User.id.in_(ids))).all())
+
+
+def adjust(db: Session, actor: User, emp: Employee, data: AdjustIn, meta: RequestMeta) -> None:
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "Another HR admin has to adjust your own leave.")
+    lt = db.get(LeaveType, data.leave_type_id)
+    if lt is None:
+        raise not_found("Leave type not found.")
+    y = data.year if data.year is not None else year_of(att.org_today(), start_month(db))
+    _lock(db, emp.id, lt.id)
+    db.add(LeaveLedger(employee_id=emp.id, leave_type_id=lt.id, leave_year=y, kind=LedgerKind.adjustment, days=data.days,
+                       note=data.note, created_by_id=actor.id))
+    audit.record(db, "leave.balance.adjusted", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "leave_type": lt.name, "year": y, "days": str(data.days),
+                          "note": data.note})
+    db.commit()
+
+
+# ---------------------------------------------------------------- counting days
+
+def count_days(db: Session, emp: Employee, lt: LeaveType, start: date, end: date, half: HalfDay | None) -> Decimal:
+    shift = att.shift_for(emp, att.default_shift(db))
+    holidays = set(db.scalars(select(Holiday.date).where(Holiday.date.between(start, end))).all())
+    n = 0
+    d = start
+    while d <= end:
+        if lt.count_non_working_days or (d not in holidays and att.rules_on(shift, d) is not None):
+            n += 1
+        d += timedelta(days=1)
+    days = Decimal(n)
+    return days / 2 if half and n else days
+
+
+def _validate(db: Session, emp: Employee, lt: LeaveType | None, data: ApplyIn, exclude: uuid.UUID | None = None) -> tuple[LeaveType, int, Decimal]:
+    if lt is None or not lt.is_active or not eligible(lt, emp):
+        raise bad_request("not_available", "That leave type isn’t available to you.", {"leave_type_id": "Not available to you."})
+    today = att.org_today()
+    if data.half_day and not lt.allow_half_day:
+        raise bad_request("no_half_days", f"{lt.name} can’t be taken as a half day.", {"half_day": "Not allowed for this type."})
+    if data.start_date < today - timedelta(days=lt.backdate_days):
+        msg = "You can apply only for today or later." if lt.backdate_days == 0 else \
+            f"You can apply for {lt.name} up to {lt.backdate_days} days back."
+        raise bad_request("too_late", msg, {"start_date": msg})
+    if emp.date_of_joining and data.start_date < emp.date_of_joining:
+        raise bad_request("invalid_date", "That’s before your joining date.", {"start_date": "Before your joining date."})
+    if emp.date_of_exit and data.end_date > emp.date_of_exit:
+        raise bad_request("invalid_date", "That’s after your last working day.", {"end_date": "After your last working day."})
+    sm = start_month(db)
+    y = year_of(data.start_date, sm)
+    if year_of(data.end_date, sm) != y:
+        _, yend = year_range(y, sm)
+        raise bad_request("crosses_year", f"The leave year ends on {yend.strftime('%d %b %Y')}. Apply for each year separately.",
+                          {"end_date": "Split it at the end of the leave year."})
+    if y > year_of(today, sm) + 1:
+        raise bad_request("too_far", "That’s too far ahead.", {"start_date": "Too far ahead."})
+    clash = db.scalars(select(LeaveRequest).where(
+        LeaveRequest.employee_id == emp.id, LeaveRequest.status.in_(OPEN), LeaveRequest.start_date <= data.end_date,
+        LeaveRequest.end_date >= data.start_date, *( [LeaveRequest.id != exclude] if exclude else []))).unique().all()
+    for c in clash:
+        if not (c.half_day and data.half_day and c.half_day != data.half_day):  # two different halves of one day is fine
+            raise conflict("overlaps", f"You already have leave from {c.start_date.strftime('%d %b')} to {c.end_date.strftime('%d %b')}.",
+                           {"start_date": "Overlaps another leave."})
+    days = count_days(db, emp, lt, data.start_date, data.end_date, data.half_day)
+    if days == 0:
+        raise bad_request("no_working_days", "Those dates are all weekly offs or holidays.", {"start_date": "No working days chosen."})
+    return lt, y, days
+
+
+def _document_required(lt: LeaveType, days: Decimal) -> bool:
+    return lt.document_after_days is not None and days > lt.document_after_days
+
+
+def preview(db: Session, user: User, data: ApplyIn) -> PreviewOut:
+    emp = user.employee
+    try:
+        lt, y, days = _validate(db, emp, db.get(LeaveType, data.leave_type_id), data)
+    except Exception as e:  # noqa: BLE001 - the same messages the apply call would give
+        msg = getattr(e, "message", None) or "These dates can’t be used."
+        return PreviewOut(days=ZERO, available=None, enough=False, document_required=False, message=msg)
+    ensure_credits(db, emp)
+    db.commit()
+    b = balance_for(db, emp, lt, y)
+    return PreviewOut(days=days, available=b.available, enough=lt.allow_negative or days <= b.available,
+                      document_required=_document_required(lt, days), message=None)
+
+
+# ---------------------------------------------------------------- applying
+
+def _contact(emp: Employee) -> str:
+    return emp.work_email or emp.personal_email
+
+
+def _approvers(db: Session, emp: Employee) -> list[Employee]:
+    m = emp.manager
+    if m is not None and m.employment_status == EmploymentStatus.active and m.user is not None and m.user.is_active:
+        return [m]
+    hr = db.scalars(select(User).where(User.is_active.is_(True))).unique().all()
+    return [u.employee for u in hr if "leave.manage" in u.permission_codes and u.employee_id != emp.id and u.employee]
+
+
+def _when(r: LeaveRequest) -> str:
+    if r.start_date == r.end_date:
+        half = f" ({'morning' if r.half_day == HalfDay.first else 'afternoon'})" if r.half_day else ""
+        return r.start_date.strftime("%a %d %b %Y") + half
+    return f"{r.start_date.strftime('%d %b')} to {r.end_date.strftime('%d %b %Y')}"
+
+
+def _mail(db: Session, to: Employee, template: str, r: LeaveRequest, **extra) -> OutgoingEmail:
+    return queue_email(db, to=_contact(to), template=template, related_user_id=to.user.id if to.user else None, context={
+        "full_name": to.full_name, "employee_name": r.employee.full_name, "employee_code": r.employee.employee_code,
+        "leave_type": r.leave_type.name, "when": _when(r), "days": fmt_days(_d(r.days)), "reason": r.reason, **extra})
+
+
+def apply(db: Session, user: User, data: ApplyIn, meta: RequestMeta) -> tuple[LeaveRequest, list[OutgoingEmail]]:
+    emp = user.employee
+    lt, y, days = _validate(db, emp, db.get(LeaveType, data.leave_type_id), data)
+    _lock(db, emp.id, lt.id)
+    ensure_credits(db, emp)
+    db.flush()
+    available = _sum(db, emp.id, lt.id, y) - _booked(db, emp.id, lt.id, y)
+    if days > available and not lt.allow_negative:
+        msg = f"You have {fmt_days(max(available, ZERO))} of {lt.name} available, and this needs {fmt_days(days)}."
+        raise bad_request("insufficient_balance", msg, {"leave_type_id": msg})
+    r = LeaveRequest(employee_id=emp.id, leave_type_id=lt.id, leave_year=y, start_date=data.start_date, end_date=data.end_date,
+                     half_day=data.half_day, days=days, reason=data.reason)
+    db.add(r)
+    db.flush()
+    db.refresh(r)
+    audit.record(db, "leave.requested", actor_id=user.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "leave_type": lt.name, "from": data.start_date.isoformat(),
+                          "to": data.end_date.isoformat(), "days": str(days)})
+    emails = [_mail(db, a, "leave_requested", r) for a in _approvers(db, emp)]
+    db.commit()
+    return r, emails
+
+
+def attach(db: Session, user: User, r: LeaveRequest, data: bytes, filename: str) -> None:
+    from app.core.config import get_settings
+
+    if r.employee_id != user.employee_id:
+        raise forbidden()
+    if r.status not in OPEN or r.end_date < att.org_today() - timedelta(days=30):
+        raise conflict("closed", "You can’t add a document to this leave any more.")
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.", {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    sniffed = emp_service._sniff(data)
+    if sniffed is None:
+        raise bad_request("unsupported_file", "Upload a PDF, JPG or PNG.", {"file": "Upload a PDF, JPG or PNG."})
+    ctype, ext = sniffed
+    old = r.document_key
+    r.document_key = storage.save(data, f"leave/{r.employee_id}", ext)
+    r.document_name = (filename or f"document.{ext}")[:255]
+    r.document_type = ctype
+    r.document_size = len(data)
+    audit.record(db, "leave.document.added", actor_id=user.id, entity_type="employee", entity_id=r.employee_id,
+                 details={"employee_id": r.employee.employee_code, "file": r.document_name})
+    db.commit()
+    if old:
+        storage.delete(old)
+
+
+def document(db: Session, viewer: User, r: LeaveRequest) -> tuple[bytes, str, str]:
+    if not r.document_key:
+        raise not_found("No document.")
+    audit.record(db, "leave.document.downloaded", actor_id=viewer.id, entity_type="employee", entity_id=r.employee_id,
+                 details={"employee_id": r.employee.employee_code, "file": r.document_name})
+    db.commit()
+    return storage.read(r.document_key), r.document_type, r.document_name
+
+
+# ---------------------------------------------------------------- who may do what
+
+def relation(viewer: User, emp: Employee) -> str | None:
+    perms = viewer.permission_codes
+    if viewer.employee_id == emp.id:
+        return "self"
+    if "leave.manage" in perms:
+        return "hr"
+    if ("leave.approve.team" in perms or "team.read" in perms) and emp.manager_id == viewer.employee_id:
+        return "manager"
+    return None
+
+
+def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> tuple[LeaveRequest, str]:
+    r = db.get(LeaveRequest, req_id)
+    rel = relation(viewer, r.employee) if r else None
+    if r is None or rel is None:
+        raise not_found("Leave not found.")
+    return r, rel
+
+
+def can_review(viewer: User, r: LeaveRequest) -> bool:
+    if r.status != LeaveStatus.pending or viewer.employee_id == r.employee_id:
+        return False
+    perms = viewer.permission_codes
+    return "leave.manage" in perms or ("leave.approve.team" in perms and r.employee.manager_id == viewer.employee_id)
+
+
+def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
+    """(can cancel, only the remaining days)."""
+    today = att.org_today()
+    if r.status == LeaveStatus.pending:
+        return rel == "self", False
+    if r.status != LeaveStatus.approved or r.end_date < today:
+        return False, False
+    started = r.start_date <= today
+    if rel == "self":
+        return not started, False
+    can = rel == "hr" or ("leave.approve.team" in viewer.permission_codes and rel == "manager")
+    return can, started
+
+
+def _away_today(db: Session, emp_ids: set) -> set:
+    today = att.org_today()
+    if not emp_ids:
+        return set()
+    return set(db.scalars(select(LeaveRequest.employee_id).where(
+        LeaveRequest.employee_id.in_(emp_ids), LeaveRequest.status == LeaveStatus.approved,
+        LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)).all())
+
+
+def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = None, away: set | None = None) -> LeaveRequestOut:
+    rel = rel or relation(viewer, r.employee) or "hr"
+    names = _names(db, {r.reviewed_by_id, r.cancelled_by_id})
+    can_cancel, remaining = _cancel_rule(viewer, r, rel)
+    mgr = r.employee.manager
+    away = away if away is not None else _away_today(db, {mgr.id} if mgr else set())
+    return LeaveRequestOut(
+        id=r.id, employee=emp_service.to_list_item(r.employee), leave_type=type_out(r.leave_type), leave_year=r.leave_year,
+        start_date=r.start_date, end_date=r.end_date, half_day=r.half_day, days=_d(r.days), reason=r.reason, status=r.status,
+        created_at=r.created_at, reviewed_by=names.get(r.reviewed_by_id), reviewed_at=r.reviewed_at, review_note=r.review_note,
+        decided_by_hr=r.decided_by_hr, cancelled_by=names.get(r.cancelled_by_id), cancelled_at=r.cancelled_at,
+        cancel_note=r.cancel_note, original_end_date=r.original_end_date, document_name=r.document_name,
+        document_required=_document_required(r.leave_type, _d(r.days)) and not r.document_key,
+        can_review=can_review(viewer, r), can_cancel=can_cancel, cancel_needs_date=remaining,
+        can_attach=rel == "self" and r.status in OPEN and r.end_date >= att.org_today() - timedelta(days=30),
+        no_manager=mgr is None, manager_away=bool(mgr and mgr.id in away),
+    )
+
+
+# ---------------------------------------------------------------- deciding
+
+def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str | None, meta: RequestMeta) -> list[OutgoingEmail]:
+    if not can_review(viewer, r):
+        if r.status != LeaveStatus.pending:
+            raise conflict("already_decided", "This leave has already been dealt with.")
+        raise forbidden("cannot_review", "You can’t decide this leave.")
+    if not approve and not note:
+        raise bad_request("note_required", "Say why you’re rejecting it.", {"note": "Add a short reason."})
+    by_hr = r.employee.manager_id != viewer.employee_id
+    lt = r.leave_type
+    if approve:
+        if _document_required(lt, _d(r.days)) and not r.document_key and not (by_hr and note):
+            raise conflict("document_required", f"{lt.name} over {fmt_days(_d(lt.document_after_days))} needs a supporting "
+                           "document. Ask them to attach it" + (", or approve with a note explaining why not." if by_hr else "."))
+        _lock(db, r.employee_id, lt.id)
+        bal = _sum(db, r.employee_id, lt.id, r.leave_year) - _booked(db, r.employee_id, lt.id, r.leave_year, exclude=r.id)
+        if _d(r.days) > bal and not lt.allow_negative:
+            raise conflict("insufficient_balance", f"Only {fmt_days(max(bal, ZERO))} of {lt.name} is left, and this needs "
+                           f"{fmt_days(_d(r.days))}.")
+        db.add(LeaveLedger(employee_id=r.employee_id, leave_type_id=lt.id, leave_year=r.leave_year, kind=LedgerKind.leave,
+                           days=-_d(r.days), leave_request_id=r.id, note=_when(r), created_by_id=viewer.id))
+    r.status = LeaveStatus.approved if approve else LeaveStatus.rejected
+    r.reviewed_by_id = viewer.id
+    r.reviewed_at = _now()
+    r.review_note = note
+    r.decided_by_hr = by_hr
+    audit.record(db, "leave.approved" if approve else "leave.rejected", actor_id=viewer.id, meta=meta, entity_type="employee",
+                 entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
+                                                   "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
+                                                   "days": str(_d(r.days)), "by_hr": by_hr, "note": note})
+    reviewer = viewer.employee.full_name if viewer.employee else "HR"
+    emails = [_mail(db, r.employee, "leave_approved" if approve else "leave_rejected", r, reviewer=reviewer, note=note or "")]
+    db.commit()
+    return emails
+
+
+def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date | None, note: str | None,
+           meta: RequestMeta) -> list[OutgoingEmail]:
+    can, remaining = _cancel_rule(viewer, r, rel)
+    if not can:
+        if rel == "self" and r.status == LeaveStatus.approved and r.start_date <= att.org_today():
+            raise forbidden("leave_started", "This leave has started. Ask your manager or HR to cancel the remaining days.")
+        raise conflict("cannot_cancel", "This leave can’t be cancelled.")
+    if rel != "self" and not note:
+        raise bad_request("note_required", "Say why you’re cancelling it.", {"note": "Add a short reason."})
+    lt = r.leave_type
+    today = att.org_today()
+    partial = False
+    if r.status == LeaveStatus.approved:
+        _lock(db, r.employee_id, lt.id)
+        # A leave that has started: cancel from the chosen date (default today); the days before it stay.
+        cut = (from_date or today) if remaining else None
+        if cut is not None and cut > r.end_date:
+            raise bad_request("invalid_date", "That’s after the leave ends.", {"from_date": "After the leave ends."})
+        if cut is not None and cut > r.start_date:
+            new_days = count_days(db, r.employee, lt, r.start_date, cut - timedelta(days=1), None)
+            refund = _d(r.days) - new_days
+            r.original_end_date = r.original_end_date or r.end_date
+            r.end_date = cut - timedelta(days=1)
+            r.days = new_days
+            partial = True
+        else:
+            refund = _d(r.days)
+        if refund:
+            db.add(LeaveLedger(employee_id=r.employee_id, leave_type_id=lt.id, leave_year=r.leave_year, kind=LedgerKind.refund,
+                               days=refund, leave_request_id=r.id, note="Remaining days cancelled" if partial else "Leave cancelled",
+                               created_by_id=viewer.id))
+    if not partial:
+        r.status = LeaveStatus.cancelled
+    r.cancelled_by_id = viewer.id
+    r.cancelled_at = _now()
+    r.cancel_note = note
+    audit.record(db, "leave.shortened" if partial else "leave.cancelled", actor_id=viewer.id, meta=meta, entity_type="employee",
+                 entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
+                                                   "from": r.start_date.isoformat(), "to": r.end_date.isoformat(), "note": note})
+    emails = []
+    if rel != "self":
+        who = viewer.employee.full_name if viewer.employee else "HR"
+        emails.append(_mail(db, r.employee, "leave_cancelled", r, reviewer=who, note=note or "",
+                            partial="the remaining days of " if partial else ""))
+    db.commit()
+    return emails
+
+
+# ---------------------------------------------------------------- lists
+
+def my_requests(db: Session, user: User) -> list[LeaveRequestOut]:
+    rows = db.scalars(select(LeaveRequest).where(LeaveRequest.employee_id == user.employee_id)
+                      .order_by(LeaveRequest.start_date.desc()).limit(200)).unique().all()
+    return [request_out(db, r, user, "self") for r in rows]
+
+
+def _scope(stmt, viewer: User, team_only: bool):
+    if team_only or "leave.manage" not in viewer.permission_codes:
+        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
+    return stmt
+
+
+def queue(db: Session, viewer: User, status: str | None, team_only: bool, q: str | None) -> list[LeaveRequestOut]:
+    stmt = _scope(select(LeaveRequest).join(LeaveRequest.employee), viewer, team_only).where(
+        LeaveRequest.employee_id != viewer.employee_id)
+    if status:
+        stmt = stmt.where(LeaveRequest.status == LeaveStatus(status))
+    if q:
+        like = f"%{q.strip().lower()}%"
+        stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like)))
+    order = LeaveRequest.start_date.asc() if status == "pending" else LeaveRequest.updated_at.desc()
+    rows = db.scalars(stmt.order_by(order).limit(300)).unique().all()
+    away = _away_today(db, {r.employee.manager_id for r in rows if r.employee.manager_id})
+    return [request_out(db, r, viewer, away=away) for r in rows]
+
+
+def calendar(db: Session, viewer: User, month: str | None, team_only: bool) -> list[CalendarRow]:
+    start, end = att.parse_month(month)
+    people_stmt = _scope(select(Employee), viewer, team_only).where(
+        or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= start))
+    people = list(db.scalars(people_stmt.order_by(Employee.full_name)).unique().all())
+    ids = [p.id for p in people]
+    leaves: dict = {i: [] for i in ids}
+    if ids:
+        for r in db.scalars(select(LeaveRequest).where(LeaveRequest.employee_id.in_(ids), LeaveRequest.status.in_(OPEN),
+                                                       LeaveRequest.start_date <= end, LeaveRequest.end_date >= start)
+                            .order_by(LeaveRequest.start_date)).unique().all():
+            leaves[r.employee_id].append(CalendarLeave(id=r.id, start_date=r.start_date, end_date=r.end_date, half_day=r.half_day,
+                                                       code=r.leave_type.code, color=r.leave_type.color,
+                                                       type_name=r.leave_type.name, status=r.status.value))
+    return [CalendarRow(employee=emp_service.to_list_item(p), leaves=leaves[p.id]) for p in people]
+
+
+def employee_view(db: Session, viewer: User, emp: Employee, rel: str, year: int | None) -> EmployeeLeaveOut:
+    ensure_credits(db, emp)
+    db.commit()
+    sm = start_month(db)
+    y = year if year is not None else year_of(att.org_today(), sm)
+    reqs = db.scalars(select(LeaveRequest).where(LeaveRequest.employee_id == emp.id, LeaveRequest.leave_year == y)
+                      .order_by(LeaveRequest.start_date.desc())).unique().all()
+    return EmployeeLeaveOut(employee=emp_service.to_list_item(emp), year=y, balances=balances(db, emp, y),
+                            requests=[request_out(db, r, viewer, rel) for r in reqs], ledger=ledger(db, emp, y),
+                            can_adjust=rel == "hr" and viewer.employee_id != emp.id)
+
+
+def report(db: Session, viewer: User, year: int | None, team_only: bool) -> tuple[int, list[ReportRow]]:
+    sm = start_month(db)
+    y = year if year is not None else year_of(att.org_today(), sm)
+    ystart, _ = year_range(y, sm)
+    people = db.scalars(_scope(select(Employee), viewer, team_only).where(
+        or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= ystart))
+        .order_by(Employee.full_name)).unique().all()
+    rows = []
+    for p in people:
+        ensure_credits(db, p)
+        rows.append(ReportRow(employee=emp_service.to_list_item(p), balances=balances(db, p, y)))
+    db.commit()
+    return y, rows
+
+
+def report_csv(rows: list[ReportRow]) -> str:
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Employee ID", "Name", "Department", "Leave type", "Credited", "Brought forward", "Adjusted", "Used",
+                "Waiting for approval", "Balance"])
+    for r in rows:
+        for b in r.balances:
+            w.writerow([r.employee.employee_id, r.employee.full_name, r.employee.department.name if r.employee.department else "",
+                        b.leave_type.name, b.credited, b.carried, b.adjusted, b.used, b.booked, b.balance])
+    return out.getvalue()
+
+
+def summary(db: Session, viewer: User, team_only: bool) -> LeaveSummary:
+    today = att.org_today()
+    pending = db.scalar(_scope(select(func.count(LeaveRequest.id)).join(LeaveRequest.employee), viewer, team_only).where(
+        LeaveRequest.status == LeaveStatus.pending, LeaveRequest.employee_id != viewer.employee_id)) or 0
+    away = db.scalar(_scope(select(func.count(func.distinct(LeaveRequest.employee_id))).join(LeaveRequest.employee), viewer,
+                            team_only).where(LeaveRequest.status == LeaveStatus.approved, LeaveRequest.start_date <= today,
+                                             LeaveRequest.end_date >= today)) or 0
+    return LeaveSummary(pending=pending, on_leave_today=away)

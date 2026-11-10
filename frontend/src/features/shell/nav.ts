@@ -35,7 +35,7 @@ export const NAV: NavGroup[] = [
       { to: '/', label: 'Home', icon: Home },
       { to: '/me/profile', label: 'My profile', icon: IdCard, permission: 'me.profile' },
       { to: '/me/attendance', label: 'My attendance', icon: Clock, permission: 'me.attendance' },
-      { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave', phase: 6 },
+      { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave' },
       { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets', phase: 7 },
       { to: '/me/payslips', label: 'My payslips', icon: FileText, permission: 'me.payslips', phase: 8 },
       { to: '/me/training', label: 'My training', icon: BookOpen, permission: 'me.training', phase: 9 },
@@ -46,7 +46,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: '/team', label: 'My team', icon: UsersRound, permission: 'team.read' },
       { to: '/team/attendance', label: 'Team attendance', icon: Clock, permission: 'team.read' },
-      { to: '/team/approvals', label: 'Approvals', icon: CalendarCheck, permission: 'leave.approve.team', phase: 6 },
+      { to: '/team/leave', label: 'Team leave', icon: CalendarCheck, permission: 'leave.approve.team' },
     ],
   },
   {
@@ -58,7 +58,7 @@ export const NAV: NavGroup[] = [
       { to: '/hr/onboarding', label: 'Onboarding', icon: UserPlus, permission: 'onboarding.manage' },
       { to: '/hr/offboarding', label: 'Offboarding', icon: Exit, permission: 'offboarding.manage' },
       { to: '/hr/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.manage' },
-      { to: '/hr/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.manage', phase: 6 },
+      { to: '/hr/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.manage' },
       { to: '/hr/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'timesheets.manage', phase: 7 },
       { to: '/hr/payroll', label: 'Payroll', icon: Wallet, permission: 'payroll.read', phase: 8 },
       { to: '/hr/training', label: 'Training', icon: BookOpen, permission: 'training.manage', phase: 9 },

@@ -11,6 +11,7 @@ import threading
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.services.email import deliver
+from app.services.leave import credit_everyone
 from app.services.offboarding import complete_due_exits
 from app.services.onboarding import send_due_reminders
 
@@ -22,6 +23,8 @@ def run_once() -> int:
         exits = complete_due_exits(db)
     if exits:
         log.info("completed %s exit(s) whose last working day has passed", exits)
+    with SessionLocal() as db:
+        credit_everyone(db)  # leave credits, carry forward and lapses that have become due
     with SessionLocal() as db:
         emails = send_due_reminders(db)
     for email in emails:

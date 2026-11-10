@@ -73,8 +73,8 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             f"The link expires in {ctx['expires_minutes']} minutes and works once.</p>"
             "<p>If you did not ask for this, you can ignore this email.</p>"
         )
-    elif template in ONBOARDING_EMAILS:
-        subject, paragraphs = ONBOARDING_EMAILS[template](ctx, s)
+    elif template in ONBOARDING_EMAILS or template in LEAVE_EMAILS:
+        subject, paragraphs = (ONBOARDING_EMAILS.get(template) or LEAVE_EMAILS[template])(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
         html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + (
@@ -107,6 +107,29 @@ ONBOARDING_EMAILS = {
         f"Welcome to {s.organization_name}",
         ["HR has verified your onboarding. Your account is now fully active.",
          "Sign in to see your profile and everything else available to you."],
+    ),
+}
+
+
+LEAVE_EMAILS = {
+    "leave_requested": lambda c, s: (
+        f"Leave request: {c['employee_name']}, {c['when']}",
+        [f"{c['employee_name']} ({c['employee_code']}) has applied for {c['leave_type']}: {c['when']}, {c['days']}.",
+         f"Reason: {c['reason']}", "Sign in to approve or reject it."],
+    ),
+    "leave_approved": lambda c, s: (
+        f"Leave approved: {c['when']}",
+        [f"Your {c['leave_type']} for {c['when']} ({c['days']}) has been approved by {c['reviewer']}.",
+         *([f"Note: {c['note']}"] if c.get("note") else [])],
+    ),
+    "leave_rejected": lambda c, s: (
+        f"Leave not approved: {c['when']}",
+        [f"Your {c['leave_type']} for {c['when']} was not approved by {c['reviewer']}.", f"Reason: {c['note']}"],
+    ),
+    "leave_cancelled": lambda c, s: (
+        f"Leave cancelled: {c['when']}",
+        [f"{c['reviewer']} cancelled {c['partial']}your {c['leave_type']} ({c['when']}).",
+         *([f"Reason: {c['note']}"] if c.get("note") else [])],
     ),
 }
 

@@ -11,6 +11,8 @@ DEFAULTS: dict[str, dict] = {
     "onboarding": {"reminder_offset_days": -2},
     # "Left early" is recorded but not flagged until HR switches it on (each shift sets the minutes).
     "attendance": {"left_early_enabled": False},
+    # Leave year: 1 = January to December, 4 = April to March.
+    "leave": {"year_start_month": 1},
 }
 
 

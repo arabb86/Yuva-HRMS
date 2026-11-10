@@ -287,7 +287,7 @@ export type ExitTemplateItem = { id: string; title: string; description: string 
 
 /* ---------------- Attendance ---------------- */
 
-export type DayStatus = 'upcoming' | 'not_checked_in' | 'working' | 'present' | 'half_day' | 'absent' | 'missing_checkout'
+export type DayStatus = 'upcoming' | 'not_checked_in' | 'working' | 'present' | 'half_day' | 'absent' | 'on_leave' | 'missing_checkout'
   | 'weekly_off' | 'holiday' | 'not_employed'
 
 export type AttendanceDay = {
@@ -311,10 +311,12 @@ export type AttendanceDay = {
   is_corrected: boolean
   note: string | null
   has_pending_request: boolean
+  leave: string | null
+  leave_half: 'first' | 'second' | null
 }
 
 export type AttendanceSummary = {
-  working_days: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number
+  working_days: number; on_leave: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number
   left_early: number; remote: number; holidays: number; weekly_offs: number; worked_minutes: number
 }
 
@@ -363,3 +365,77 @@ export type NetworksView = {
 export type ShiftDay = { weekday: number; start_time: string; end_time: string; full_day_minutes: number; half_day_minutes: number }
 export type Shift = { id: string; name: string; is_default: boolean; is_active: boolean; grace_minutes: number; early_leave_minutes: number; days: ShiftDay[]; people: number }
 export type Holiday = { id: string; date: string; name: string }
+
+/* ---------------- Leave ---------------- */
+
+export type CreditMethod = 'yearly' | 'monthly' | 'none'
+export type CarryForward = 'none' | 'all' | 'capped'
+export type LeaveStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+export type HalfDay = 'first' | 'second'
+
+export type LeaveType = {
+  id: string
+  name: string
+  code: string
+  color: string
+  description: string | null
+  is_paid: boolean
+  credit_method: CreditMethod
+  annual_days: string | null
+  prorate_on_joining: boolean
+  carry_forward: CarryForward
+  carry_forward_cap: string | null
+  allow_half_day: boolean
+  count_non_working_days: boolean
+  allow_negative: boolean
+  backdate_days: number
+  document_after_days: string | null
+  employment_types: string[] | null
+  is_active: boolean
+  in_use: boolean
+}
+
+export type LeaveBalance = {
+  leave_type: LeaveType
+  credited: string; carried: string; adjusted: string; used: string; booked: string; balance: string; available: string
+  year_total: string | null
+}
+
+export type MyLeave = { year: number; year_start: string; year_end: string; balances: LeaveBalance[]; can_apply: boolean }
+
+export type LeaveRequest = {
+  id: string
+  employee: EmployeeListItem
+  leave_type: LeaveType
+  leave_year: number
+  start_date: string
+  end_date: string
+  half_day: HalfDay | null
+  days: string
+  reason: string
+  status: LeaveStatus
+  created_at: string
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  decided_by_hr: boolean
+  cancelled_by: string | null
+  cancelled_at: string | null
+  cancel_note: string | null
+  original_end_date: string | null
+  document_name: string | null
+  document_required: boolean
+  can_review: boolean
+  can_cancel: boolean
+  cancel_needs_date: boolean
+  can_attach: boolean
+  no_manager: boolean
+  manager_away: boolean
+}
+
+export type LedgerLine = { id: string; leave_type: string; leave_year: number; kind: 'credit' | 'carry_forward' | 'lapse' | 'adjustment' | 'leave' | 'refund'; days: string; note: string | null; by: string | null; created_at: string }
+export type LeavePreview = { days: string; available: string | null; enough: boolean; document_required: boolean; message: string | null }
+export type CalendarLeave = { id: string; start_date: string; end_date: string; half_day: HalfDay | null; code: string; color: string; type_name: string; status: 'pending' | 'approved' }
+export type CalendarRow = { employee: EmployeeListItem; leaves: CalendarLeave[] }
+export type EmployeeLeave = { employee: EmployeeListItem; year: number; balances: LeaveBalance[]; requests: LeaveRequest[]; ledger: LedgerLine[]; can_adjust: boolean }
+export type LeaveReportRow = { employee: EmployeeListItem; balances: LeaveBalance[] }

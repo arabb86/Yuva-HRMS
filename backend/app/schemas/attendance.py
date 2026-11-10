@@ -15,6 +15,7 @@ DayStatus = Literal[
     "present",
     "half_day",
     "absent",
+    "on_leave",  # approved full-day leave
     "missing_checkout",  # a past day with a check-in but no check-out
     "weekly_off",
     "holiday",
@@ -59,10 +60,13 @@ class DayOut(BaseModel):
     is_corrected: bool
     note: str | None
     has_pending_request: bool
+    leave: str | None = None  # approved leave type that day
+    leave_half: str | None = None  # "first" / "second" for a half day of leave
 
 
 class Summary(BaseModel):
     working_days: int
+    on_leave: float
     present: int
     half_day: int
     absent: int

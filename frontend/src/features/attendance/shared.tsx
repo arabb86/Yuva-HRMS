@@ -19,6 +19,7 @@ export const STATUS: Record<DayStatus, { label: string; tone: Tone }> = {
   present: { label: 'Present', tone: 'good' },
   half_day: { label: 'Half day', tone: 'attention' },
   absent: { label: 'Absent', tone: 'bad' },
+  on_leave: { label: 'On leave', tone: 'brand' },
   missing_checkout: { label: 'No check-out', tone: 'attention' },
   working: { label: 'Checked in', tone: 'brand' },
   not_checked_in: { label: 'Not checked in', tone: 'neutral' },
@@ -74,10 +75,16 @@ export const monthLabel = (month: string) =>
 export const dayLabel = (d: string) =>
   new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })
 
+export function dayText(day: AttendanceDay) {
+  if (day.status === 'holiday' && day.holiday_name) return day.holiday_name
+  if (day.status === 'on_leave' && day.leave) return day.leave
+  return STATUS[day.status].label
+}
+
 export function StatusBadge({ day }: { day: AttendanceDay }) {
   const s = STATUS[day.status]
   if (!s.label) return null
-  return <StatusPill tone={s.tone}>{day.status === 'holiday' && day.holiday_name ? day.holiday_name : s.label}</StatusPill>
+  return <StatusPill tone={s.tone}>{dayText(day)}</StatusPill>
 }
 
 export function Flags({ day }: { day: AttendanceDay }) {
@@ -86,6 +93,7 @@ export function Flags({ day }: { day: AttendanceDay }) {
       {day.late && <Tag>Late by {hours(day.late_minutes)}</Tag>}
       {day.left_early && <Tag>Left {hours(day.early_minutes)} early</Tag>}
       {day.remote && <Tag>{KIND[day.remote]}</Tag>}
+      {day.leave && day.leave_half && <Tag>{day.leave}, {day.leave_half === 'first' ? 'morning' : 'afternoon'}</Tag>}
       {day.is_corrected && <Tag>Corrected</Tag>}
       {day.has_pending_request && <Tag>Request waiting</Tag>}
     </>
@@ -94,8 +102,8 @@ export function Flags({ day }: { day: AttendanceDay }) {
 
 /* ---------------------------------------------------------------- month header and summary */
 
-export function MonthNav({ month, onChange }: { month: string; onChange: (m: string) => void }) {
-  const atNow = month >= thisMonth()
+export function MonthNav({ month, onChange, allowFuture = false }: { month: string; onChange: (m: string) => void; allowFuture?: boolean }) {
+  const atNow = !allowFuture && month >= thisMonth()
   return (
     <div className="flex items-center gap-1">
       <Button variant="secondary" size="icon" aria-label="Previous month" onClick={() => onChange(shiftMonth(month, -1))}>
@@ -113,6 +121,7 @@ export function SummaryStrip({ s, leftEarly }: { s: AttendanceSummary; leftEarly
   const items: [string, number | string, Tone?][] = [
     ['Present', s.present, 'good'],
     ['Half days', s.half_day, 'attention'],
+    ['On leave', s.on_leave],
     ['Absent', s.absent, 'bad'],
     ['Late', s.late, 'attention'],
     ...(leftEarly || s.left_early ? [['Left early', s.left_early, 'attention'] as [string, number, Tone]] : []),
@@ -121,7 +130,7 @@ export function SummaryStrip({ s, leftEarly }: { s: AttendanceSummary; leftEarly
     ['Time in office', hours(s.worked_minutes)],
   ]
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(118px,1fr))]">
       {items.map(([label, value, tone]) => (
         <div key={label} className="rounded-xl bg-surface-2 px-4 py-3">
           <dt className="text-[12.5px] font-medium text-ink-2">{label}</dt>
@@ -170,7 +179,7 @@ export function MonthCalendar({ data, onOpen }: { data: AttendanceMonth; onOpen:
                 {!quiet && s.label && (
                   <span className="flex items-center gap-1.5 text-[12px] font-semibold leading-tight">
                     <span className={cx('size-1.5 shrink-0 rounded-full', DOT[s.tone])} />
-                    <span className="line-clamp-2">{d.status === 'holiday' && d.holiday_name ? d.holiday_name : s.label}</span>
+                    <span className="line-clamp-2">{dayText(d)}</span>
                   </span>
                 )}
                 {d.check_in && (
@@ -185,7 +194,7 @@ export function MonthCalendar({ data, onOpen }: { data: AttendanceMonth; onOpen:
 
       {/* Phone: a list, latest first */}
       <ul className="flex flex-col gap-2 sm:hidden">
-        {[...data.days].reverse().filter((d) => d.status !== 'upcoming' && d.status !== 'not_employed').map((d) => (
+        {[...data.days].reverse().filter((d) => d.status !== 'upcoming' && d.status !== 'not_employed' && d.date <= today).map((d) => (
           <li key={d.date}>
             <button type="button" onClick={() => onOpen(d)}
               className={cx('flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left', CELL[STATUS[d.status].tone], d.date === today && 'ring-2 ring-brand')}>
@@ -194,7 +203,7 @@ export function MonthCalendar({ data, onOpen }: { data: AttendanceMonth; onOpen:
                 <span className="tabular block text-[17px] font-bold">{Number(d.date.slice(8))}</span>
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-semibold">{d.status === 'holiday' && d.holiday_name ? d.holiday_name : STATUS[d.status].label}</span>
+                <span className="block text-[14px] font-semibold">{dayText(d)}</span>
                 <span className="tabular block text-[12.5px] text-ink-2">
                   {d.check_in ? `${d.check_in}${d.check_out ? ` – ${d.check_out}` : ''}` : d.remote ? KIND[d.remote] : ''}
                   {d.late && ' · Late'}

@@ -200,7 +200,7 @@ function Report({ scope, base }: { scope: attApi.Scope; base: string }) {
     setBusy(true)
     try { await downloadFile(attApi.reportCsvPath(month, scope), `attendance-${month}.csv`) } catch { toast('bad', 'Couldn’t download the report.') } finally { setBusy(false) }
   }
-  const cols = ['Working days', 'Present', 'Half days', 'Absent', 'Late', 'No check-out', 'Remote', 'Time in office']
+  const cols = ['Working days', 'Present', 'Half days', 'On leave', 'Absent', 'Late', 'No check-out', 'Remote', 'Time in office']
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4">
@@ -226,8 +226,8 @@ function Report({ scope, base }: { scope: attApi.Scope; base: string }) {
                           <span className="block font-semibold">{e.full_name}</span>
                           <span className="tabular block text-[12.5px] text-ink-3">{e.employee_id}</span>
                         </td>
-                        {[s.working_days, s.present, s.half_day, s.absent, s.late, s.missing_checkout, s.remote].map((v, i) => (
-                          <td key={i} className={cx('tabular px-3 py-3 text-right', v > 0 && i === 3 && 'font-semibold text-bad', v > 0 && (i === 4 || i === 5) && 'font-semibold text-attention')}>{v}</td>
+                        {[s.working_days, s.present, s.half_day, s.on_leave, s.absent, s.late, s.missing_checkout, s.remote].map((v, i) => (
+                          <td key={i} className={cx('tabular px-3 py-3 text-right', v > 0 && i === 4 && 'font-semibold text-bad', v > 0 && (i === 5 || i === 6) && 'font-semibold text-attention')}>{v}</td>
                         ))}
                         <td className="tabular px-3 py-3 text-right">{hours(s.worked_minutes)}</td>
                       </tr>
