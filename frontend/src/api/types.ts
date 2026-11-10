@@ -523,3 +523,26 @@ export type Payslip = {
   annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; extra_unpaid_days: string; paid_days: string
   gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]
 }
+
+/* Training (Phase 9) */
+export type ProgramStatus = 'draft' | 'published' | 'archived'
+export type StepKind = 'document' | 'link' | 'text'
+export type TrainingState = 'not_started' | 'in_progress' | 'completed'
+export type TrainingStep = {
+  id: string; position: number; kind: StepKind; title: string; body: string | null; url: string | null
+  file_name: string | null; file_type: string | null; file_size: number | null
+}
+export type TrainingCounts = { assigned: number; not_started: number; in_progress: number; completed: number; overdue: number }
+export type ProgramListItem = {
+  id: string; title: string; description: string | null; status: ProgramStatus; for_new_joiners: boolean; due_days: number | null
+  step_count: number; counts: TrainingCounts; updated_at: string
+}
+export type Program = ProgramListItem & { steps: TrainingStep[]; created_by: string | null; created_at: string }
+export type TrainingAssignment = {
+  id: string; program: { id: string; title: string; status: ProgramStatus }; employee: EmployeeListItem
+  source: 'person' | 'department' | 'new_joiner'; assigned_at: string; assigned_by: string | null; due_date: string | null
+  started_at: string | null; completed_at: string | null; completed_by: string | null; completed_by_hr: boolean; completion_note: string | null
+  steps_done: number; steps_total: number; state: TrainingState; overdue: boolean; can_unassign: boolean; can_complete: boolean
+}
+export type TrainingStepProgress = TrainingStep & { done: boolean; done_at: string | null }
+export type TrainingDetail = TrainingAssignment & { description: string | null; steps: TrainingStepProgress[]; can_tick: boolean }

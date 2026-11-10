@@ -52,8 +52,24 @@ from app.models.payroll import (
 )
 from app.models.settings import AppSetting
 from app.models.timesheet import Project, TaskCategory, Timesheet, TimesheetEntry, TimesheetStatus
+from app.models.training import (
+    AssignSource,
+    ProgramStatus,
+    StepKind,
+    StepProgress,
+    TrainingAssignment,
+    TrainingProgram,
+    TrainingStep,
+)
 
 __all__ = [
+    "AssignSource",
+    "ProgramStatus",
+    "StepKind",
+    "StepProgress",
+    "TrainingAssignment",
+    "TrainingProgram",
+    "TrainingStep",
     "ComponentKind",
     "ComponentMethod",
     "EmployeeSalary",

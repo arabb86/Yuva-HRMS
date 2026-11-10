@@ -1,0 +1,187 @@
+import uuid
+from urllib.parse import quote
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import get_db
+from app.core.deps import require, require_any
+from app.core.errors import bad_request
+from app.models import User
+from app.schemas.training import (
+    AssignIn,
+    AssignmentDetail,
+    AssignmentOut,
+    AssignResult,
+    CompleteIn,
+    ProgramIn,
+    ProgramListItem,
+    ProgramOut,
+    ProgramPatch,
+    ReorderIn,
+    StepIn,
+    StepPatch,
+    TickIn,
+)
+from app.services import training as svc
+from app.services.audit import RequestMeta
+from app.services.email import deliver
+
+router = APIRouter(tags=["training"])
+
+me_dep = require("me.training")
+hr_dep = require("training.manage")
+track_dep = require_any("training.manage", "team.read")
+
+
+def _file(step, data: bytes) -> Response:
+    return Response(content=data, media_type=step.file_type or "application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(step.file_name or 'document')}",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+# ---------------------------------------------------------------- the employee
+
+@router.get("/me/training", response_model=list[AssignmentOut])
+def my_training(user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return svc.my_list(db, user)
+
+
+@router.get("/me/training/{aid}", response_model=AssignmentDetail)
+def my_one(aid: uuid.UUID, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return svc.detail(db, svc.my_assignment(db, user, aid), user)
+
+
+@router.put("/me/training/{aid}/steps/{sid}", response_model=AssignmentDetail)
+def tick(aid: uuid.UUID, sid: uuid.UUID, body: TickIn, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    a = svc.my_assignment(db, user, aid)
+    svc.tick(db, user, a, sid, body.done, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.get("/me/training/{aid}/steps/{sid}/file")
+def my_file(aid: uuid.UUID, sid: uuid.UUID, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    a = svc.my_assignment(db, user, aid)
+    step = svc._get_step(a.program, sid)
+    return _file(step, svc.read_file(step))
+
+
+# ---------------------------------------------------------------- programs (HR)
+
+@router.get("/training/programs", response_model=list[ProgramListItem])
+def programs(status_filter: str | None = Query(default=None, alias="status", pattern="^(all|draft|published|archived)$"),
+             _: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.list_programs(db, status_filter)
+
+
+@router.post("/training/programs", response_model=ProgramOut, status_code=status.HTTP_201_CREATED)
+def create_program(body: ProgramIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    p = svc.create_program(db, body, user, RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.get("/training/programs/{pid}", response_model=ProgramOut)
+def get_program(pid: uuid.UUID, _: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.program_out(db, svc.get_program(db, pid))
+
+
+@router.put("/training/programs/{pid}", response_model=ProgramOut)
+def update_program(pid: uuid.UUID, body: ProgramPatch, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    p = svc.get_program(db, pid)
+    svc.update_program(db, p, body, user, RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.delete("/training/programs/{pid}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_program(pid: uuid.UUID, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    svc.delete_program(db, svc.get_program(db, pid), user, RequestMeta.from_request(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/training/programs/{pid}/steps", response_model=ProgramOut, status_code=status.HTTP_201_CREATED)
+def add_step(pid: uuid.UUID, body: StepIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    p = svc.get_program(db, pid)
+    svc.add_step(db, p, body, user, RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.post("/training/programs/{pid}/documents", response_model=ProgramOut, status_code=status.HTTP_201_CREATED)
+async def add_document(pid: uuid.UUID, request: Request, file: UploadFile = File(...),
+                       title: str | None = Form(default=None, max_length=150), body: str | None = Form(default=None, max_length=2000),
+                       user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    p = svc.get_program(db, pid)
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.", {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    svc.add_document(db, p, data=data, filename=file.filename, title=title, body=body, actor=user, meta=RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.put("/training/programs/{pid}/steps/{sid}", response_model=ProgramOut)
+def update_step(pid: uuid.UUID, sid: uuid.UUID, body: StepPatch, request: Request, user: User = Depends(hr_dep),
+                db: Session = Depends(get_db)):
+    p = svc.get_program(db, pid)
+    svc.update_step(db, p, sid, body, user, RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.delete("/training/programs/{pid}/steps/{sid}", response_model=ProgramOut)
+def delete_step(pid: uuid.UUID, sid: uuid.UUID, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    p = svc.get_program(db, pid)
+    svc.delete_step(db, p, sid, user, RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.put("/training/programs/{pid}/order", response_model=ProgramOut)
+def reorder(pid: uuid.UUID, body: ReorderIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    p = svc.get_program(db, pid)
+    svc.reorder(db, p, body.step_ids, user, RequestMeta.from_request(request))
+    return svc.program_out(db, p)
+
+
+@router.get("/training/programs/{pid}/steps/{sid}/file")
+def step_file(pid: uuid.UUID, sid: uuid.UUID, _: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    step = svc._get_step(svc.get_program(db, pid), sid)
+    return _file(step, svc.read_file(step))
+
+
+@router.post("/training/programs/{pid}/assign", response_model=AssignResult)
+def assign(pid: uuid.UUID, body: AssignIn, request: Request, background: BackgroundTasks, user: User = Depends(hr_dep),
+           db: Session = Depends(get_db)):
+    result, emails = svc.assign(db, svc.get_program(db, pid), body, user, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return result
+
+
+# ---------------------------------------------------------------- progress (HR, and managers for their team)
+
+@router.get("/training/assignments", response_model=list[AssignmentOut])
+def tracker(program_id: uuid.UUID | None = None, department_id: uuid.UUID | None = None,
+            state: str | None = Query(default=None, pattern="^(not_started|in_progress|completed|overdue|open)$"),
+            q: str | None = Query(default=None, max_length=100), scope: str = Query(default="all", pattern="^(all|team)$"),
+            user: User = Depends(track_dep), db: Session = Depends(get_db)):
+    return svc.tracker(db, user, program_id=program_id, department_id=department_id, state=state, q=q, team_only=scope == "team")
+
+
+@router.get("/training/assignments/{aid}", response_model=AssignmentDetail)
+def assignment(aid: uuid.UUID, user: User = Depends(track_dep), db: Session = Depends(get_db)):
+    a, _ = svc.visible_assignment(db, user, aid)
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/complete", response_model=AssignmentDetail)
+def complete(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.complete(db, a, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.delete("/training/assignments/{aid}", status_code=status.HTTP_204_NO_CONTENT)
+def unassign(aid: uuid.UUID, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    svc.unassign(db, svc.get_assignment(db, aid), user, RequestMeta.from_request(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -13,6 +13,7 @@ import { cx } from '@/lib/cx'
 import { eventIcon } from '@/features/admin/auditMeta'
 import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
+import { HomeTrainingCard } from '@/features/training/TrainingCard'
 
 function greeting() {
   const hour = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -111,6 +112,7 @@ export function HomePage() {
         <div className="flex flex-col gap-6">
           {can('me.attendance') && <TodayCard />}
           <LeaveCard />
+          <HomeTrainingCard />
           {canOnboard && (
             <Card className="p-6">
               <div className="mb-4 flex items-center justify-between">
@@ -217,8 +219,8 @@ export function HomePage() {
             <Card className="p-6">
               <h2 className="text-[17px] font-bold tracking-[-0.01em]">Keep your profile up to date</h2>
               <p className="mt-2 text-ink-2">
-                Check your contact details, address and emergency contacts. Attendance, leave, timesheets, payslips and training
-                appear here as each part goes live.
+                Check your contact details, address and emergency contacts. Your attendance, leave and
+                training show on this page.
               </p>
               <Link to="/me/profile" className="mt-4 inline-flex"><Button variant="secondary">Open my profile</Button></Link>
             </Card>

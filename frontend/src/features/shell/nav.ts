@@ -38,7 +38,7 @@ export const NAV: NavGroup[] = [
       { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave' },
       { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets' },
       { to: '/me/payslips', label: 'My payslips', icon: FileText, permission: 'me.payslips' },
-      { to: '/me/training', label: 'My training', icon: BookOpen, permission: 'me.training', phase: 9 },
+      { to: '/me/training', label: 'My training', icon: BookOpen, permission: 'me.training' },
     ],
   },
   {
@@ -48,6 +48,7 @@ export const NAV: NavGroup[] = [
       { to: '/team/attendance', label: 'Team attendance', icon: Clock, permission: 'team.read' },
       { to: '/team/leave', label: 'Team leave', icon: CalendarCheck, permission: 'leave.approve.team' },
       { to: '/team/timesheets', label: 'Team timesheets', icon: ClipboardList, permission: 'timesheets.approve.team' },
+      { to: '/team/training', label: 'Team training', icon: BookOpen, permission: 'team.read' },
     ],
   },
   {
@@ -62,7 +63,7 @@ export const NAV: NavGroup[] = [
       { to: '/hr/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.manage' },
       { to: '/hr/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'timesheets.manage' },
       { to: '/hr/payroll', label: 'Payroll', icon: Wallet, permission: 'payroll.read' },
-      { to: '/hr/training', label: 'Training', icon: BookOpen, permission: 'training.manage', phase: 9 },
+      { to: '/hr/training', label: 'Training', icon: BookOpen, permission: 'training.manage' },
     ],
   },
   {

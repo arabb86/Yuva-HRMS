@@ -1,0 +1,40 @@
+import { useQuery } from '@tanstack/react-query'
+import { ChevronRight } from 'lucide-react'
+import { Link } from 'react-router-dom'
+
+import * as trApi from '@/api/training'
+import { Card } from '@/components/ui'
+import { useAuth } from '@/features/auth/AuthProvider'
+import { cx } from '@/lib/cx'
+import { Progress, dueText } from './shared'
+
+/** Home: training still to finish. Hidden when there's none. */
+export function HomeTrainingCard() {
+  const { can } = useAuth()
+  const mine = useQuery({ queryKey: ['training', 'mine'], queryFn: trApi.mine, enabled: can('me.training') })
+  const open = (mine.data ?? []).filter((a) => !a.completed_at)
+  if (!open.length) return null
+  return (
+    <Card className="p-6">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="text-[17px] font-bold tracking-[-0.01em]">Training to finish</h2>
+        <Link to="/me/training" className="text-[14px] font-semibold text-brand hover:underline">My training</Link>
+      </div>
+      <ul className="divide-y divide-line">
+        {open.slice(0, 3).map((a) => (
+          <li key={a.id}>
+            <Link to={`/me/training/${a.id}`} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-surface-2/60">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{a.program.title}</span>
+                <span className={cx('block text-[13px]', a.overdue ? 'font-semibold text-bad' : 'text-ink-3')}>{dueText(a)}</span>
+              </span>
+              <Progress done={a.steps_done} total={a.steps_total} className="hidden sm:flex" />
+              <ChevronRight aria-hidden className="size-4 flex-none text-ink-3" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {open.length > 3 && <p className="mt-2 text-[13px] text-ink-3">And {open.length - 3} more.</p>}
+    </Card>
+  )
+}

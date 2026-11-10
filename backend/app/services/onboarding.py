@@ -309,7 +309,9 @@ def return_for_changes(db: Session, emp: Employee, note: str, actor: User, meta:
     return out
 
 
-def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
+def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list[OutgoingEmail]:
+    """Completes onboarding and assigns the trainings meant for new joiners."""
+    from app.services import training
     if actor.employee_id == emp.id:
         raise forbidden("self_change_not_allowed", "You can’t approve your own onboarding.")
     v = view(db, emp, actor, "hr")
@@ -319,9 +321,11 @@ def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> Outg
     emp.onboarding_completed_at = _now()
     emp.onboarding_note = None
     emp.onboarding_flagged_at = None
-    out = _email(db, emp, "onboarding_completed")
+    out = [_email(db, emp, "onboarding_completed")]
     audit.record(db, "onboarding.completed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code})
+    if (m := training.assign_new_joiner(db, emp, actor, meta)) is not None:
+        out.append(m)
     db.commit()
     return out
 

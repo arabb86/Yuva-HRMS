@@ -181,7 +181,8 @@ def return_onboarding(employee_id: uuid.UUID, body: NoteIn, request: Request, ba
 def activate_onboarding(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
     emp, rel = _hr_target(db, actor, employee_id)
-    background.add_task(deliver, svc.activate(db, emp, actor, RequestMeta.from_request(request)))
+    for email in svc.activate(db, emp, actor, RequestMeta.from_request(request)):
+        background.add_task(deliver, email)
     return svc.view(db, emp, actor, rel)
 
 

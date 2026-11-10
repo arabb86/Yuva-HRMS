@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 8 (Payroll) complete.**
+**Status: Phase 9 (Training) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and Super Admin user management.
@@ -43,8 +43,14 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   payslips (on screen and PDF) with an email; reopening needs a reason and re-releases a corrected version.
   Register and bank-transfer CSVs. Super Admin can't see pay; nobody changes their own.
 
-Later modules (training) arrive in
-phases; see [`docs/DECISIONS.md`](docs/DECISIONS.md) and the design package.
+- Phase 9: training. HR builds a training as an ordered list of steps (an uploaded document, a link such
+  as a video, or text written in the app), publishes it and assigns it to people, whole departments or
+  both, with an optional due date. Trainings marked for new joiners are assigned automatically when HR
+  completes someone's onboarding. Employees get an email, tick off each step and finish when all are
+  ticked; HR can mark someone complete with a note. Overdue training is highlighted. HR tracks progress by
+  training, department and status; managers see their team's progress (read only).
+
+Next: dashboards (Phase 10) and production readiness (Phase 11); see [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Layout
 

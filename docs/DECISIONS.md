@@ -34,6 +34,7 @@ the code does not assume an answer.
 | Who runs payroll | HR Admin prepares and finalises. No separate approval step: the brief's approval stage was removed. Super Admin has no payroll access (10 Nov 2026) |
 | Payroll month and payslips | Calendar month, run any time after it; payslips released as soon as HR finalises (10 Nov 2026) |
 | Timesheets | Daily; time logged against projects and task categories (both set up by HR); the reporting manager approves, HR when there's none; a day is flagged when its hours and the time in the office differ by more than 1 hour; the standard draft / sent / approved / sent back flow (10 Nov 2026) |
+| Training | Content not decided yet, so it's built flexibly: HR adds any mix of documents, links and text, assigns to people or departments and tracks completion. New joiners get the trainings marked for them automatically when onboarding is completed. Employees tick off each step; HR can mark complete by hand; due date optional, overdue highlighted; email on assignment (10 Nov 2026) |
 | Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
 | Leave | One approval level, reporting manager as approver |
 | Payroll | Monthly; everything configurable |
@@ -123,6 +124,12 @@ the code does not assume an answer.
 | Corrections | Reopen with a reason (latest finalised month first). Released payslips stay until the month is finalised again, which releases a new version marked "corrected" | `reopen()` |
 | Payroll access | HR Admin (payroll.read, payroll.manage). Nobody changes their own salary or their own line. Viewing someone's salary is logged; so is downloading the bank file | `app/core/permissions.py` |
 | Payroll files | Register CSV (every component as a column) any time; bank-transfer CSV (full account numbers) only once finalised | Run page |
+| Training programs | Draft → published (can be assigned) → archived (no new assignments; people already assigned can finish; can be restored). Publishing needs at least one step. A program with anyone assigned can't go back to draft or be deleted | `update_program()` |
+| Training steps | Document (PDF, Word, Excel, PowerPoint, JPG or PNG, checked by content, up to 10 MB), link (http/https) or text. Reorderable. Adding a step to a published training adds it for everyone still going; removing one completes anyone who has ticked all the rest. Completed training is never reopened | `app/services/training.py` |
+| Training assignment | Only active employees; a department means its active members at that moment (later joiners to the department aren't added automatically). Anyone who already has it is skipped. Due date: the one HR picks, else the training's "days to finish" from the day assigned, else none. One email per person per assignment | `assign()` |
+| New joiners | Published trainings marked "for new joiners" are assigned when HR completes onboarding. Employees added as existing staff (skipping onboarding) aren't treated as new joiners; HR assigns those by hand. Marking a training for new joiners later doesn't reach people already onboarded | `assign_new_joiner()` |
+| Training completion | Complete when every step is ticked (by the employee), or when HR marks it complete with a note (not for themselves). HR can remove an unfinished assignment; finished ones stay on record | `tick()`, `complete()` |
+| Training access | HR Admin and Super Admin manage training (training.manage). Managers see their direct reports' progress, read only. Employees see only their own, and files only of trainings assigned to them | `app/api/v1/training.py` |
 | Turned-away attempts | Every refused check-in is logged with its address; HR sees the last 7 days to spot a changed office IP | Attendance → Settings |
 
 ## Open
@@ -137,4 +144,6 @@ the code does not assume an answer.
 | Should a Saturday (half-day shift) count as a half day of leave? Today it counts as one day | Any time |
 | Statutory rates and which apply (PF, ESI, PT, TDS): confirm with your accountant, then switch them on | Before the first payroll |
 | Salary component structure and proportions (the example is only a starting point) | Before the first payroll |
+| What the trainings contain (HR adds them in the app when decided) | Any time |
+| Training reminders before the due date (today: one email on assignment, overdue shown in the app) | Any time |
 | Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |
