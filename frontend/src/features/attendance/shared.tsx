@@ -134,7 +134,7 @@ export function SummaryStrip({ s, leftEarly }: { s: AttendanceSummary; leftEarly
       {items.map(([label, value, tone]) => (
         <div key={label} className="rounded-xl bg-surface-2 px-4 py-3">
           <dt className="text-[12.5px] font-medium text-ink-2">{label}</dt>
-          <dd className={cx('tabular mt-0.5 text-[22px] leading-tight font-bold',
+          <dd className={cx('tabular mt-0.5 text-[22px] leading-tight font-bold whitespace-nowrap',
             typeof value === 'number' && value > 0 && tone === 'bad' && 'text-bad',
             typeof value === 'number' && value > 0 && tone === 'attention' && 'text-attention')}>{value}</dd>
         </div>

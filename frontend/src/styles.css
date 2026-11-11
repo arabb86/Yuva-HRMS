@@ -1,55 +1,65 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/plus-jakarta-sans';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/outfit';
 
 /* Theme: light by default, dark from the system or the user's choice (data-theme on <html>). */
 :root {
-  --canvas: #f6f7f9;
+  --canvas: #f6f7fb;
   --surface: #ffffff;
-  --surface-2: #f1f3f6;
-  --surface-3: #e9ecf1;
-  --ink: #1a1d24;
-  --ink-2: #4b5260;
-  --ink-3: #7d8492;
-  --line: #e5e8ed;
-  --line-2: #d5dae2;
-  --brand: #2d5bff;
-  --brand-hover: #1f47e0;
-  --brand-soft: #eef2ff;
-  --brand-ink: #1d3fc4;
+  --surface-2: #f1f2f8;
+  --surface-3: #e7e9f2;
+  --ink: #1a1c2e;
+  --ink-2: #4a4f68;
+  --ink-3: #686d85;
+  --line: #e4e6ef;
+  --line-2: #d3d6e4;
+  /* YUVA Indigo: the signature colour (buttons, current page, links). From the YUVA logo. */
+  --brand: #454e87;
+  --brand-hover: #3a4275;
+  --brand-soft: #eef0f8;
+  --brand-ink: #363e72;
   --on-brand: #ffffff;
-  --attention: #a65f00;
-  --attention-soft: #fff4e0;
+  /* YUVA Orange: the accent, used sparingly and never under white text. */
+  --accent: #ff9e01;
+  --accent-soft: #fff3df;
+  --accent-ink: #8a4f00;
+  /* Waiting / late: a yellow-gold kept apart from the orange accent. */
+  --attention: #8a6100;
+  --attention-soft: #fdf6d8;
   --good: #137a47;
-  --viz-1: #2a78d6; /* chart series (validated for colour blindness and contrast) */
-  --viz-2: #eb6834;
+  --viz-1: #5560b5; /* chart series (validated for colour blindness and contrast) */
+  --viz-2: #d97a0b;
   --good-soft: #e6f5ec;
   --bad: #c42b2b;
   --bad-soft: #fdecec;
-  --shadow-card: 0 1px 2px rgb(20 28 45 / 0.04), 0 0 0 1px rgb(20 28 45 / 0.05);
-  --shadow-pop: 0 12px 32px -8px rgb(20 28 45 / 0.18), 0 0 0 1px rgb(20 28 45 / 0.06);
+  --shadow-card: 0 1px 2px rgb(26 28 46 / 0.04), 0 0 0 1px rgb(26 28 46 / 0.05);
+  --shadow-pop: 0 12px 32px -8px rgb(26 28 46 / 0.18), 0 0 0 1px rgb(26 28 46 / 0.06);
   color-scheme: light;
 }
 
 :root[data-theme='dark'] {
-  --canvas: #0d0f13;
-  --surface: #15181e;
-  --surface-2: #1b1f27;
-  --surface-3: #232833;
-  --ink: #eceef2;
-  --ink-2: #b3b9c5;
-  --ink-3: #828a99;
-  --line: #252a33;
-  --line-2: #333a46;
-  --brand: #7b93ff;
-  --brand-hover: #94a8ff;
-  --brand-soft: #1b2340;
-  --brand-ink: #a9b8ff;
-  --on-brand: #0d0f13;
-  --attention: #f0b155;
-  --attention-soft: #2e2210;
+  --canvas: #0e0f17;
+  --surface: #161827;
+  --surface-2: #1c1f30;
+  --surface-3: #252839;
+  --ink: #eceef6;
+  --ink-2: #b4b8cc;
+  --ink-3: #8b90a8;
+  --line: #262a3b;
+  --line-2: #343950;
+  --brand: #9aa3ec;
+  --brand-hover: #b0b7f2;
+  --brand-soft: #22264a;
+  --brand-ink: #bcc2f5;
+  --on-brand: #0e0f17;
+  --accent: #ffad33;
+  --accent-soft: #33240c;
+  --accent-ink: #ffc061;
+  --attention: #e3c35a;
+  --attention-soft: #2b250f;
   --good: #5cd394;
-  --viz-1: #3987e5;
-  --viz-2: #d95926;
+  --viz-1: #6f7bd6;
+  --viz-2: #d6780a;
   --good-soft: #10291c;
   --bad: #f2867f;
   --bad-soft: #351616;
@@ -60,25 +70,28 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --canvas: #0d0f13;
-    --surface: #15181e;
-    --surface-2: #1b1f27;
-    --surface-3: #232833;
-    --ink: #eceef2;
-    --ink-2: #b3b9c5;
-    --ink-3: #828a99;
-    --line: #252a33;
-    --line-2: #333a46;
-    --brand: #7b93ff;
-    --brand-hover: #94a8ff;
-    --brand-soft: #1b2340;
-    --brand-ink: #a9b8ff;
-    --on-brand: #0d0f13;
-    --attention: #f0b155;
-    --attention-soft: #2e2210;
+    --canvas: #0e0f17;
+    --surface: #161827;
+    --surface-2: #1c1f30;
+    --surface-3: #252839;
+    --ink: #eceef6;
+    --ink-2: #b4b8cc;
+    --ink-3: #8b90a8;
+    --line: #262a3b;
+    --line-2: #343950;
+    --brand: #9aa3ec;
+    --brand-hover: #b0b7f2;
+    --brand-soft: #22264a;
+    --brand-ink: #bcc2f5;
+    --on-brand: #0e0f17;
+    --accent: #ffad33;
+    --accent-soft: #33240c;
+    --accent-ink: #ffc061;
+    --attention: #e3c35a;
+    --attention-soft: #2b250f;
     --good: #5cd394;
-    --viz-1: #3987e5;
-    --viz-2: #d95926;
+    --viz-1: #6f7bd6;
+    --viz-2: #d6780a;
     --good-soft: #10291c;
     --bad: #f2867f;
     --bad-soft: #351616;
@@ -89,7 +102,8 @@
 }
 
 @theme inline {
-  --font-sans: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Outfit Variable', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
@@ -104,6 +118,9 @@
   --color-brand-soft: var(--brand-soft);
   --color-brand-ink: var(--brand-ink);
   --color-on-brand: var(--on-brand);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
   --color-attention: var(--attention);
   --color-attention-soft: var(--attention-soft);
   --color-good: var(--good);
@@ -128,6 +145,13 @@ body {
   margin: 0;
   min-height: 100dvh;
   background: var(--canvas);
+}
+
+/* Headings in Outfit, as on yuva-ai.com; everything else in Inter. */
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
 }
 
 :focus-visible {

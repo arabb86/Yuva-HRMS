@@ -79,7 +79,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                         <Link to={item.to} onClick={onNavigate} aria-current={on ? 'page' : undefined}
                           className={cx('relative flex h-8 items-center rounded-lg px-3 text-[14px] transition-colors',
                             on ? 'bg-brand-soft font-semibold text-brand-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink')}>
-                          {on && <span aria-hidden className="absolute top-1.5 bottom-1.5 -left-[9.5px] w-[2px] rounded-full bg-brand" />}
+                          {on && <span aria-hidden className="absolute top-1.5 bottom-1.5 -left-[9.5px] w-[2px] rounded-full bg-accent" />}
                           <span className="truncate">{item.label}</span>
                         </Link>
                       </li>

@@ -14,7 +14,7 @@ from app.schemas.payroll import PayslipOut
 INK = colors.HexColor("#111827")
 MUTED = colors.HexColor("#6b7280")
 LINE = colors.HexColor("#e5e7eb")
-BRAND = colors.HexColor("#2563eb")
+BRAND = colors.HexColor("#454e87")
 SOFT = colors.HexColor("#f3f4f6")
 
 

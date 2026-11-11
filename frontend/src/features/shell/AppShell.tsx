@@ -9,15 +9,13 @@ import { CommandPalette } from './CommandPalette'
 import { roleNames } from './nav'
 import { Sidebar } from './Sidebar'
 
+/** The YUVA mark: an indigo tile with the Y's long stroke in YUVA orange, as in the company logo. Fixed colours in both themes. */
 export function LogoMark({ size = 32 }: { size?: number }) {
   return (
-    <span
-      aria-hidden
-      className="inline-flex shrink-0 items-center justify-center rounded-[10px] bg-brand text-on-brand"
-      style={{ width: size, height: size }}
-    >
-      <svg viewBox="0 0 24 24" width={size * 0.56} height={size * 0.56} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M5 5l7 8 7-8M12 13v7" />
+    <span aria-hidden className="inline-flex shrink-0 items-center justify-center rounded-[10px] bg-[#454e87]" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 24 24" width={size * 0.62} height={size * 0.62} fill="none" strokeLinecap="round">
+        <path d="M6 4.5 12.2 12" stroke="#ffffff" strokeWidth="2.6" />
+        <path d="M18.5 4 8.5 20" stroke="#ff9e01" strokeWidth="3.2" />
       </svg>
     </span>
   )
