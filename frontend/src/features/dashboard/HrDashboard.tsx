@@ -1,0 +1,261 @@
+import { useQuery } from '@tanstack/react-query'
+import {
+  ArrowRight, BookOpen, CalendarDays, ClipboardCheck, ClipboardList, Clock, DoorOpen, UserPlus, Users, Wallet, type LucideIcon,
+} from 'lucide-react'
+import { Link } from 'react-router-dom'
+
+import * as dashApi from '@/api/dashboard'
+import type { HrDashboard as Data } from '@/api/types'
+import { Banner, Card, Skeleton, StatusPill } from '@/components/ui'
+import { cx } from '@/lib/cx'
+import { money, monthName } from '@/features/payroll/shared'
+import { BarList, Columns } from './charts'
+
+const shortMonth = (m: string) => new Date(`${m.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })
+
+function Head({ icon: Icon, title, sub, to, link }: { icon: LucideIcon; title: string; sub?: string; to?: string; link?: string }) {
+  return (
+    <div className="mb-4 flex items-start gap-3">
+      <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-brand-soft text-brand"><Icon aria-hidden className="size-[18px]" /></span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-[17px] font-bold tracking-[-0.01em]">{title}</h2>
+        {sub && <p className="text-[13px] text-ink-3">{sub}</p>}
+      </div>
+      {to && <Link to={to} className="flex-none text-[14px] font-semibold text-brand hover:underline">{link}</Link>}
+    </div>
+  )
+}
+
+function Num({ label, value, tone, small }: { label: string; value: number | string; tone?: 'attention' | 'bad' | 'good'; small?: boolean }) {
+  const n = typeof value === 'number' ? value : 1
+  return (
+    <div className="min-w-0 rounded-xl bg-surface-2 px-4 py-3">
+      <p className="text-[12.5px] leading-snug font-medium text-ink-2">{label}</p>
+      <p className={cx('tabular mt-0.5 truncate leading-tight font-bold tracking-[-0.02em]', small ? 'text-[19px]' : 'text-[24px]',
+        tone === 'attention' && n ? 'text-attention' : tone === 'bad' && n ? 'text-bad' : tone === 'good' && n ? 'text-good' : 'text-ink')}>{value}</p>
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- waiting for you */
+
+function Waiting({ w }: { w: Data['waiting'] }) {
+  const items: [number | null, string, string, string, LucideIcon][] = [
+    [w.leave, 'leave request', 'leave requests', '/hr/leave', CalendarDays],
+    [w.timesheets, 'timesheet day', 'timesheet days', '/hr/timesheets', ClipboardList],
+    [w.attendance, 'attendance request', 'attendance requests', '/hr/attendance?view=requests', Clock],
+    [w.onboarding, 'onboarding to review', 'onboardings to review', '/hr/onboarding', ClipboardCheck],
+    [w.resignations, 'resignation', 'resignations', '/hr/offboarding', DoorOpen],
+  ]
+  const shown = items.filter(([n]) => n !== null) as [number, string, string, string, LucideIcon][]
+  if (!shown.length) return null
+  const total = shown.reduce((a, [n]) => a + n, 0)
+  return (
+    <section aria-labelledby="waiting-h">
+      <h2 id="waiting-h" className="mb-3 text-[15px] font-bold">{total ? 'Waiting for you' : 'Nothing is waiting for you'}</h2>
+      <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {shown.map(([n, one, many, to, Icon]) => (
+          <li key={to}>
+            <Link to={to} className={cx('group flex h-full items-center gap-3 rounded-2xl border p-4 transition-colors',
+              n ? 'border-attention/40 bg-attention-soft/50 hover:bg-attention-soft' : 'border-line bg-surface hover:bg-surface-2')}>
+              <Icon aria-hidden className={cx('size-5 flex-none', n ? 'text-attention' : 'text-ink-3')} />
+              <span className="min-w-0 flex-1">
+                <span className="tabular block text-[22px] leading-tight font-bold">{n}</span>
+                <span className="block text-[13px] text-ink-2">{n === 1 ? one : many}</span>
+              </span>
+              <ArrowRight aria-hidden className="size-4 flex-none text-ink-3 transition-transform group-hover:translate-x-0.5" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/* ---------------------------------------------------------------- sections */
+
+function PeopleCard({ p }: { p: NonNullable<Data['people']> }) {
+  return (
+    <Card className="p-6">
+      <Head icon={Users} title="People" sub="Everyone employed now, and how that changed" to="/hr/employees" link="Employees" />
+      <div className="grid grid-cols-3 gap-3">
+        <Num label="Active" value={p.active} />
+        <Num label="Joined, last 30 days" value={p.joined_last_30_days} tone="good" />
+        <Num label="Have left (all time)" value={p.left} />
+      </div>
+      <h3 className="mt-6 mb-2 text-[13.5px] font-semibold text-ink-2">Headcount, last 6 months</h3>
+      <Columns title="Headcount at the end of each month" series={[{ name: 'Headcount', color: 'var(--viz-1)' }]} format={String}
+        data={p.trend.map((m) => ({
+          label: shortMonth(m.month), values: [m.headcount],
+          tip: <><b className="block">{monthName(m.month)}</b>{m.headcount} employed · {m.joined} joined · {m.left} left</>,
+        }))} />
+      <div className="mt-6 grid gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div>
+          <h3 className="mb-3 text-[13.5px] font-semibold text-ink-2">By department</h3>
+          {p.by_department.length ? <BarList items={p.by_department} total={p.active} /> : <p className="text-[13.5px] text-ink-3">No one yet.</p>}
+        </div>
+        <div>
+          <h3 className="mb-3 text-[13.5px] font-semibold text-ink-2">By employment type</h3>
+          <ul className="flex flex-col gap-2 text-[13.5px]">
+            {p.by_type.map((t) => (
+              <li key={t.label} className="flex items-center justify-between gap-3">
+                <span className={t.label === 'Not set' ? 'text-ink-3' : 'font-medium'}>{t.label}</span><span className="tabular font-semibold">{t.count}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function AttendanceCard({ a }: { a: NonNullable<Data['attendance']> }) {
+  const notIn = a.not_checked_in
+  return (
+    <Card className="p-6">
+      <Head icon={Clock} title="Attendance today" sub={new Date(`${a.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
+        to="/hr/attendance" link="Register" />
+      {a.expected + a.on_leave === 0 ? <p className="text-[14px] text-ink-3">Nobody is due in today.</p> : (
+        <>
+          <div className="mb-3 flex h-2.5 overflow-hidden rounded-full bg-surface-2" role="img"
+            aria-label={`${a.checked_in} of ${a.expected} expected people have checked in`}>
+            <span style={{ width: `${a.expected ? (a.checked_in / a.expected) * 100 : 0}%`, background: 'var(--viz-1)' }} />
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Num label="Checked in" value={`${a.checked_in}/${a.expected}`} small />
+            <Num label="Not in yet" value={notIn} tone="attention" small />
+            <Num label="Late" value={a.late} tone="attention" small />
+            <Num label="On leave" value={a.on_leave} small />
+            <Num label="Working remotely" value={a.remote} small />
+          </div>
+        </>
+      )}
+    </Card>
+  )
+}
+
+const RUN: Record<string, { label: string; tone: 'neutral' | 'attention' | 'good' }> = {
+  not_started: { label: 'Not started', tone: 'neutral' }, draft: { label: 'In progress', tone: 'attention' }, finalized: { label: 'Finalised', tone: 'good' },
+}
+
+function PayrollCard({ pay }: { pay: NonNullable<Data['payroll']> }) {
+  const c = pay.current
+  const lf = pay.last_finalized
+  return (
+    <Card className="p-6">
+      <Head icon={Wallet} title="Payroll" sub="Visible only to people with pay access" to={`/hr/payroll/${c.month.slice(0, 7)}`} link="Open" />
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-line px-4 py-3">
+        <span className="font-semibold">{monthName(c.month)}</span>
+        <StatusPill tone={RUN[c.status].tone}>{RUN[c.status].label}</StatusPill>
+        <span className="text-[13.5px] text-ink-3">
+          {c.status === 'not_started' ? 'Start it from Payroll once the month’s leave is settled.'
+            : `${c.people} ${c.people === 1 ? 'person' : 'people'}`}
+          {c.status === 'draft' && c.blocking > 0 && <span className="font-semibold text-bad"> · {c.blocking} must be fixed</span>}
+          {c.status === 'draft' && c.warnings > 0 && <> · {c.warnings} to check</>}
+        </span>
+      </div>
+      {lf ? (
+        <>
+          <h3 className="mb-2 text-[13.5px] font-semibold text-ink-2">Last finalised: {monthName(lf.month)} · {lf.people} paid</h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Num label="Gross" value={money(lf.gross)} small />
+            <Num label="Deductions" value={money(lf.deductions)} small />
+            <Num label="Net pay" value={money(lf.net)} small />
+            <Num label="Employer cost" value={money(lf.employer_costs)} small />
+          </div>
+        </>
+      ) : <p className="text-[14px] text-ink-3">No month has been finalised yet.</p>}
+      {pay.trend.length > 0 && (
+        <>
+          <h3 className="mt-6 mb-2 text-[13.5px] font-semibold text-ink-2">Gross and net pay, last 6 months</h3>
+          <Columns title="Gross and net pay by month" format={(v) => money(v)} height={140}
+            series={[{ name: 'Gross', color: 'var(--viz-1)' }, { name: 'Net pay', color: 'var(--viz-2)' }]}
+            data={lastSix(pay.trend).map((m) => ({
+              label: shortMonth(m.month), values: m.totals ? [Number(m.totals.gross), Number(m.totals.net)] : [0, 0],
+              tip: m.totals ? <><b className="block">{monthName(m.month)}</b>Gross {money(m.totals.gross)} · Net {money(m.totals.net)} · {m.totals.people} paid</>
+                : <><b className="block">{monthName(m.month)}</b>Not finalised</>,
+            }))} />
+        </>
+      )}
+    </Card>
+  )
+}
+
+function lastSix(trend: NonNullable<Data['payroll']>['trend']) {
+  const now = new Date()
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 6 + i, 1)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
+  })
+  return months.map((m) => ({ month: m, totals: trend.find((t) => t.month === m) ?? null }))
+}
+
+function LifecycleCard({ onb, exits }: { onb: Data['onboarding']; exits: Data['exits'] }) {
+  return (
+    <Card className="p-6">
+      <Head icon={UserPlus} title="Joining and leaving" />
+      {onb && (
+        <>
+          <div className="mb-2 flex items-center justify-between"><h3 className="text-[13.5px] font-semibold text-ink-2">Onboarding</h3>
+            <Link to="/hr/onboarding" className="text-[13px] font-semibold text-brand hover:underline">Open</Link></div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Num label="To review" value={onb.submitted} tone="attention" small />
+            <Num label="Filling in" value={onb.in_progress + onb.returned} small />
+            <Num label="Invited" value={onb.invited} small />
+            <Num label="Past joining date" value={onb.overdue} tone="bad" small />
+          </div>
+        </>
+      )}
+      {exits && (
+        <>
+          <div className={cx('mb-2 flex items-center justify-between', onb && 'mt-5')}><h3 className="text-[13.5px] font-semibold text-ink-2">Offboarding</h3>
+            <Link to="/hr/offboarding" className="text-[13px] font-semibold text-brand hover:underline">Open</Link></div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Num label="Resignations" value={exits.requested} tone="attention" small />
+            <Num label="Serving notice" value={exits.scheduled} small />
+            <Num label="Leaving in 30 days" value={exits.leaving_in_30_days} small />
+            <Num label="Left, last 30 days" value={exits.completed_last_30_days} small />
+          </div>
+        </>
+      )}
+    </Card>
+  )
+}
+
+function TrainingCard({ t }: { t: NonNullable<Data['training']> }) {
+  return (
+    <Card className="p-6">
+      <Head icon={BookOpen} title="Training" to="/hr/training?view=progress" link="Progress" />
+      <div className="grid grid-cols-3 gap-3">
+        <Num label="Not finished" value={t.open} small />
+        <Num label="Overdue" value={t.overdue} tone="bad" small />
+        <Num label="Completed, 30 days" value={t.completed_last_30_days} tone="good" small />
+      </div>
+    </Card>
+  )
+}
+
+/* ---------------------------------------------------------------- the dashboard */
+
+export function HrDashboard() {
+  const q = useQuery({ queryKey: ['dashboard', 'hr'], queryFn: dashApi.hr, refetchInterval: 60_000 })
+  if (q.isPending) return <div className="grid gap-6 xl:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-64 rounded-2xl" />)}</div>
+  if (q.isError) return <Banner kind="bad">Couldn’t load the dashboard. Refresh to try again.</Banner>
+  const d = q.data
+  return (
+    <div className="flex flex-col gap-6">
+      <Waiting w={d.waiting} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
+        <div className="flex flex-col gap-6">
+          {d.attendance && <AttendanceCard a={d.attendance} />}
+          {d.people && <PeopleCard p={d.people} />}
+        </div>
+        <div className="flex flex-col gap-6">
+          {d.payroll && <PayrollCard pay={d.payroll} />}
+          {(d.onboarding || d.exits) && <LifecycleCard onb={d.onboarding} exits={d.exits} />}
+          {d.training && <TrainingCard t={d.training} />}
+        </div>
+      </div>
+    </div>
+  )
+}

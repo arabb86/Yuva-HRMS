@@ -9,7 +9,7 @@ import { TypeDot, num } from './shared'
 /** Home: your leave balances, and requests waiting for you if you approve leave. */
 export function LeaveCard() {
   const { can } = useAuth()
-  const approver = can('leave.manage')
+  const approver = can('leave.manage') && !can('dashboard.hr') // the HR dashboard shows what's waiting
   const mine = useQuery({ queryKey: ['leave', 'mine'], queryFn: leaveApi.mine, enabled: can('me.leave') })
   const waiting = useQuery({ queryKey: ['leave', 'summary'], queryFn: () => leaveApi.summary(), enabled: approver })
   const d = mine.data

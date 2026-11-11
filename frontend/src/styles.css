@@ -20,6 +20,8 @@
   --attention: #a65f00;
   --attention-soft: #fff4e0;
   --good: #137a47;
+  --viz-1: #2a78d6; /* chart series (validated for colour blindness and contrast) */
+  --viz-2: #eb6834;
   --good-soft: #e6f5ec;
   --bad: #c42b2b;
   --bad-soft: #fdecec;
@@ -46,6 +48,8 @@
   --attention: #f0b155;
   --attention-soft: #2e2210;
   --good: #5cd394;
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
   --good-soft: #10291c;
   --bad: #f2867f;
   --bad-soft: #351616;
@@ -73,6 +77,8 @@
     --attention: #f0b155;
     --attention-soft: #2e2210;
     --good: #5cd394;
+    --viz-1: #3987e5;
+    --viz-2: #d95926;
     --good-soft: #10291c;
     --bad: #f2867f;
     --bad-soft: #351616;

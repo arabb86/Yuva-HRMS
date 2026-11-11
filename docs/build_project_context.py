@@ -111,7 +111,7 @@ story += note("Purpose", "The business and technical context for building, and c
 story += [Spacer(1, 6),
           P(f"Prepared: 4 November 2026 &nbsp;•&nbsp; Revised: {REVISED} (version 2)",
             ParagraphStyle("c3", parent=body, alignment=TA_CENTER, fontSize=11)),
-          P("Status: requirements baseline, updated with decisions confirmed 4–11 November 2026. Phases 1–9 built.",
+          P("Status: requirements baseline, updated with decisions confirmed 4–11 November 2026. Phases 1–10 built.",
             ParagraphStyle("c4", parent=body, alignment=TA_CENTER, fontSize=10.5, textColor=MUTED)),
           PageBreak()]
 
@@ -150,8 +150,10 @@ story += [P("One application. What each person sees depends on their role: admin
             "portal for HR, and self-service for everyone with the Employee role.")]
 story += [P("A. HR portal", h2)]
 story += table(["Module", "What HR can do"], [
-    ["HR dashboard", "Headcount, active and inactive employees, department split, attendance today, requests waiting, onboarding "
-                     "and exits in progress, payroll overview. <i>Phase 10, next.</i>"],
+    ["HR dashboard", "HR’s Home page: what’s waiting in each module, attendance today, headcount with joiners and leavers "
+                     "(6-month chart), department and employment-type split, onboarding and exits, training, and a payroll "
+                     "overview (the month due, the last finalised month’s totals, gross and net for 6 months) for those with "
+                     "pay access."],
     ["Employee database", "Create and manage employee records: Employee ID, personal and contact details, emergency contacts, "
                           "employment details, department, designation, work location, shift, joining date, employment status, "
                           "bank details, encrypted PAN, documents and change history; search, filters and pages. There is no "
@@ -175,7 +177,8 @@ story += table(["Module", "What HR can do"], [
 ], [0.22, 0.78])
 story += [P("B. Employee self-service", h2)]
 story += table(["Module", "What employees can do"], [
-    ["Home", "Today’s attendance, leave balances, training to finish, and anything waiting for them."],
+    ["Home", "Today’s attendance, leave balances, training to finish, the latest payslip, any timesheets not yet sent, "
+             "and anything waiting for them."],
     ["My profile", "See their record; edit mobile, address and emergency contacts; see their own documents."],
     ["My attendance", "Check in and out on the office network; their month; correction and work-from-home requests."],
     ["My leave", "Balances and history; apply with a live day count; cancel eligible requests; attach documents."],
@@ -458,8 +461,8 @@ story += table(["Phase", "Scope", "Status"], [
     ["9 – Training", "Programs, steps, assignment, new joiners, progress", "Done"],
     ["Roles change", "System Admin / HR Admin / Employee, HR approvals, custom roles, approver for HR’s requests "
                      "(11 Nov 2026)", "Done"],
-    ["10 – Dashboards", "HR dashboard and role-specific home pages", "Next"],
-    ["11 – Production readiness", "Hosting, backups, monitoring, security review, operational documentation", "Planned"],
+    ["10 – Dashboards", "HR dashboard as HR’s Home; employee Home with latest payslip and unsent timesheets", "Done"],
+    ["11 – Production readiness", "Hosting, backups, monitoring, security review, operational documentation", "Next"],
 ], [0.24, 0.62, 0.14])
 story += [P("Self-service screens are delivered with each module rather than in a separate phase.", small)]
 
@@ -498,6 +501,8 @@ story += table(["Topic", "Status"], [
     ["Organisation scope", "Confirmed: YUVA Intelli Solutions only; not multi-tenant."],
     ["Roles", "Confirmed (11 Nov): System Admin, HR Admin, Employee; custom roles added by the System Admin. No Manager role."],
     ["Reporting managers", "Confirmed (11 Nov): not used. Replaces the first version’s “employees have reporting managers”."],
+    ["Dashboards", "Confirmed (11 Nov): HR’s Home is the HR dashboard; payroll part as described in section 2; employees’ "
+                   "Home adds the latest payslip and unsent timesheets."],
     ["Approvals", "Confirmed (11 Nov): HR approves leave, timesheets and attendance requests; HR’s own go to the person the "
                   "System Admin chooses (the System Admin by default)."],
     ["Attendance verification", "Confirmed: office public IP check for check-in and check-out; one office; IP addresses entered. "
@@ -521,7 +526,7 @@ story += table(["Topic", "Status"], [
 story += section("17. Instruction for continuing work")
 story += note("Prompt for a new Claude Code session",
               "“Read docs/PROJECT_CONTEXT.pdf and docs/DECISIONS.md, then inspect the repository before doing anything. Act as "
-              "Senior Software Architect and Technical Lead for the YUVA Intelli Solutions HRMS. Phases 1–9 and the roles change "
+              "Senior Software Architect and Technical Lead for the YUVA Intelli Solutions HRMS. Phases 1–10 and the roles change "
               "are built. Do not invent business rules or change confirmed ones. For the next phase, ask short questions one at a "
               "time with a suggested answer, then build, test end to end, update both documents, commit and push.”")
 
@@ -535,7 +540,8 @@ story += table(["Date", "Change"], [
     [REVISED, "Version 2. Roles changed to System Admin, HR Admin and Employee, with custom roles. Manager role and reporting "
               "managers removed; HR approves all requests and HR’s own go to a chosen person. Offboarding added to the modules; "
               "timesheets daily only; payroll approval step removed; roadmap renumbered to the phases as built and marked with "
-              "progress; decision register and open items updated."],
+              "progress; decision register and open items updated. Later the same day: Phase 10 dashboards (HR’s Home is the "
+              "HR dashboard; payroll overview; employee Home additions)."],
 ], [0.2, 0.8])
 story += [Spacer(1, 6), P("End of project context. This is a living baseline: update it, with docs/DECISIONS.md, whenever YUVA "
                           "Intelli Solutions approves new rules, workflows, architecture decisions or scope changes.", small)]

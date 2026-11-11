@@ -37,6 +37,8 @@ the code does not assume an answer.
 | HR's own requests | Go to one specific person the System Admin chooses; until someone is chosen, the System Admin. That person sees only HR's requests. Their own requests go to HR like anyone else's |
 | Custom roles | The System Admin can add roles (CEO, CFO, ...) and choose what each can see and do, including every module. Only the System Admin creates or changes roles |
 | Training | Content not decided yet, so it's built flexibly: HR adds any mix of documents, links and text, assigns to people or departments and tracks completion. New joiners get the trainings marked for them automatically when onboarding is completed. Employees tick off each step; HR can mark complete by hand; due date optional, overdue highlighted; email on assignment (10 Nov 2026) |
+| HR dashboard (11 Nov 2026) | HR's Home is the HR dashboard; there is no separate page. Payroll part: last finalised month (people paid, gross, deductions, net, employer cost), the status of the month due (not started / in progress / finalised, with problems to fix) and gross and net for the last 6 months, shown only with pay access |
+| Employee Home (11 Nov 2026) | Adds the latest payslip (month and net pay) and how many past days' timesheets haven't been sent |
 | Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
 | Leave | One approval level; HR approves (11 Nov 2026) |
 | Payroll | Monthly; everything configurable |
@@ -134,6 +136,9 @@ the code does not assume an answer.
 | New joiners | Published trainings marked "for new joiners" are assigned when HR completes onboarding. Employees added as existing staff (skipping onboarding) aren't treated as new joiners; HR assigns those by hand. Marking a training for new joiners later doesn't reach people already onboarded | `assign_new_joiner()` |
 | Training completion | Complete when every step is ticked (by the employee), or when HR marks it complete with a note (not for themselves). HR can remove an unfinished assignment; finished ones stay on record | `tick()`, `complete()` |
 | Training access | HR manages and tracks training. Employees see only their own, and files only of trainings assigned to them | `app/api/v1/training.py` |
+| Dashboard parts | Each part follows the viewer's permissions: waiting requests per module they approve, people (employee records), attendance today, onboarding and exits, training, payroll (pay access). A custom role with the dashboard sees only the parts its permissions cover. Worked out when asked; refreshed every minute while open | `app/services/dashboard.py` |
+| Dashboard numbers | Active = employed now; "have left" counts everyone who has ever left. Headcount per month = employed at the month's end (today for this month). The payroll month due is the last full calendar month. Attendance "expected" excludes people on leave | `app/services/dashboard.py` |
+| Unsent timesheets | Past days in the 30-day fill-in window when the person was at work (checked in, or an approved remote day), not on leave, with nothing sent | `unsent_timesheets()` |
 | Turned-away attempts | Every refused check-in is logged with its address; HR sees the last 7 days to spot a changed office IP | Attendance → Settings |
 
 ## Open

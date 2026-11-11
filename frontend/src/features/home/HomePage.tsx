@@ -15,6 +15,8 @@ import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
+import { HrDashboard } from '@/features/dashboard/HrDashboard'
+import { LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
 
 function greeting() {
   const hour = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -68,9 +70,11 @@ export function HomePage() {
   const canUsers = can('users.read')
   const canAudit = can('audit.read')
   const summary = useQuery({ queryKey: ['summary'], queryFn: adminApi.getSummary, enabled: canUsers })
-  const canOnboard = can('onboarding.manage')
+  // HR's Home is the HR dashboard (decided 11 Nov 2026); it includes onboarding and exits.
+  const hasDash = can('dashboard.hr')
+  const canOnboard = can('onboarding.manage') && !hasDash
   const onb = useQuery({ queryKey: ['onboarding', 'summary'], queryFn: onbApi.summary, enabled: canOnboard })
-  const canOffboard = can('offboarding.manage')
+  const canOffboard = can('offboarding.manage') && !hasDash
   const off = useQuery({ queryKey: ['exits', 'summary'], queryFn: offApi.summary, enabled: canOffboard })
   const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   if (!me) return null
@@ -109,10 +113,15 @@ export function HomePage() {
         </div>
       </Card>
 
+      {hasDash && <HrDashboard />}
+
+      {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           {can('me.attendance') && <TodayCard />}
           <LeaveCard />
+          <UnsentTimesheetsCard />
+          <LatestPayslipCard />
           <HomeTrainingCard />
           <HrRequestsCard />
           {canOnboard && (
@@ -217,7 +226,7 @@ export function HomePage() {
             </Card>
           )}
 
-          {!canUsers && !canAudit && (
+          {!canUsers && !canAudit && !hasDash && (
             <Card className="p-6">
               <h2 className="text-[17px] font-bold tracking-[-0.01em]">Keep your profile up to date</h2>
               <p className="mt-2 text-ink-2">

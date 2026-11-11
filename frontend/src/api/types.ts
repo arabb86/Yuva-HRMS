@@ -545,3 +545,21 @@ export type TrainingAssignment = {
 }
 export type TrainingStepProgress = TrainingStep & { done: boolean; done_at: string | null }
 export type TrainingDetail = TrainingAssignment & { description: string | null; steps: TrainingStepProgress[]; can_tick: boolean }
+
+/* Dashboard (Phase 10) */
+export type Count = { label: string; count: number }
+export type MonthPeople = { month: string; headcount: number; joined: number; left: number }
+export type MonthPay = { month: string; people: number; gross: string; deductions: string; net: string; employer_costs: string }
+export type HrDashboard = {
+  people: { active: number; left: number; joined_last_30_days: number; by_department: Count[]; by_type: Count[]; trend: MonthPeople[] } | null
+  attendance: { date: string; expected: number; checked_in: number; not_checked_in: number; late: number; on_leave: number; remote: number } | null
+  waiting: { leave: number | null; timesheets: number | null; attendance: number | null; onboarding: number | null; resignations: number | null }
+  onboarding: { invited: number; in_progress: number; submitted: number; returned: number; overdue: number } | null
+  exits: { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number } | null
+  training: { open: number; overdue: number; completed_last_30_days: number } | null
+  payroll: {
+    last_finalized: MonthPay | null
+    current: { month: string; status: 'not_started' | 'draft' | 'finalized'; people: number; blocking: number; warnings: number }
+    trend: MonthPay[]
+  } | null
+}

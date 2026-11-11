@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 9 (Training) complete, and roles reworked (11 Nov 2026): System Admin, HR Admin and Employee, with HR approving everything.**
+**Status: Phase 10 (Dashboards) complete.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and System Admin user management.
@@ -55,7 +55,13 @@ Internal Human Resource Management System for YUVA Intelli Solutions.
   System Admin until then). The System Admin can add custom roles such as CEO or CFO and choose what each
   can see and do. There is no Manager role and no reporting manager.
 
-Next: dashboards (Phase 10) and production readiness (Phase 11); see [`docs/DECISIONS.md`](docs/DECISIONS.md).
+- Phase 10: dashboards. HR's Home is the HR dashboard: what's waiting for them in each module, attendance
+  today, people (headcount, joiners and leavers, a 6-month headcount chart, departments and employment
+  types), onboarding and exits, training, and payroll (the month due, the last finalised month's totals
+  and a 6-month gross and net chart) for those with pay access. Employees' Home adds their latest payslip
+  and any timesheets not yet sent.
+
+Next: production readiness (Phase 11); see [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Layout
 

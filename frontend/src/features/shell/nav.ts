@@ -8,7 +8,6 @@ import {
   FileText,
   Home,
   IdCard,
-  LayoutDashboard,
   LogOut as Exit,
   ScrollText,
   ShieldCheck,
@@ -43,7 +42,6 @@ export const NAV: NavGroup[] = [
   {
     label: 'HR',
     items: [
-      { to: '/hr', label: 'HR dashboard', icon: LayoutDashboard, permission: 'dashboard.hr', phase: 10 },
       { to: '/hr/employees', label: 'Employees', icon: Users, permission: 'employees.read' },
       { to: '/hr/organisation', label: 'Organisation', icon: Building2, permission: 'settings.manage' },
       { to: '/hr/onboarding', label: 'Onboarding', icon: UserPlus, permission: 'onboarding.manage' },
