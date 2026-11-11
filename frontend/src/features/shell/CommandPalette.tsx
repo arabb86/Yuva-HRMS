@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { cx } from '@/lib/cx'
 import { applyTheme } from '@/lib/theme'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { NAV } from './nav'
+import { NAV_ITEMS } from './nav'
 
 type Command = { id: string; label: string; hint?: string; icon: LucideIcon; run: () => void; group: string }
 
@@ -30,18 +30,17 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const commands = useMemo<Command[]>(() => {
     const go = (to: string) => () => navigate(to)
-    const pages: Command[] = NAV.flatMap((g) =>
-      g.items
-        .filter((i) => !i.permission || can(i.permission))
-        .map((i) => ({
-          id: i.to,
-          label: i.label,
-          hint: i.phase !== undefined ? `Coming in phase ${i.phase}` : g.label,
-          icon: i.icon,
-          run: go(i.to),
-          group: 'Pages',
-        })),
-    )
+    const pages: Command[] = NAV_ITEMS
+      .filter((i) => !i.permission || can(i.permission))
+      .map((i) => ({
+        id: i.to,
+        // "Requests" alone is ambiguous here, so HR's pages carry their module: "Leave · Requests".
+        label: i.label === i.module || i.label.startsWith('My ') ? i.label : `${i.module} · ${i.label}`,
+        hint: i.phase !== undefined ? `Coming in phase ${i.phase}` : i.module,
+        icon: i.icon,
+        run: go(i.to),
+        group: 'Pages',
+      }))
     const actions: Command[] = [
       ...(can('users.write') ? [{ id: 'add-user', label: 'Add a user', icon: UserPlus, run: go('/admin/users?new=1'), group: 'Actions' }] : []),
       { id: 'pw', label: 'Change my password', icon: KeyRound, run: go('/change-password'), group: 'Actions' },

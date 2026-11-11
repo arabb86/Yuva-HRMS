@@ -7,7 +7,7 @@ import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
 import { Avatar, Button, Card, Skeleton, Tag } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { NAV, roleNames } from '@/features/shell/nav'
+import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
 import { actionLabel, timeAgo, todayLong } from '@/lib/format'
 import { cx } from '@/lib/cx'
 import { eventIcon } from '@/features/admin/auditMeta'
@@ -80,7 +80,7 @@ export function HomePage() {
   if (!me) return null
 
   const myRoles = me.role_names?.length ? me.role_names : roleNames(me.roles)
-  const coming = NAV.flatMap((g) => g.items)
+  const coming = NAV_ITEMS
     .filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
     .sort((a, b) => (a.phase ?? 0) - (b.phase ?? 0))
   const s = summary.data
