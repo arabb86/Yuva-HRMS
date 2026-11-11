@@ -12,6 +12,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // Docker on Windows/macOS doesn't pass file-change events into the container, so
+    // the dev server there checks for changes itself (VITE_POLL is set in docker-compose).
+    watch: process.env.VITE_POLL ? { usePolling: true, interval: 500 } : undefined,
     proxy: {
       '/api': { target: process.env.VITE_PROXY_TARGET ?? 'http://localhost:8000', changeOrigin: false },
     },
