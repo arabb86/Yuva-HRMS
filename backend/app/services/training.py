@@ -52,6 +52,7 @@ from app.services import employees as emp_service
 from app.services.attendance import org_today
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
+from app.services.staff import staff
 
 # Office files are zip containers; we accept them by extension once the zip is confirmed.
 _OFFICE = {
@@ -412,7 +413,7 @@ def assign(db: Session, p: TrainingProgram, data: AssignIn, actor: User, meta: R
     active = Employee.employment_status == EmploymentStatus.active
     targets: dict[uuid.UUID, tuple[Employee, AssignSource]] = {}
     if data.department_ids:
-        for e in db.scalars(select(Employee).where(active, Employee.department_id.in_(data.department_ids))).unique().all():
+        for e in db.scalars(select(Employee).where(active, staff(), Employee.department_id.in_(data.department_ids))).unique().all():
             targets[e.id] = (e, AssignSource.department)
     if data.employee_ids:
         people = db.scalars(select(Employee).where(Employee.id.in_(data.employee_ids))).unique().all()

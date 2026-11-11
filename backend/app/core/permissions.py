@@ -9,7 +9,8 @@ Roles (decided 11 Nov 2026):
 There is no Manager role. The System Admin can add custom roles (e.g. CEO, CFO) with any of these permissions.
 Requests from people who hold a module's "manage" permission (i.e. HR) are decided by one person the
 System Admin names; that person gets the derived permission APPROVE_HR (never stored on a role).
-"payroll.approve" is kept for a future approval step and granted to no role.
+A payroll approval step (a second person approving before finalising) isn't built; when it is, it gets its own
+permission. Until then HR (payroll.manage) finalises (11 Nov 2026).
 """
 
 from typing import Final
@@ -34,7 +35,6 @@ PERMISSIONS: Final[dict[str, str]] = {
     "training.manage": "Manage training programs and assignments",
     "payroll.read": "View payroll runs and salary data",
     "payroll.manage": "Configure and run payroll",
-    "payroll.approve": "Approve and finalize payroll runs",
     # Self-service
     "me.profile": "View and update own profile",
     "me.attendance": "Check in, check out and view own attendance",
@@ -48,7 +48,7 @@ PERMISSIONS: Final[dict[str, str]] = {
 APPROVE_HR: Final = "approvals.hr_requests"
 
 SELF_SERVICE: Final = {p for p in PERMISSIONS if p.startswith("me.")}
-PAYROLL: Final = {"payroll.read", "payroll.manage", "payroll.approve"}
+PAYROLL: Final = {"payroll.read", "payroll.manage"}
 
 ROLES: Final[dict[str, dict]] = {
     "super_admin": {

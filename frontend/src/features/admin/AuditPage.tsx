@@ -5,30 +5,51 @@ import { ScrollText, Search } from 'lucide-react'
 import * as adminApi from '@/api/admin'
 import { ApiError } from '@/api/client'
 import type { AuditEntry } from '@/api/types'
-import { Avatar, Banner, Button, Card, EmptyState, PageHeader, Segmented, Skeleton } from '@/components/ui'
+import { Avatar, Banner, Button, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui'
 import { ROLE_LABELS } from '@/features/shell/nav'
 import { actionLabel, dayLabel, formatDateTime, timeOfDay } from '@/lib/format'
 import { cx } from '@/lib/cx'
 import { eventIcon } from './auditMeta'
 
 const PAGE_SIZE = 50
-type Filter = '' | 'auth.login' | 'auth.password' | 'auth.account' | 'user.'
+/** Each area filters by the start of the action name. */
+const AREAS: { value: string; label: string }[] = [
+  { value: '', label: 'Everything' },
+  { value: 'auth.login', label: 'Sign-ins' },
+  { value: 'auth.password', label: 'Passwords' },
+  { value: 'auth.account', label: 'Lockouts' },
+  { value: 'user.', label: 'Users' },
+  { value: 'role.', label: 'Roles' },
+  { value: 'employee.', label: 'Employee records' },
+  { value: 'org.', label: 'Organisation' },
+  { value: 'onboarding.', label: 'Onboarding' },
+  { value: 'offboarding.', label: 'Offboarding' },
+  { value: 'attendance.', label: 'Attendance' },
+  { value: 'leave.', label: 'Leave' },
+  { value: 'timesheet.', label: 'Timesheets' },
+  { value: 'payroll.', label: 'Payroll' },
+  { value: 'training.', label: 'Training' },
+  { value: 'settings.', label: 'Settings' },
+]
 
 function describe(e: AuditEntry): string {
-  const d = e.details as Record<string, unknown>
+  const d = (e.details ?? {}) as Record<string, unknown>
   const names = (codes: unknown[]) => codes.map((c) => ROLE_LABELS[String(c)] ?? String(c)).join(', ')
   const parts: string[] = []
   if (typeof d.employee_id === 'string') parts.push(d.employee_id)
+  for (const k of ['title', 'name', 'step', 'month', 'date', 'cidr', 'file']) if (typeof d[k] === 'string') parts.push(d[k] as string)
   if (Array.isArray(d.roles)) parts.push(names(d.roles))
-  if (Array.isArray(d.before) && Array.isArray(d.after)) parts.push(`${names(d.before)} to ${names(d.after)}`)
+  // Role changes on a user list role codes; role edits list permissions, which are summarised, never printed.
+  if (e.action === 'user.roles.changed' && Array.isArray(d.before) && Array.isArray(d.after)) parts.push(`${names(d.before)} to ${names(d.after)}`)
+  if (e.action === 'role.updated' && Array.isArray(d.after)) parts.push(`${d.after.length} permissions`)
   if (typeof d.reason === 'string') parts.push(d.reason.replaceAll('_', ' '))
   if (d.first_login === true) parts.push('first sign-in')
-  if (typeof d.minutes === 'number') parts.push(`for ${d.minutes} minutes`)
-  return parts.join(', ')
+  if (typeof d.minutes === 'number') parts.push(`${Math.floor(d.minutes / 60)}h ${d.minutes % 60}m`)
+  return [...new Set(parts)].join(', ')
 }
 
 export function AuditPage() {
-  const [filter, setFilter] = useState<Filter>('')
+  const [filter, setFilter] = useState('')
   const [actor, setActor] = useState('')
   const [actorInput, setActorInput] = useState('')
   const [page, setPage] = useState(1)
@@ -49,22 +70,17 @@ export function AuditPage() {
 
   return (
     <>
-      <PageHeader title="Audit log" description="Sign-ins, password events and account changes, newest first. Entries can’t be edited or deleted. Times are in IST." />
+      <PageHeader title="Audit log" description="Everything done in YUVA HRMS, newest first: sign-ins, account changes and the work in every module. Entries can’t be edited or deleted. Times are in IST." />
 
       <Card>
         <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
-          <Segmented<Filter>
-            label="Filter by event type"
-            value={filter}
-            onChange={(v) => { setFilter(v); setPage(1) }}
-            options={[
-              { value: '', label: 'All events' },
-              { value: 'auth.login', label: 'Sign-ins' },
-              { value: 'auth.password', label: 'Passwords' },
-              { value: 'auth.account', label: 'Lockouts' },
-              { value: 'user.', label: 'User changes' },
-            ]}
-          />
+          <div className="flex items-center gap-2">
+            <label htmlFor="area" className="text-[13.5px] font-semibold text-ink-2">Area</label>
+            <select id="area" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1) }}
+              className="h-10 rounded-[10px] border border-line-2 bg-surface px-3 text-[14px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+              {AREAS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+            </select>
+          </div>
           <form className="relative lg:w-64" onSubmit={(e) => { e.preventDefault(); setPage(1); setActor(actorInput) }}>
             <label className="sr-only" htmlFor="actor">Done by (Employee ID)</label>
             <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />

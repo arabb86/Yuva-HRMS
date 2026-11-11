@@ -46,13 +46,13 @@ def test_who_sees_the_dashboard(client):
     d = client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()
 
     p = d["people"]
-    assert p["active"] == 4 and p["left"] == 1 and p["joined_last_30_days"] == 1
-    assert {c["label"]: c["count"] for c in p["by_department"]} == {"Engineering": 1, "No department": 3}
+    assert p["active"] == 3 and p["left"] == 1  # staff only: Arun (System Admin) isn't counted and p["joined_last_30_days"] == 1
+    assert {c["label"]: c["count"] for c in p["by_department"]} == {"Engineering": 1, "No department": 2}
     assert len(p["trend"]) == 6 and p["trend"][-1]["month"] == TODAY.replace(day=1).isoformat()
     last = next(m for m in p["trend"] if m["month"] == LAST.isoformat())
     sam_in_last = TODAY - timedelta(days=3) < TODAY.replace(day=1)
-    assert last["left"] == 1 and last["headcount"] == (4 if sam_in_last else 3)  # Omar has gone
-    assert p["trend"][-1]["headcount"] == 4
+    assert last["left"] == 1 and last["headcount"] == (3 if sam_in_last else 2)  # Omar has gone
+    assert p["trend"][-1]["headcount"] == 3
 
     assert d["attendance"]["date"] == TODAY.isoformat()
     assert d["waiting"] == {"leave": 0, "timesheets": 0, "attendance": 0, "onboarding": 0, "resignations": 0}
@@ -70,7 +70,7 @@ def test_custom_role_sees_only_its_parts(client):
     client.put(f"/api/v1/users/{_user_id(s['ids']['emp'])}/roles", headers=t, json={"roles": ["employee", "ceo"]})
     ceo = auth(login(client, _code(s["ids"]["emp"]))["access_token"])
     d = client.get("/api/v1/dashboard/hr", headers=ceo).json()
-    assert d["people"]["active"] == 4
+    assert d["people"]["active"] == 3
     assert d["payroll"] is None and d["attendance"] is None and d["training"] is None and d["onboarding"] is None
     assert d["waiting"] == {"leave": None, "timesheets": None, "attendance": None, "onboarding": None, "resignations": None}
 
@@ -121,3 +121,16 @@ def _code(emp_id):
 def _user_id(emp_id):
     with SessionLocal() as db:
         return str(db.get(Employee, emp_id).user.id)
+
+
+def test_system_admin_is_not_staff_unless_also_employee(client):
+    """HR's lists show staff only; a System Admin given the Employee role appears like anyone else."""
+    s = _setup(client)
+    names = lambda: {e["full_name"] for e in client.get("/api/v1/employees", headers=s["hr"]).json()["items"]}  # noqa: E731
+    assert "Arun Sen" not in names() and "Esha Nair" in names()
+    assert "Arun Sen" not in {r["employee"]["full_name"] for r in client.get(f"/api/v1/attendance/report?month={MONTH}", headers=s["hr"]).json()}
+    other = auth(login(client, make_user(["super_admin"], "Bina Das", "bina@example.com")[0])["access_token"])
+    r = client.put(f"/api/v1/users/{_user_id(s['ids']['admin'])}/roles", headers=other, json={"roles": ["super_admin", "employee"]})
+    assert r.status_code == 200
+    assert "Arun Sen" in names()
+    assert client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["people"]["active"] == 4

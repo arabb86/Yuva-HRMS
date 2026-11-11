@@ -11,7 +11,11 @@ import { EMPLOYMENT_TYPES } from '@/lib/labels'
 import { TypeDot, errText, num } from './shared'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#4b5563']
+/** Leave-type colours: a set validated for colour blindness (same order as the server's). New types take the next unused one. */
+const COLORS: { hex: string; name: string }[] = [
+  { hex: '#2a78d6', name: 'Blue' }, { hex: '#eb6834', name: 'Orange' }, { hex: '#1baf7a', name: 'Green' }, { hex: '#eda100', name: 'Yellow' },
+  { hex: '#e87ba4', name: 'Pink' }, { hex: '#008300', name: 'Dark green' }, { hex: '#6250d6', name: 'Violet' }, { hex: '#e34948', name: 'Red' },
+]
 
 export function describeType(t: LeaveType): string[] {
   const out: string[] = []
@@ -62,7 +66,7 @@ export function LeaveTypesSettings() {
         )}
       </Card>
       <LeaveYear />
-      {editing && <TypeDrawer value={editing} onClose={() => setEditing(null)} />}
+      {editing && <TypeDrawer value={editing} used={(q.data ?? []).map((t) => t.color)} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -110,9 +114,9 @@ type Draft = {
   limit_types: boolean; employment_types: string[]; is_active: boolean
 }
 
-function toDraft(t: LeaveType | null): Draft {
+function toDraft(t: LeaveType | null, used: string[] = []): Draft {
   return {
-    name: t?.name ?? '', code: t?.code ?? '', color: t?.color ?? COLORS[0], description: t?.description ?? '', is_paid: t?.is_paid ?? true,
+    name: t?.name ?? '', code: t?.code ?? '', color: t?.color ?? (COLORS.find((c) => !used.includes(c.hex)) ?? COLORS[used.length % COLORS.length]).hex, description: t?.description ?? '', is_paid: t?.is_paid ?? true,
     credit_method: t?.credit_method ?? 'yearly', annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
     carry_forward: t?.carry_forward ?? 'none', carry_forward_cap: t?.carry_forward_cap ? num(t.carry_forward_cap) : '',
     allow_half_day: t?.allow_half_day ?? true, count_non_working_days: t?.count_non_working_days ?? false, allow_negative: t?.allow_negative ?? false,
@@ -153,11 +157,11 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-function TypeDrawer({ value, onClose }: { value: LeaveType | 'new'; onClose: () => void }) {
+function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: string[]; onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
   const isNew = value === 'new'
-  const [d, setD] = useState<Draft>(toDraft(isNew ? null : value))
+  const [d, setD] = useState<Draft>(toDraft(isNew ? null : value, used))
   const [error, setError] = useState<string | null>(null)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
   const m = useMutation({
@@ -200,8 +204,8 @@ function TypeDrawer({ value, onClose }: { value: LeaveType | 'new'; onClose: () 
             <p className="mb-1.5 text-[13.5px] font-semibold">Colour</p>
             <div className="flex flex-wrap gap-2">
               {COLORS.map((c) => (
-                <button key={c} type="button" aria-label={`Colour ${c}`} aria-pressed={d.color === c} onClick={() => set('color', c)}
-                  className={cx('size-8 rounded-full ring-offset-2 ring-offset-surface', d.color === c && 'ring-2 ring-ink')} style={{ background: c }} />
+                <button key={c.hex} type="button" aria-label={c.name} title={c.name} aria-pressed={d.color === c.hex} onClick={() => set('color', c.hex)}
+                  className={cx('size-8 rounded-full ring-offset-2 ring-offset-surface', d.color === c.hex && 'ring-2 ring-ink')} style={{ background: c.hex }} />
               ))}
             </div>
           </div>

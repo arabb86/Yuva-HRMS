@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
-  Settings2, UserPlus, X,
+  UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -55,15 +55,12 @@ export function OnboardingListPage() {
       <PageHeader
         title="Onboarding"
         description="New hires fill in their details and documents; you check them and switch on full access."
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => set('view', view === 'settings' ? '' : 'settings')}>
-              {view === 'settings' ? <><ClipboardCheck aria-hidden className="size-[18px]" /> People</> : <><Settings2 aria-hidden className="size-[18px]" /> Settings</>}
-            </Button>
-            <Button onClick={() => setAdding(true)}><UserPlus aria-hidden className="size-[18px]" /> Add new hire</Button>
-          </>
-        }
+        actions={<Button onClick={() => setAdding(true)}><UserPlus aria-hidden className="size-[18px]" /> Add new hire</Button>}
       />
+      <div className="mb-5">
+        <Segmented label="View" value={view} onChange={(v) => set('view', v === 'people' ? '' : v)}
+          options={[{ value: 'people', label: 'New joiners' }, { value: 'settings', label: 'Settings' }]} />
+      </div>
 
       {view === 'settings' ? <OnboardingSettings /> : (
         <Card>

@@ -304,7 +304,7 @@ def test_documents_adjustments_reports(client):
     assert client.get(f"/api/v1/leave/employees/{s['ids']['solo']}", headers=s["other"]).status_code == 404
 
     rows = client.get("/api/v1/leave/report", headers=s["hr"]).json()
-    assert len(rows) == 6
+    assert len(rows) == 5  # staff only: the System Admin isn't listed
     csv = client.get("/api/v1/leave/report.csv", headers=s["hr"])
     assert csv.text.startswith("Employee ID,Name") and "Sick Leave" in csv.text
 

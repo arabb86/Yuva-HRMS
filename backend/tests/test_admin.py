@@ -93,7 +93,7 @@ def test_permission_denials(client):
     with SessionLocal() as db:
         from app.models import Role
         for role in db.scalars(select(Role)).all():
-            payroll = {p.code for p in role.permissions} & {"payroll.read", "payroll.manage", "payroll.approve"}
+            payroll = {p.code for p in role.permissions} & {"payroll.read", "payroll.manage"}
             assert payroll == ({"payroll.read", "payroll.manage"} if role.code == "hr_admin" else set())
         assert db.scalar(select(Role).where(Role.code == "manager")) is None
 

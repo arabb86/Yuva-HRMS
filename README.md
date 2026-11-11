@@ -2,7 +2,7 @@
 
 Internal Human Resource Management System for YUVA Intelli Solutions.
 
-**Status: Phase 10 (Dashboards) complete.**
+**Status: Phase 10 (Dashboards) complete; UI review fixes and YUVA brand look in progress.**
 
 - Phase 1: sign-in, first-login password change, password reset, roles and permissions, the audit log,
   SMTP email, and System Admin user management.

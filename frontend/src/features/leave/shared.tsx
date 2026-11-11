@@ -115,7 +115,8 @@ export function RequestList({ items, showPerson, emptyText, mine = false }: { it
             <li key={r.id} className="rounded-xl border border-line p-4">
               <div className="flex flex-wrap items-start gap-3">
                 {showPerson && <Avatar name={r.employee.full_name} seed={r.employee.employee_id} />}
-                <div className="min-w-0 flex-1">
+                {/* Wide enough that on a phone the buttons drop below instead of squeezing the text. */}
+                <div className="min-w-[min(100%,15rem)] flex-1">
                   <p className="flex flex-wrap items-center gap-2 font-semibold">
                     {showPerson && <>{r.employee.full_name} <span className="tabular text-[13px] font-normal text-ink-3">{r.employee.employee_id}</span></>}
                     <span className="inline-flex items-center gap-1.5"><TypeDot color={r.leave_type.color} />{r.leave_type.name}</span>

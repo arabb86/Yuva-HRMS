@@ -40,6 +40,9 @@ the code does not assume an answer.
 | HR dashboard (11 Nov 2026) | HR's Home is the HR dashboard; there is no separate page. Payroll part: last finalised month (people paid, gross, deductions, net, employer cost), the status of the month due (not started / in progress / finalised, with problems to fix) and gross and net for the last 6 months, shown only with pay access |
 | Employee Home (11 Nov 2026) | Adds the latest payslip (month and net pay) and how many past days' timesheets haven't been sent |
 | Menu (11 Nov 2026) | One entry per module (Employees, Onboarding, Offboarding, Attendance, Leave, Timesheets, Payroll, Training, HR's requests, Administration), each holding its pages, with the person's own page first (Leave: My leave, Requests, Calendar, Balances, Leave policy). Resting the mouse on a module opens it; a click or the keyboard also opens it. The module you're in stays open. Each person sees only the pages they may use; a module with just one (an employee's My leave) is a plain link |
+| Look (11 Nov 2026) | YUVA's own brand from yuva-ai.com: YUVA Indigo #454E87 is the signature colour (buttons, current page, links); YUVA Orange #FF9E01 is a light accent (logo, today's date, the current-page marker, charts), never under white text. White and light-grey workspace, as the leading HR platforms use. Waiting and late are yellow-gold so they aren't confused with the orange. Headings in Outfit, text in Inter, as on the website. Light and dark mode; every pair checked for contrast and colour blindness |
+| Dates (11 Nov 2026) | Every date shows as "11 Nov 2026" and every month as "October 2026", picked from YUVA's own calendar (the browser's differs per computer). Weeks start on Monday |
+| Who appears in HR's lists (11 Nov 2026) | Staff only: people whose account has self-service (the Employee role, or a role that includes it). The System Admin is left out of the directory, attendance, leave, timesheets, payroll, training and the dashboard unless also given the Employee role |
 | Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
 | Leave | One approval level; HR approves (11 Nov 2026) |
 | Payroll | Monthly; everything configurable |
@@ -156,5 +159,5 @@ the code does not assume an answer.
 | Salary component structure and proportions (the example is only a starting point) | Before the first payroll |
 | What the trainings contain (HR adds them in the app when decided) | Any time |
 | Training reminders before the due date (today: one email on assignment, overdue shown in the app) | Any time |
-| The System Admin's own record: if they're also a member of staff, another System Admin gives their account the Employee role too (for their own leave, attendance and payslips). Otherwise the System Admin account still has an employee record and shows up in HR's lists | Before go-live |
+| The System Admin's own record: if they're also a member of staff, another System Admin gives their account the Employee role too (for their own leave, attendance and payslips); until then they're left out of HR's lists | Before go-live |
 | Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |

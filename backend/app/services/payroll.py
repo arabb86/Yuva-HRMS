@@ -65,6 +65,7 @@ from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
 from app.services.payroll_calc import Comp, basis_text, calculate
+from app.services.staff import staff
 
 ZERO = Decimal(0)
 
@@ -262,7 +263,7 @@ def salary_on(db: Session, emp_id: uuid.UUID, d: date) -> EmployeeSalary | None:
 def list_salaries(db: Session) -> list[SalaryRow]:
     today = att.org_today()
     comps = db.scalars(select(SalaryComponent).order_by(SalaryComponent.position)).all()
-    people = db.scalars(select(Employee).where(Employee.employment_status == EmploymentStatus.active)
+    people = db.scalars(select(Employee).where(Employee.employment_status == EmploymentStatus.active, staff())
                         .order_by(Employee.full_name)).unique().all()
     rows = []
     for p in people:
@@ -425,6 +426,7 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
 
 def _people_for(db: Session, start: date, end: date) -> tuple[list[Employee], list[Employee]]:
     people = db.scalars(select(Employee).where(
+        staff(),
         or_(Employee.date_of_joining.is_(None), Employee.date_of_joining <= end),
         or_(Employee.date_of_exit.is_(None), Employee.date_of_exit >= start),
         or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= start),

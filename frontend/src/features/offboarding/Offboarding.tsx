@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, CalendarClock, CheckCircle2, CircleCheck, CircleDashed, ClipboardList, DoorOpen, MoreHorizontal, Pencil, Plus, Power, PowerOff,
-  Search, Settings2, Undo2, UserMinus, XCircle,
+  Search, Undo2, UserMinus, XCircle,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -10,7 +10,7 @@ import * as empApi from '@/api/employees'
 import * as offApi from '@/api/offboarding'
 import { ApiError } from '@/api/client'
 import type { EmployeeDetail, ExitCase, ExitChecklistItem, ExitListItem, ExitTemplateItem, ExitType } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NoAccess, NotFound } from '@/features/shell/StatusPages'
@@ -87,15 +87,12 @@ export function OffboardingListPage() {
       <PageHeader
         title="Offboarding"
         description="Resignations and exits, the leaving checklist, and switching off access after the last day."
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => set('view', view === 'settings' ? '' : 'settings')}>
-              {view === 'settings' ? <><ClipboardList aria-hidden className="size-[18px]" /> People</> : <><Settings2 aria-hidden className="size-[18px]" /> Checklist</>}
-            </Button>
-            <Button onClick={() => setStarting(true)}><UserMinus aria-hidden className="size-[18px]" /> Start an exit</Button>
-          </>
-        }
+        actions={<Button onClick={() => setStarting(true)}><UserMinus aria-hidden className="size-[18px]" /> Start an exit</Button>}
       />
+      <div className="mb-5">
+        <Segmented label="View" value={view} onChange={(v) => set('view', v === 'people' ? '' : v)}
+          options={[{ value: 'people', label: 'People leaving' }, { value: 'settings', label: 'Exit checklist' }]} />
+      </div>
 
       {view === 'settings' ? <TemplateSettings /> : (
         <Card>
@@ -532,43 +529,42 @@ export function Checklist({ c }: { c: ExitCase }) {
 
 /* ---------------------------------------------------------------- on a profile */
 
-/** The exit card on a profile: HR sees status and a link, the employee resigns or follows theirs. */
-export function ExitPanel({ emp }: { emp: EmployeeDetail }) {
+/** Exit actions for a profile's Actions menu: the employee resigns, HR starts an exit. */
+export function useExitActions(emp: EmployeeDetail): { items: MenuItem[]; dialogs: ReactNode } {
   const rel = emp.viewer.relation
   const { can } = useAuth()
   const q = useQuery({ queryKey: ['exit', 'employee', emp.id], queryFn: () => offApi.forEmployee(emp.id) })
   const [starting, setStarting] = useState(false)
   const [resigning, setResigning] = useState(false)
   const navigate = useNavigate()
+  const c = q.data
+  const ready = !q.isPending && !q.isError
+  const items: MenuItem[] = []
+  if (ready && (!c || c.status === 'completed') && emp.employment_status === 'active' && rel === 'self') items.push({ label: 'Submit resignation', icon: DoorOpen, onSelect: () => setResigning(true) })
+  if (ready && !c && emp.employment_status === 'active' && rel === 'hr' && can('offboarding.manage')) items.push({ label: 'Start an exit', icon: UserMinus, onSelect: () => setStarting(true) })
+  const dialogs = (
+    <>
+      {resigning && <ResignDialog onClose={() => setResigning(false)} />}
+      {rel === 'hr' && <StartExitDrawer open={starting} employee={emp} onClose={() => setStarting(false)} onStarted={(x) => { setStarting(false); navigate(`/hr/offboarding/${x.id}`) }} />}
+    </>
+  )
+  return { items, dialogs }
+}
+
+/** The exit card on a profile: HR sees status and a link, the employee follows their own exit. */
+export function ExitPanel({ emp }: { emp: EmployeeDetail }) {
+  const rel = emp.viewer.relation
+  const q = useQuery({ queryKey: ['exit', 'employee', emp.id], queryFn: () => offApi.forEmployee(emp.id) })
   if (q.isPending || q.isError) return null
   const c = q.data
 
   if (rel === 'self') {
-    if (!c || c.status === 'completed') {
-      if (emp.employment_status !== 'active') return null
-      return (
-        <>
-          <div className="flex justify-end">
-            <Button variant="ghost" size="sm" onClick={() => setResigning(true)}><DoorOpen aria-hidden className="size-4" /> Submit resignation</Button>
-          </div>
-          {resigning && <ResignDialog onClose={() => setResigning(false)} />}
-        </>
-      )
-    }
+    // Resigning is offered in the profile's Actions menu (useExitActions).
+    if (!c || c.status === 'completed') return null
     return <MyExitCard c={c} />
   }
 
-  if (!c) {
-    if (rel !== 'hr' || emp.employment_status !== 'active' || !can('offboarding.manage')) return null
-    return (
-      <>
-        <div className="flex justify-end">
-          <Button variant="ghost" size="sm" onClick={() => setStarting(true)}><UserMinus aria-hidden className="size-4" /> Start an exit</Button>
-        </div>
-        <StartExitDrawer open={starting} employee={emp} onClose={() => setStarting(false)} onStarted={(x) => { setStarting(false); navigate(`/hr/offboarding/${x.id}`) }} />
-      </>
-    )
-  }
+  if (!c) return null // starting an exit is in the profile's Actions menu
 
   const first = emp.full_name.split(' ')[0]
   if (rel === 'hr') {

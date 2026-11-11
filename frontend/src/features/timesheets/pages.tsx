@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Download, FolderKanban, MoreHorizontal, Pencil, Plus, Power, PowerOff, Settings2 } from 'lucide-react'
+import { ArrowLeft, Download, FolderKanban, MoreHorizontal, Pencil, Plus, Power, PowerOff } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import * as tsApi from '@/api/timesheets'
 import { ApiError, downloadFile } from '@/api/client'
 import type { Project, TaskCategory, Timesheet } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, EmptyState, Menu, PageHeader, Segmented, Skeleton, Tag, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, EmptyState, Figure, Menu, PageHeader, Segmented, Skeleton, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { MonthNav, localDate, thisMonth } from '@/features/attendance/shared'
 import { NotFound } from '@/features/shell/StatusPages'
@@ -93,12 +93,12 @@ function Report({ base }: { base: string }) {
                 {r.by_person.map((p) => (
                   <tr key={p.employee.id} onClick={() => navigate(`${base}/${p.employee.id}?month=${month}`)} className="cursor-pointer border-t border-line hover:bg-surface-2/60">
                     <td className="px-5 py-3"><span className="block font-semibold">{p.employee.full_name}</span><span className="tabular block text-[12.5px] text-ink-3">{p.employee.employee_id}</span></td>
-                    <td className="tabular px-3 py-3 text-right font-semibold">{hm(p.logged_minutes)}</td>
-                    <td className="tabular px-3 py-3 text-right">{hm(p.approved_minutes)}</td>
-                    <td className="tabular px-3 py-3 text-right">{hm(p.office_minutes)}</td>
-                    <td className="tabular px-3 py-3 text-right">{p.submitted_days}</td>
-                    <td className={cx('tabular px-3 py-3 text-right', p.missing_days > 0 && 'font-semibold text-attention')}>{p.missing_days}</td>
-                    <td className={cx('tabular px-3 py-3 text-right', p.flagged_days > 0 && 'font-semibold text-attention')}>{p.flagged_days}</td>
+                    <td className="tabular px-3 py-3 text-right font-semibold"><Figure value={p.logged_minutes}>{hm(p.logged_minutes)}</Figure></td>
+                    <td className="tabular px-3 py-3 text-right"><Figure value={p.approved_minutes}>{hm(p.approved_minutes)}</Figure></td>
+                    <td className="tabular px-3 py-3 text-right"><Figure value={p.office_minutes}>{hm(p.office_minutes)}</Figure></td>
+                    <td className="tabular px-3 py-3 text-right"><Figure value={p.submitted_days} /></td>
+                    <td className={cx('tabular px-3 py-3 text-right', p.missing_days > 0 && 'font-semibold text-attention')}><Figure value={p.missing_days} /></td>
+                    <td className={cx('tabular px-3 py-3 text-right', p.flagged_days > 0 && 'font-semibold text-attention')}><Figure value={p.flagged_days} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -139,8 +139,7 @@ export function HrTimesheetsPage() {
   const s = useQuery({ queryKey: ['timesheets', 'summary'], queryFn: () => tsApi.summary() })
   return (
     <>
-      <PageHeader title="Timesheets" description="Everyone’s timesheets, where time goes by project, and the projects and categories people log against."
-        actions={tab !== 'setup' && <Button variant="secondary" onClick={() => setTab('setup')}><Settings2 aria-hidden className="size-[18px]" /> Projects and categories</Button>} />
+      <PageHeader title="Timesheets" description="Everyone’s timesheets, where time goes by project, and the projects and categories people log against." />
       <div className="mb-5">
         <Segmented label="View" value={tab} onChange={setTab} options={[
           { value: 'review', label: 'Review', count: s.data?.pending }, { value: 'report', label: 'Report' }, { value: 'setup', label: 'Projects and categories' },

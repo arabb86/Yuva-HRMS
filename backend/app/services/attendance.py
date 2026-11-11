@@ -72,6 +72,7 @@ from app.services import approvals, audit
 from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
+from app.services.staff import staff
 
 REMOTE = (RequestKind.work_from_home, RequestKind.on_duty)
 KIND_LABELS = {RequestKind.correction: "Correction", RequestKind.work_from_home: "Work from home", RequestKind.on_duty: "On duty"}
@@ -274,7 +275,7 @@ def left_early_enabled(db: Session) -> bool:
 
 
 def _shift_out(db: Session, s: Shift) -> ShiftOut:
-    q = select(func.count(Employee.id)).where(Employee.employment_status == EmploymentStatus.active)
+    q = select(func.count(Employee.id)).where(Employee.employment_status == EmploymentStatus.active, staff())
     people = db.scalar(q.where(or_(Employee.shift_id == s.id, Employee.shift_id.is_(None)) if s.is_default
                                else Employee.shift_id == s.id)) or 0
     return ShiftOut(
@@ -576,6 +577,7 @@ def month_for(db: Session, viewer: User, emp: Employee, rel: str, month: str | N
 
 def _people(db: Session, start: date, end: date) -> list[Employee]:
     stmt = select(Employee).where(
+        staff(),
         or_(Employee.date_of_joining.is_(None), Employee.date_of_joining <= end),
         or_(Employee.employment_status == EmploymentStatus.active,
             and_(Employee.date_of_exit.is_not(None), Employee.date_of_exit >= start)),

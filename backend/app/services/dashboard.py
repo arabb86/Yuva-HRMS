@@ -38,6 +38,7 @@ from app.services import offboarding as off_service
 from app.services import onboarding as onb_service
 from app.services import payroll as pay_service
 from app.services import timesheets as ts_service
+from app.services.staff import staff
 
 TYPES = {"full_time": "Full-time", "intern": "Intern", "contract": "Contract", "consultant": "Consultant"}
 
@@ -55,7 +56,7 @@ def _month_end(first: date) -> date:
 
 
 def people(db: Session, today: date) -> People:
-    emps = db.scalars(select(Employee)).unique().all()
+    emps = db.scalars(select(Employee).where(staff())).unique().all()
     active = [e for e in emps if e.employment_status == EmploymentStatus.active]
     depts = {d.id: d.name for d in db.scalars(select(Department)).all()}
     by_dept: dict[str, int] = {}

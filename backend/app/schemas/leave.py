@@ -26,7 +26,7 @@ def _halves(v: Decimal | None) -> Decimal | None:
 class LeaveTypeIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     code: str = Field(min_length=1, max_length=10)
-    color: str = "#2563eb"
+    color: str | None = None  # empty: a new type gets the next unused colour; an edit keeps its colour
     description: str | None = Field(default=None, max_length=300)
     is_paid: bool = True
     credit_method: CreditMethod
@@ -54,7 +54,9 @@ class LeaveTypeIn(BaseModel):
 
     @field_validator("color")
     @classmethod
-    def clean_color(cls, v: str) -> str:
+    def clean_color(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
             raise ValueError("Use a colour like #2563eb.")
         return v.lower()

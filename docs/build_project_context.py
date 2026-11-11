@@ -206,7 +206,8 @@ story += confirmed("Decided 11 November 2026. Three built-in roles; there is no 
 story += table(["Role", "Responsibilities"], [
     ["System Admin", "Administration only: user accounts, roles (including custom roles) and the audit log. No access to "
                      "employee records, onboarding, offboarding, attendance, leave, timesheets, payroll or training. Chooses "
-                     "who approves HR’s own requests, and approves them until someone else is chosen."],
+                     "who approves HR’s own requests, and approves them until someone else is chosen. Not counted in HR’s "
+                     "lists (directory, attendance, leave, payroll, training) unless also given the Employee role."],
     ["HR Admin", "Everything to do with employees and their work: records, organisation setup, onboarding, offboarding, "
                  "attendance, leave, timesheets, payroll and training. Approves everyone’s leave, timesheets and attendance "
                  "requests, except their own."],
@@ -541,7 +542,9 @@ story += table(["Date", "Change"], [
               "managers removed; HR approves all requests and HR’s own go to a chosen person. Offboarding added to the modules; "
               "timesheets daily only; payroll approval step removed; roadmap renumbered to the phases as built and marked with "
               "progress; decision register and open items updated. Later the same day: Phase 10 dashboards (HR’s Home is the "
-              "HR dashboard; payroll overview; employee Home additions)."],
+              "HR dashboard; payroll overview; employee Home additions). Then a UI review: a menu of modules with their pages, "
+              "YUVA’s own look from yuva-ai.com (Indigo #454E87 with an orange accent, Outfit and Inter fonts), one date "
+              "picker showing dates as “11 Nov 2026”, and the System Admin left out of HR’s lists unless also an employee."],
 ], [0.2, 0.8])
 story += [Spacer(1, 6), P("End of project context. This is a living baseline: update it, with docs/DECISIONS.md, whenever YUVA "
                           "Intelli Solutions approves new rules, workflows, architecture decisions or scope changes.", small)]

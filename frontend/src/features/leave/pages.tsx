@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CalendarDays, Download, Plus, Search, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Download, Plus, Search } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import * as leaveApi from '@/api/leave'
@@ -156,8 +156,7 @@ export function HrLeavePage() {
   const s = useQuery({ queryKey: ['leave', 'summary'], queryFn: () => leaveApi.summary() })
   return (
     <>
-      <PageHeader title="Leave" description="Requests from everyone, who’s away, balances, and your leave policy."
-        actions={tab !== 'types' && <Button variant="secondary" onClick={() => setTab('types')}><SlidersHorizontal aria-hidden className="size-[18px]" /> Leave policy</Button>} />
+      <PageHeader title="Leave" description="Requests from everyone, who’s away, balances, and your leave policy." />
       {tab !== 'types' && (
         <div className="mb-5 grid grid-cols-2 gap-3 sm:max-w-md">
           {([['Waiting for a decision', s.data?.pending], ['On leave today', s.data?.on_leave_today]] as const).map(([l, v]) => (

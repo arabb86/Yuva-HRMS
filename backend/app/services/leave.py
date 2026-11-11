@@ -66,6 +66,7 @@ from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
+from app.services.staff import staff
 
 ZERO = Decimal("0")
 OPEN = (LeaveStatus.pending, LeaveStatus.approved)
@@ -179,8 +180,19 @@ def _plain(v):
     return v
 
 
+# Leave-type colours: a categorical set validated for colour blindness; each new type takes the next unused one.
+TYPE_COLORS = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")
+
+
+def _next_color(db: Session) -> str:
+    used = set(db.scalars(select(LeaveType.color)).all())
+    return next((c for c in TYPE_COLORS if c not in used), TYPE_COLORS[len(used) % len(TYPE_COLORS)])
+
+
 def create_type(db: Session, data: LeaveTypeIn, actor: User, meta: RequestMeta) -> LeaveTypeOut:
     _check_unique(db, data)
+    if data.color is None:
+        data = data.model_copy(update={"color": _next_color(db)})
     lt = LeaveType(position=(db.scalar(select(func.max(LeaveType.position))) or 0) + 1)
     for f in _POLICY_FIELDS:
         setattr(lt, f, getattr(data, f) if f != "employment_types" else _plain(data.employment_types))
@@ -201,6 +213,8 @@ def update_type(db: Session, type_id: uuid.UUID, data: LeaveTypePatch, actor: Us
     changes = {}
     for f in (*_POLICY_FIELDS, "is_active"):
         new = getattr(data, f)
+        if f == "color" and new is None:
+            continue
         new = _plain(new) if f == "employment_types" else new
         if _plain(getattr(lt, f)) != _plain(new):
             changes[f] = [_plain(getattr(lt, f)), _plain(new)]
@@ -321,7 +335,7 @@ def credit_everyone(db: Session, today: date | None = None) -> int:
     types = db.scalars(select(LeaveType).where(LeaveType.is_active.is_(True))).all()
     if not types:
         return 0
-    people = db.scalars(select(Employee).where(or_(Employee.employment_status == EmploymentStatus.active,
+    people = db.scalars(select(Employee).where(staff(), or_(Employee.employment_status == EmploymentStatus.active,
                                                    Employee.date_of_exit >= today - timedelta(days=400)))).unique().all()
     for emp in people:
         ensure_credits(db, emp, today, types)
@@ -719,7 +733,7 @@ def queue(db: Session, viewer: User, status: str | None, q: str | None, hr_only:
 def calendar(db: Session, viewer: User, month: str | None) -> list[CalendarRow]:
     start, end = att.parse_month(month)
     people_stmt = select(Employee).where(
-        or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= start))
+        staff(), or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= start))
     people = list(db.scalars(people_stmt.order_by(Employee.full_name)).unique().all())
     ids = [p.id for p in people]
     leaves: dict = {i: [] for i in ids}
@@ -750,7 +764,7 @@ def report(db: Session, viewer: User, year: int | None) -> tuple[int, list[Repor
     y = year if year is not None else year_of(att.org_today(), sm)
     ystart, _ = year_range(y, sm)
     people = db.scalars(select(Employee).where(
-        or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= ystart))
+        staff(), or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= ystart))
         .order_by(Employee.full_name)).unique().all()
     rows = []
     for p in people:

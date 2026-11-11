@@ -377,7 +377,7 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
         {items.map((r) => (
           <li key={r.id} className="rounded-xl border border-line p-4">
             <div className="flex flex-wrap items-start gap-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[min(100%,15rem)] flex-1">
                 <p className="flex flex-wrap items-center gap-2 font-semibold">
                   {r.employee.full_name} <span className="tabular text-[13px] font-normal text-ink-3">{r.employee.employee_id}</span>
                   <Tag>{KIND[r.kind]}</Tag>

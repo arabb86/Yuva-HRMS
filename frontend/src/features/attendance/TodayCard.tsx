@@ -95,7 +95,7 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
         ) : (
           <>
             <WifiOff aria-hidden className="size-4 text-attention" />
-            <span className="min-w-0 flex-1">
+            <span className="min-w-[min(100%,13rem)] flex-1">
               <span className="font-semibold">Not on the office network</span>
               <span className="tabular text-ink-2"> · {t.network.ip ?? 'unknown address'}</span>. Check-in works only from the office.
             </span>

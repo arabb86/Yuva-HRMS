@@ -83,7 +83,7 @@ export function EmployeesPage() {
     <>
       <PageHeader
         title="Employees"
-        description="Everyone at YUVA Intelli Solutions: their role, team and reporting line."
+        description="Everyone at YUVA Intelli Solutions: their job, department and where they work."
         actions={canWrite && <Button onClick={() => setCreating(true)}><UserPlus aria-hidden className="size-[18px]" /> Add employee</Button>}
       />
 

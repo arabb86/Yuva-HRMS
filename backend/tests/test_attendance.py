@@ -305,7 +305,7 @@ def test_shifts_holidays_networks_and_report(client):
     # Monthly report: HR sees everyone; CSV downloads.
     _put_day(s["ids"]["emp"], date(2026, 10, 5), "08:00", "17:00")
     rows = client.get("/api/v1/attendance/report?month=2026-10", headers=s["hr"]).json()
-    assert len(rows) == 6
+    assert len(rows) == 5  # staff only: the System Admin isn't listed
     assert client.get("/api/v1/attendance/report?month=2026-10", headers=s["admin"]).status_code == 403
     csv = client.get("/api/v1/attendance/report.csv?month=2026-10", headers=s["hr"])
     assert csv.headers["content-type"].startswith("text/csv") and "attendance-2026-10.csv" in csv.headers["content-disposition"]

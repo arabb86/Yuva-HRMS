@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Briefcase, ClipboardCheck, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Landmark, Mail, MapPin, Pencil, Phone, Plus,
+  Briefcase, ChevronDown, ClipboardCheck, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Landmark, Mail, MapPin, Pencil, Phone, Plus,
   ShieldAlert, Trash2, Upload, UserRound,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -10,8 +10,8 @@ import * as empApi from '@/api/employees'
 import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
-import { ExitPanel } from '@/features/offboarding/Offboarding'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
+import { ExitPanel, useExitActions } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
@@ -40,6 +40,9 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
   const [tab, setTab] = useState<Tab>('overview')
   const [editing, setEditing] = useState<Section | null>(null)
   const isSelf = v.relation === 'self'
+  const onb = useOnboardingAction(emp)
+  const exit = useExitActions(emp)
+  const actions = [...onb.items, ...exit.items]
   const tabs: { value: Tab; label: string }[] = [{ value: 'overview', label: 'Overview' }]
   if (v.can_view_documents) tabs.push({ value: 'documents', label: 'Documents' })
   if (v.can_view_history) tabs.push({ value: 'history', label: 'Change history' })
@@ -66,9 +69,16 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
               {emp.location && <span className="flex items-center gap-1.5"><MapPin aria-hidden className="size-4 text-ink-3" />{emp.location.name}</span>}
             </div>
           </div>
-          <div className="rounded-xl bg-surface-2 px-5 py-3 sm:text-right">
-            <p className="text-[12.5px] font-semibold text-ink-3">Employee ID</p>
-            <p className="tabular text-[22px] font-bold tracking-[0.05em]">{emp.employee_id}</p>
+          <div className="flex items-center gap-3 sm:flex-col sm:items-end">
+            <div className="rounded-xl bg-surface-2 px-5 py-3 sm:text-right">
+              <p className="text-[12.5px] font-semibold text-ink-3">Employee ID</p>
+              <p className="tabular text-[22px] font-bold tracking-[0.05em]">{emp.employee_id}</p>
+            </div>
+            {actions.length > 0 && (
+              <Menu label="Actions" items={actions} trigger={(props) => (
+                <Button {...props} variant="secondary" size="sm">Actions <ChevronDown aria-hidden className="size-4" /></Button>
+              )} />
+            )}
           </div>
         </div>
         {tabs.length > 1 && (
@@ -86,6 +96,8 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
       {tab === 'history' && <HistoryTab emp={emp} />}
 
       <EditDrawer emp={emp} section={editing} onClose={() => setEditing(null)} />
+      {onb.dialogs}
+      {exit.dialogs}
     </div>
   )
 }
@@ -613,7 +625,8 @@ function HistoryTab({ emp }: { emp: EmployeeDetail }) {
 
 /* ---------------------------------------------------------------- onboarding (HR) */
 
-function OnboardingStrip({ emp }: { emp: EmployeeDetail }) {
+/** HR's "Ask to complete onboarding" for the profile's Actions menu. */
+function useOnboardingAction(emp: EmployeeDetail): { items: MenuItem[]; dialogs: ReactNode } {
   const qc = useQueryClient()
   const toast = useToast()
   const [asking, setAsking] = useState(false)
@@ -629,34 +642,35 @@ function OnboardingStrip({ emp }: { emp: EmployeeDetail }) {
     },
     onError: (e) => toast('bad', e instanceof ApiError ? e.message : 'That didn’t work.'),
   })
+  const show = emp.viewer.relation === 'hr' && emp.onboarding_status === 'active' && emp.viewer.can_manage_onboarding
+    && emp.employment_status === 'active' && emp.has_login
+  const items: MenuItem[] = show ? [{ label: 'Ask to complete onboarding', icon: ClipboardCheck, onSelect: () => setAsking(true) }] : []
+  const dialogs = (
+    <Dialog open={asking} onClose={() => setAsking(false)} title="Ask to complete onboarding?"
+      description={`${emp.full_name} gets an email, and until HR verifies their details again they can only use the onboarding screens.`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); flag.mutate() }}>
+        <TextField label="Note for them (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please add your bank details" />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>
+          <Button type="submit" busy={flag.isPending}>Send request</Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+  return { items, dialogs }
+}
+
+/** Onboarding status on a profile while it isn't finished (HR only). */
+function OnboardingStrip({ emp }: { emp: EmployeeDetail }) {
   const status = ONBOARDING_STATUS[emp.onboarding_status]
-  if (emp.onboarding_status !== 'active') {
-    return (
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-3.5">
-        <ClipboardCheck aria-hidden className="size-5 text-brand-ink" />
-        <p className="flex-1 font-medium">Onboarding: <span className="font-bold">{status.label}</span></p>
-        {emp.viewer.can_manage_onboarding && (
-          <Link to={`/hr/onboarding/${emp.id}`}><Button size="sm" variant="secondary">Open onboarding</Button></Link>
-        )}
-      </div>
-    )
-  }
-  if (!emp.viewer.can_manage_onboarding || emp.employment_status !== 'active' || !emp.has_login) return null
+  if (emp.onboarding_status === 'active') return null
   return (
-    <>
-      <div className="flex justify-end">
-        <Button variant="ghost" size="sm" onClick={() => setAsking(true)}><ClipboardCheck aria-hidden className="size-4" /> Ask to complete onboarding</Button>
-      </div>
-      <Dialog open={asking} onClose={() => setAsking(false)} title="Ask to complete onboarding?"
-        description={`${emp.full_name} gets an email, and until HR verifies their details again they can only use the onboarding screens.`}>
-        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); flag.mutate() }}>
-          <TextField label="Note for them (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please add your bank details" />
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>
-            <Button type="submit" busy={flag.isPending}>Send request</Button>
-          </div>
-        </form>
-      </Dialog>
-    </>
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-3.5">
+      <ClipboardCheck aria-hidden className="size-5 text-brand-ink" />
+      <p className="flex-1 font-medium">Onboarding: <span className="font-bold">{status.label}</span></p>
+      {emp.viewer.can_manage_onboarding && (
+        <Link to={`/hr/onboarding/${emp.id}`}><Button size="sm" variant="secondary">Open onboarding</Button></Link>
+      )}
+    </div>
   )
 }

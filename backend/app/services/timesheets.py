@@ -59,6 +59,7 @@ from app.services import attendance as att
 from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
+from app.services.staff import staff
 
 EDIT_DAYS_BACK = 30  # how far back someone can fill in a missed day
 EDITABLE = (TimesheetStatus.draft, TimesheetStatus.rejected)
@@ -464,7 +465,7 @@ def visible_employee(db: Session, viewer: User, employee_id: uuid.UUID) -> tuple
 # ---------------------------------------------------------------- reports
 
 def _people(db: Session, start: date) -> list[Employee]:
-    stmt = select(Employee).where((Employee.employment_status == EmploymentStatus.active) | (Employee.date_of_exit >= start))
+    stmt = select(Employee).where(staff(), (Employee.employment_status == EmploymentStatus.active) | (Employee.date_of_exit >= start))
     return list(db.scalars(stmt.order_by(Employee.full_name)).unique().all())
 
 

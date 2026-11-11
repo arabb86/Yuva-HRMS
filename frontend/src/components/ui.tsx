@@ -12,6 +12,7 @@ import {
 import { AlertTriangle, CheckCircle2, ChevronDown, Eye, EyeOff, Info, Loader2, X, XCircle, type LucideIcon } from 'lucide-react'
 
 import { cx } from '@/lib/cx'
+import { DateInput } from './DateInput'
 
 /* ---------------- Buttons ---------------- */
 
@@ -86,6 +87,16 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
 ) {
   const autoId = useId()
   const inputId = id ?? autoId
+  const describedBy = [error && `${inputId}-err`, hint && `${inputId}-hint`].filter(Boolean).join(' ') || undefined
+  if (rest.type === 'date' || rest.type === 'month') {
+    const { type, ...input } = rest
+    return (
+      <FieldShell id={inputId} label={label} hideLabel={hideLabel} error={error} hint={hint} className={className}>
+        <DateInput ref={ref} id={inputId} kind={type as 'date' | 'month'} invalid={!!error} describedBy={describedBy}
+          clearable={typeof label === 'string' && /optional/i.test(label)} {...input} />
+      </FieldShell>
+    )
+  }
   return (
     <FieldShell id={inputId} label={label} hideLabel={hideLabel} error={error} hint={hint} className={className}>
       <input
@@ -465,4 +476,11 @@ export function Menu({ trigger, items, label, align = 'end', header }: {
       )}
     </div>
   )
+}
+
+/** A number in a report table: zero shows as a quiet dash so the real numbers stand out (screen readers hear "0"). */
+export function Figure({ value, children }: { value: number; children?: ReactNode }) {
+  // "relative" keeps the screen-reader text inside its table cell, so it can't widen the page on a phone.
+  if (!value) return <span className="relative"><span aria-hidden className="text-ink-3/60">–</span><span className="sr-only">0</span></span>
+  return <>{children ?? value}</>
 }

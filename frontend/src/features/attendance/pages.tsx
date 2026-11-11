@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CalendarDays, Download, Plus, Search, Settings2 } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Download, Plus, Search } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import * as attApi from '@/api/attendance'
 import { ApiError, downloadFile } from '@/api/client'
 import type { AttendanceDay, AttendanceRequest, RegisterRow, RequestKind } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, EmptyState, PageHeader, Segmented, Skeleton, StatusPill, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, EmptyState, Figure, PageHeader, Segmented, Skeleton, StatusPill, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { NotFound } from '@/features/shell/StatusPages'
+import { DateInput } from '@/components/DateInput'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
 import { AttendanceSettings } from './Settings'
@@ -121,8 +122,7 @@ function Register({ base }: { base: string }) {
       <div className="flex flex-col gap-3 border-b border-line p-4 xl:flex-row xl:items-center">
         <div className="flex items-center gap-3">
           <label htmlFor="reg-day" className="sr-only">Date</label>
-          <input id="reg-day" type="date" value={day} max={localDate()} onChange={(e) => setDay(e.target.value)}
-            className="h-10 rounded-[10px] border border-line-2 bg-surface px-3 text-[14px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15" />
+          <DateInput id="reg-day" value={day} max={localDate()} required onChange={(e) => setDay(e.target.value || localDate())} className="w-44" />
           <span className="text-[13.5px] text-ink-3">{working.length} expected</span>
         </div>
         <div className="xl:flex-1"><Segmented<Filter> label="Filter" value={filter} onChange={setFilter} options={[
@@ -226,9 +226,9 @@ function Report({ base }: { base: string }) {
                           <span className="tabular block text-[12.5px] text-ink-3">{e.employee_id}</span>
                         </td>
                         {[s.working_days, s.present, s.half_day, s.on_leave, s.absent, s.late, s.missing_checkout, s.remote].map((v, i) => (
-                          <td key={i} className={cx('tabular px-3 py-3 text-right', v > 0 && i === 4 && 'font-semibold text-bad', v > 0 && (i === 5 || i === 6) && 'font-semibold text-attention')}>{v}</td>
+                          <td key={i} className={cx('tabular px-3 py-3 text-right', v > 0 && i === 4 && 'font-semibold text-bad', v > 0 && (i === 5 || i === 6) && 'font-semibold text-attention')}><Figure value={Number(v)} /></td>
                         ))}
-                        <td className="tabular px-3 py-3 text-right">{hours(s.worked_minutes)}</td>
+                        <td className="tabular px-3 py-3 text-right"><Figure value={s.worked_minutes}>{hours(s.worked_minutes)}</Figure></td>
                       </tr>
                     ))}
                   </tbody>
@@ -267,8 +267,7 @@ export function HrAttendancePage() {
   const c = counts.data
   return (
     <>
-      <PageHeader title="Attendance" description="Office-network check-ins for everyone, corrections, shifts, holidays and the networks that count as the office."
-        actions={tab !== 'settings' && <Button variant="secondary" onClick={() => setTab('settings')}><Settings2 aria-hidden className="size-[18px]" /> Settings</Button>} />
+      <PageHeader title="Attendance" description="Office-network check-ins for everyone, corrections, shifts, holidays and the networks that count as the office." />
       {tab !== 'settings' && (
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
           {([['Expected today', c?.expected], ['Checked in', c?.checked_in], ['Not in yet', c?.not_checked_in], ['Late', c?.late], ['Requests waiting', c?.pending_requests]] as const).map(([l, v]) => (

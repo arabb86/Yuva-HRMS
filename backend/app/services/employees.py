@@ -59,6 +59,7 @@ from app.services import audit
 from app.services import users as user_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail
+from app.services.staff import staff
 
 ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
 ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
@@ -264,7 +265,7 @@ def list_employees(
     db: Session, *, q: str | None, department_id, designation_id, location_id,
     employment_type, status: str | None, page: int, page_size: int, sort: str,
 ) -> tuple[list[Employee], int]:
-    stmt = select(Employee)
+    stmt = select(Employee).where(staff())
     if q:
         like = f"%{q.strip().lower()}%"
         stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like),
