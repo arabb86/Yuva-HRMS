@@ -56,12 +56,12 @@ export function MyLeavePage() {
   )
 }
 
-/* ---------------------------------------------------------------- requests, calendar, balances (shared by team and HR) */
+/* ---------------------------------------------------------------- requests, calendar, balances */
 
-function Requests({ scope }: { scope: leaveApi.Scope }) {
+export function LeaveRequests({ hrOnly = false }: { hrOnly?: boolean }) {
   const [status, setStatus] = useParam('status', 'pending')
   const [q, setQ] = useState('')
-  const r = useQuery({ queryKey: ['leave', 'requests', scope, status, q], queryFn: () => leaveApi.requests(status as LeaveStatus, scope, q) })
+  const r = useQuery({ queryKey: ['leave', 'requests', status, q, hrOnly], queryFn: () => leaveApi.requests(status as LeaveStatus, q, hrOnly) })
   return (
     <Card className="p-5">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -81,10 +81,10 @@ function Requests({ scope }: { scope: leaveApi.Scope }) {
   )
 }
 
-function Calendar({ scope, base }: { scope: leaveApi.Scope; base: string }) {
+function Calendar({ base }: { base: string }) {
   const [month, setMonth] = useParam('month', thisMonth())
   const navigate = useNavigate()
-  const q = useQuery({ queryKey: ['leave', 'calendar', scope, month], queryFn: () => leaveApi.calendar(month, scope) })
+  const q = useQuery({ queryKey: ['leave', 'calendar', month], queryFn: () => leaveApi.calendar(month) })
   return (
     <Card className="p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
@@ -98,8 +98,8 @@ function Calendar({ scope, base }: { scope: leaveApi.Scope; base: string }) {
   )
 }
 
-function Balances({ scope, base }: { scope: leaveApi.Scope; base: string }) {
-  const q = useQuery({ queryKey: ['leave', 'report', scope], queryFn: () => leaveApi.report(scope) })
+function Balances({ base }: { base: string }) {
+  const q = useQuery({ queryKey: ['leave', 'report'], queryFn: () => leaveApi.report() })
   const navigate = useNavigate()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -112,7 +112,7 @@ function Balances({ scope, base }: { scope: leaveApi.Scope; base: string }) {
         <h2 className="text-[16px] font-bold">Balances this leave year</h2>
         <Button variant="secondary" busy={busy} onClick={async () => {
           setBusy(true)
-          try { await downloadFile(leaveApi.reportCsvPath(scope), 'leave-balances.csv') } catch { toast('bad', 'Couldn’t download.') } finally { setBusy(false) }
+          try { await downloadFile(leaveApi.reportCsvPath(), 'leave-balances.csv') } catch { toast('bad', 'Couldn’t download.') } finally { setBusy(false) }
         }}><Download aria-hidden className="size-4" /> Download CSV</Button>
       </div>
       {q.isPending ? <div className="p-5"><Skeleton className="h-40" /></div> : !q.data?.length ? <EmptyState icon={CalendarDays} title="No one to show" /> : !cols.length ? (
@@ -149,29 +149,11 @@ function Balances({ scope, base }: { scope: leaveApi.Scope; base: string }) {
   )
 }
 
-/* ---------------------------------------------------------------- Team leave (managers) */
-
-export function TeamLeavePage() {
-  const [tab, setTab] = useParam('view', 'requests')
-  const s = useQuery({ queryKey: ['leave', 'summary', 'team'], queryFn: () => leaveApi.summary('team') })
-  return (
-    <>
-      <PageHeader title="Team leave" description="Approve your team’s leave and see who’s away." />
-      <div className="mb-5">
-        <Segmented label="View" value={tab} onChange={setTab} options={[
-          { value: 'requests', label: 'Requests', count: s.data?.pending }, { value: 'calendar', label: 'Calendar' }, { value: 'balances', label: 'Balances' },
-        ]} />
-      </div>
-      {tab === 'calendar' ? <Calendar scope="team" base="/team/leave" /> : tab === 'balances' ? <Balances scope="team" base="/team/leave" /> : <Requests scope="team" />}
-    </>
-  )
-}
-
 /* ---------------------------------------------------------------- HR leave */
 
 export function HrLeavePage() {
   const [tab, setTab] = useParam('view', 'requests')
-  const s = useQuery({ queryKey: ['leave', 'summary', 'all'], queryFn: () => leaveApi.summary('all') })
+  const s = useQuery({ queryKey: ['leave', 'summary'], queryFn: () => leaveApi.summary() })
   return (
     <>
       <PageHeader title="Leave" description="Requests from everyone, who’s away, balances, and your leave policy."
@@ -192,8 +174,8 @@ export function HrLeavePage() {
           { value: 'balances', label: 'Balances' }, { value: 'types', label: 'Leave policy' },
         ]} />
       </div>
-      {tab === 'calendar' ? <Calendar scope="all" base="/hr/leave" /> : tab === 'balances' ? <Balances scope="all" base="/hr/leave" />
-        : tab === 'types' ? <LeaveTypesSettings /> : <Requests scope="all" />}
+      {tab === 'calendar' ? <Calendar base="/hr/leave" /> : tab === 'balances' ? <Balances base="/hr/leave" />
+        : tab === 'types' ? <LeaveTypesSettings /> : <LeaveRequests />}
     </>
   )
 }

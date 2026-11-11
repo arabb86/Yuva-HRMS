@@ -1,11 +1,11 @@
-"""Timesheets: a daily record of work against HR's projects and task categories, reviewed by the manager.
+"""Timesheets: a daily record of work against HR's projects and task categories, reviewed by HR.
 
 Flow (standard): draft → submitted (locked) → approved (final) or rejected (with a comment; the
 employee fixes it and sends it again). The employee can recall a submitted day before it's decided.
 HR can reopen an approved day with a reason. Every step is in the audit log and shown as history.
 
-Approver: the reporting manager; HR (timesheets.manage) when there's no manager, and HR can decide
-any day. Nobody decides their own.
+Approver: HR (timesheets.manage). HR's own days go to the person the System Admin names (see
+services/approvals.py). Nobody decides their own.
 
 Attendance comparison: a saved day is flagged when its hours and the time in the office differ by
 more than the HR threshold (default 60 minutes), or when time is logged on a day with no check-in or a
@@ -22,6 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.core.permissions import APPROVE_HR
 from app.models import (
     AuditLog,
     Employee,
@@ -53,8 +54,8 @@ from app.schemas.timesheets import (
     SaveIn,
     TimesheetOut,
 )
+from app.services import approvals, audit
 from app.services import attendance as att
-from app.services import audit
 from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
@@ -183,22 +184,24 @@ def flag_for(logged: int, a: Attendance, limit: int) -> Flag | None:
 
 # ---------------------------------------------------------------- who may do what
 
-def relation(viewer: User, emp: Employee) -> str | None:
+MANAGE = "timesheets.manage"
+
+
+def relation(db: Session, viewer: User, emp: Employee) -> str | None:
     perms = viewer.permission_codes
     if viewer.employee_id == emp.id:
         return "self"
-    if "timesheets.manage" in perms:
+    if MANAGE in perms:
         return "hr"
-    if ({"team.read", "timesheets.approve.team"} & perms) and emp.manager_id == viewer.employee_id:
-        return "manager"
+    if APPROVE_HR in perms and approvals.goes_to_named(db, emp, MANAGE):
+        return "approver"
     return None
 
 
-def can_review(viewer: User, ts: Timesheet) -> bool:
-    if ts.status != TimesheetStatus.submitted or viewer.employee_id == ts.employee_id:
+def can_review(db: Session, viewer: User, ts: Timesheet) -> bool:
+    if ts.status != TimesheetStatus.submitted:
         return False
-    perms = viewer.permission_codes
-    return "timesheets.manage" in perms or ("timesheets.approve.team" in perms and ts.employee.manager_id == viewer.employee_id)
+    return approvals.can_decide(db, viewer, ts.employee, MANAGE)
 
 
 def _in_window(emp: Employee, d: date) -> bool:
@@ -237,12 +240,12 @@ def _out(db: Session, viewer: User, emp: Employee, d: date, ts: Timesheet | None
                           minutes=e.minutes, description=e.description) for e in (ts.entries if ts else [])],
         submitted_at=ts.submitted_at if ts else None, times_submitted=ts.times_submitted if ts else 0,
         reviewed_by=names.get(ts.reviewed_by_id) if ts else None, reviewed_at=ts.reviewed_at if ts else None,
-        review_note=ts.review_note if ts else None, decided_by_hr=ts.decided_by_hr if ts else False,
+        review_note=ts.review_note if ts else None,
         attendance=a, flag=flag_for(total, a, limit) if ts else None,
         history=_history(db, ts.id) if ts and with_history else [],
         can_edit=editable, can_submit=editable and bool(ts and ts.entries),
         can_recall=rel == "self" and status == TimesheetStatus.submitted,
-        can_review=bool(ts) and can_review(viewer, ts),
+        can_review=bool(ts) and can_review(db, viewer, ts),
         can_reopen=rel == "hr" and status == TimesheetStatus.approved and viewer.employee_id != emp.id,
     )
 
@@ -258,7 +261,7 @@ def day_view(db: Session, viewer: User, emp: Employee, rel: str, d: date) -> Tim
 
 def view_by_id(db: Session, viewer: User, ts_id: uuid.UUID) -> tuple[Timesheet, str]:
     ts = db.get(Timesheet, ts_id)
-    rel = relation(viewer, ts.employee) if ts else None
+    rel = relation(db, viewer, ts.employee) if ts else None
     if ts is None or rel is None:
         raise not_found("Timesheet not found.")
     return ts, rel
@@ -272,7 +275,7 @@ def outs(db: Session, viewer: User, rows: list[Timesheet]) -> list[TimesheetOut]
     ctx = att.load_context(db, list({r.employee_id for r in rows}), start, end)
     limit = threshold(db)
     return [_out(db, viewer, r.employee, r.work_date, r, att.build_day(r.employee, r.work_date, ctx), limit,
-                 relation(viewer, r.employee) or "hr", with_history=False) for r in rows]
+                 relation(db, viewer, r.employee) or "hr", with_history=False) for r in rows]
 
 
 # ---------------------------------------------------------------- the employee
@@ -341,7 +344,7 @@ def recall(db: Session, user: User, d: date, meta: RequestMeta) -> None:
 # ---------------------------------------------------------------- reviewing
 
 def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str | None, meta: RequestMeta) -> None:
-    if not can_review(viewer, ts):
+    if not can_review(db, viewer, ts):
         if ts.status != TimesheetStatus.submitted:
             raise conflict("already_decided", "This day has already been dealt with, or was recalled.")
         raise forbidden("cannot_review", "You can’t review this timesheet.")
@@ -351,11 +354,9 @@ def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str |
     ts.reviewed_by_id = viewer.id
     ts.reviewed_at = _now()
     ts.review_note = note
-    ts.decided_by_hr = ts.employee.manager_id != viewer.employee_id
     audit.record(db, "timesheet.approved" if approve else "timesheet.rejected", actor_id=viewer.id, meta=meta,
                  entity_type="timesheet", entity_id=ts.id,
-                 details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note,
-                          "by_hr": ts.decided_by_hr})
+                 details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note})
 
 
 def decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str | None, meta: RequestMeta) -> None:
@@ -366,7 +367,7 @@ def decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str | 
 def approve_many(db: Session, viewer: User, ids: list[uuid.UUID], note: str | None, meta: RequestMeta) -> dict:
     done = skipped = 0
     for ts in db.scalars(select(Timesheet).where(Timesheet.id.in_(ids)).with_for_update(of=Timesheet)).unique().all():
-        if can_review(viewer, ts):
+        if can_review(db, viewer, ts):
             _decide(db, viewer, ts, True, note, meta)
             done += 1
         else:
@@ -390,11 +391,10 @@ def reopen(db: Session, viewer: User, ts: Timesheet, rel: str, note: str | None,
     db.commit()
 
 
-def queue(db: Session, viewer: User, status: str | None, team_only: bool, employee_id: uuid.UUID | None,
-          month: str | None) -> list[TimesheetOut]:
+def queue(db: Session, viewer: User, status: str | None, employee_id: uuid.UUID | None,
+          month: str | None, hr_only: bool = False) -> list[TimesheetOut]:
+    """HR: everyone but themselves. The named approver (without HR access): HR's own days only."""
     stmt = select(Timesheet).join(Timesheet.employee).where(Timesheet.employee_id != viewer.employee_id)
-    if team_only or "timesheets.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
     if status:
         stmt = stmt.where(Timesheet.status == TimesheetStatus(status))
     else:
@@ -405,15 +405,19 @@ def queue(db: Session, viewer: User, status: str | None, team_only: bool, employ
         start, end = att.parse_month(month)
         stmt = stmt.where(Timesheet.work_date.between(start, end))
     order = (Employee.full_name, Timesheet.work_date) if status == "submitted" else (Timesheet.work_date.desc(), Employee.full_name)
-    return outs(db, viewer, list(db.scalars(stmt.order_by(*order).limit(500)).unique().all()))
+    rows = list(db.scalars(stmt.order_by(*order).limit(500)).unique().all())
+    if hr_only or MANAGE not in viewer.permission_codes:
+        rows = [r for r in rows if approvals.goes_to_named(db, r.employee, MANAGE)]
+    return outs(db, viewer, rows)
 
 
-def pending_count(db: Session, viewer: User, team_only: bool) -> int:
-    stmt = select(func.count(Timesheet.id)).join(Timesheet.employee).where(
-        Timesheet.status == TimesheetStatus.submitted, Timesheet.employee_id != viewer.employee_id)
-    if team_only or "timesheets.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
-    return db.scalar(stmt) or 0
+def pending_count(db: Session, viewer: User) -> int:
+    if MANAGE not in viewer.permission_codes:
+        rows = db.scalars(select(Timesheet).where(Timesheet.status == TimesheetStatus.submitted,
+                                                  Timesheet.employee_id != viewer.employee_id)).unique().all()
+        return sum(1 for r in rows if approvals.goes_to_named(db, r.employee, MANAGE))
+    return db.scalar(select(func.count(Timesheet.id)).where(
+        Timesheet.status == TimesheetStatus.submitted, Timesheet.employee_id != viewer.employee_id)) or 0
 
 
 # ---------------------------------------------------------------- a month
@@ -451,7 +455,7 @@ def month_view(db: Session, emp: Employee, month: str | None) -> MonthOut:
 
 def visible_employee(db: Session, viewer: User, employee_id: uuid.UUID) -> tuple[Employee, str]:
     emp = db.get(Employee, employee_id)
-    rel = relation(viewer, emp) if emp else None
+    rel = relation(db, viewer, emp) if emp else None
     if emp is None or rel is None:
         raise not_found("Employee not found.")
     return emp, rel
@@ -459,16 +463,14 @@ def visible_employee(db: Session, viewer: User, employee_id: uuid.UUID) -> tuple
 
 # ---------------------------------------------------------------- reports
 
-def _people(db: Session, viewer: User, start: date, team_only: bool) -> list[Employee]:
+def _people(db: Session, start: date) -> list[Employee]:
     stmt = select(Employee).where((Employee.employment_status == EmploymentStatus.active) | (Employee.date_of_exit >= start))
-    if team_only or "timesheets.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
     return list(db.scalars(stmt.order_by(Employee.full_name)).unique().all())
 
 
-def report(db: Session, viewer: User, month: str | None, team_only: bool) -> ReportOut:
+def report(db: Session, viewer: User, month: str | None) -> ReportOut:
     start, end = att.parse_month(month)
-    people = _people(db, viewer, start, team_only)
+    people = _people(db, start)
     ids = [p.id for p in people]
     sheets = {(t.employee_id, t.work_date): t for t in db.scalars(select(Timesheet).where(
         Timesheet.employee_id.in_(ids), Timesheet.work_date.between(start, end))).unique().all()} if ids else {}
@@ -501,9 +503,9 @@ def report(db: Session, viewer: User, month: str | None, team_only: bool) -> Rep
     return ReportOut(month=start.strftime("%Y-%m"), by_project=sort(by_project), by_category=sort(by_category), by_person=persons)
 
 
-def entries_csv(db: Session, viewer: User, month: str | None, team_only: bool) -> tuple[str, str]:
+def entries_csv(db: Session, viewer: User, month: str | None) -> tuple[str, str]:
     start, end = att.parse_month(month)
-    ids = [p.id for p in _people(db, viewer, start, team_only)]
+    ids = [p.id for p in _people(db, start)]
     rows = db.scalars(select(Timesheet).join(Timesheet.employee).where(
         Timesheet.employee_id.in_(ids), Timesheet.work_date.between(start, end), Timesheet.status.in_(SENT))
         .order_by(Employee.full_name, Timesheet.work_date)).unique().all() if ids else []

@@ -5,7 +5,6 @@ the employee, never from what the screen shows:
 
 - HR (employees.read): every employee, every field. PAN shown masked unless revealed (audited).
 - Self: their own record; may edit contact details, address and emergency contacts.
-- Manager (team.read): direct reports only, work details and contact only.
 - Anyone else: the employee "doesn't exist" (404), so IDs can't be probed.
 """
 
@@ -64,7 +63,7 @@ from app.services.email import OutgoingEmail
 ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
 ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
 
-EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "manager_id", "shift_id"}
+EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "shift_id"}
 SELF_FIELDS = {"mobile", "address_line1", "address_line2", "city", "state", "postal_code", "country"}
 
 FIELD_LABELS = {
@@ -86,7 +85,6 @@ FIELD_LABELS = {
     "department_id": "Department",
     "designation_id": "Designation",
     "location_id": "Work location",
-    "manager_id": "Reporting manager",
     "shift_id": "Shift",
     "emergency_contacts": "Emergency contacts",
     "bank_account_number": "Bank account number",
@@ -173,8 +171,6 @@ def relation(viewer: User, emp: Employee) -> str | None:
         return "hr"
     if viewer.employee_id == emp.id and "me.profile" in perms:
         return "self"
-    if "team.read" in perms and emp.manager_id == viewer.employee_id:
-        return "manager"
     return None
 
 
@@ -230,7 +226,6 @@ def to_list_item(emp: Employee) -> EmployeeListItem:
         designation=_ref(emp.designation),
         department=_ref(emp.department),
         location=_ref(emp.location),
-        manager=_person(emp.manager),
         employment_type=emp.employment_type,
         date_of_joining=emp.date_of_joining,
         employment_status=emp.employment_status,
@@ -240,17 +235,12 @@ def to_list_item(emp: Employee) -> EmployeeListItem:
 
 def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDetail:
     caps = viewer_caps(viewer, emp, rel)
-    reports = db.scalars(
-        select(Employee).where(Employee.manager_id == emp.id, Employee.employment_status == EmploymentStatus.active)
-        .order_by(Employee.full_name)
-    ).unique().all()
     private = rel in ("hr", "self")
     return EmployeeDetail(
         **to_list_item(emp).model_dump(),
         onboarding_status=emp.onboarding_status.value,
         shift=ShiftRef(id=emp.shift.id, name=emp.shift.name) if emp.shift else None,
         has_login=emp.user is not None,
-        direct_reports=[_person(r) for r in reports],
         date_of_birth=emp.date_of_birth if private else None,
         gender=emp.gender if private else None,
         address=Address(
@@ -271,18 +261,16 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
 # ---------------------------------------------------------------- listing
 
 def list_employees(
-    db: Session, *, q: str | None, department_id, designation_id, location_id, manager_id,
-    employment_type, status: str | None, page: int, page_size: int, sort: str, only_reports_of: uuid.UUID | None = None,
+    db: Session, *, q: str | None, department_id, designation_id, location_id,
+    employment_type, status: str | None, page: int, page_size: int, sort: str,
 ) -> tuple[list[Employee], int]:
     stmt = select(Employee)
-    if only_reports_of is not None:
-        stmt = stmt.where(Employee.manager_id == only_reports_of)
     if q:
         like = f"%{q.strip().lower()}%"
         stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like),
                               func.lower(Employee.personal_email).like(like), func.lower(Employee.work_email).like(like)))
     for col, val in ((Employee.department_id, department_id), (Employee.designation_id, designation_id),
-                     (Employee.location_id, location_id), (Employee.manager_id, manager_id),
+                     (Employee.location_id, location_id),
                      (Employee.employment_type, employment_type)):
         if val:
             stmt = stmt.where(col == val)
@@ -309,29 +297,6 @@ def _active_org(db: Session, model, item_id, field: str):
     return item
 
 
-def _validate_manager(db: Session, employee_id: uuid.UUID | None, manager_id: uuid.UUID | None) -> Employee | None:
-    """The manager must be an active employee, and the reporting line must not loop back."""
-    if manager_id is None:
-        return None
-    if manager_id == employee_id:
-        raise bad_request("invalid_manager", "Someone can’t report to themselves.", {"manager_id": "Choose someone else."})
-    manager = db.get(Employee, manager_id)
-    if manager is None or manager.employment_status != EmploymentStatus.active:
-        raise bad_request("invalid_manager", "Choose an active employee.", {"manager_id": "Choose an active employee."})
-    if employee_id is not None:
-        seen, cur = set(), manager
-        while cur.manager_id is not None and cur.id not in seen:
-            seen.add(cur.id)
-            if cur.manager_id == employee_id:
-                raise bad_request(
-                    "manager_loop",
-                    "That would create a reporting loop.",
-                    {"manager_id": f"{manager.full_name} already reports, directly or indirectly, to this person."},
-                )
-            cur = db.get(Employee, cur.manager_id)
-    return manager
-
-
 def _check_pin(country: str | None, pin: str | None) -> None:
     if pin and (country or "India").strip().lower() == "india" and not (pin.isdigit() and len(pin) == 6):
         raise bad_request("invalid_pin", "Check the PIN code.", {"postal_code": "Enter a 6-digit PIN code."})
@@ -356,9 +321,6 @@ def _display(db: Session, field: str, value) -> str | None:
 
         sh = db.get(Shift, value)
         return sh.name if sh else str(value)
-    if field == "manager_id":
-        m = db.get(Employee, value)
-        return f"{m.full_name} ({m.employee_code})" if m else str(value)
     if field in ENCRYPTED:
         return ENCRYPTED[field][1](value)
     if hasattr(value, "value"):
@@ -374,7 +336,6 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     _active_org(db, Department, data.department_id, "department_id")
     _active_org(db, Designation, data.designation_id, "designation_id")
     _active_org(db, Location, data.location_id, "location_id")
-    _validate_manager(db, None, data.manager_id)
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
@@ -382,7 +343,6 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
         "department_id": data.department_id,
         "designation_id": data.designation_id,
         "location_id": data.location_id,
-        "manager_id": data.manager_id,
         "onboarding_status": OnboardingStatus.active if data.skip_onboarding else OnboardingStatus.invited,
     }
     if data.skip_onboarding:
@@ -440,8 +400,6 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         _active_org(db, Designation, values["designation_id"], "designation_id")
     if "location_id" in values:
         _active_org(db, Location, values["location_id"], "location_id")
-    if "manager_id" in values:
-        _validate_manager(db, emp.id, values["manager_id"])
     if values.get("shift_id"):
         from app.models import Shift
 

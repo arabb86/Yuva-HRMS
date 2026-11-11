@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import forbidden, unauthorized
+from app.core.permissions import APPROVE_HR
 from app.core.security import decode_access_token
 from app.models import EmploymentStatus, OnboardingStatus, User
 
@@ -44,6 +45,10 @@ def _load_user(request: Request, db: Session) -> tuple[User, dict]:
         or payload.get("tv") != user.token_version
     ):
         raise unauthorized("invalid_token", "Your session has expired. Please sign in again.")
+    from app.services.approvals import is_hr_request_approver
+
+    if is_hr_request_approver(db, user):
+        user._derived_permissions = {APPROVE_HR}
     return user, payload
 
 

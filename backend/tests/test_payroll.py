@@ -76,7 +76,7 @@ def _setup(client):
                                     ("admin", ["super_admin"], "Arun Sen", "arun@example.com"),
                                     ("emp", ["employee"], "Esha Nair", "esha@example.com"),
                                     ("new", ["employee"], "Sam Iyer", "sam@example.com"),
-                                    ("nosal", ["manager"], "Mohan Das", "mohan@example.com")):
+                                    ("nosal", ["employee"], "Mohan Das", "mohan@example.com")):
         people[key] = make_user(roles, name, email)
     with SessionLocal() as db:
         ids = {k: db.get(User, v[2]).employee_id for k, v in people.items()}

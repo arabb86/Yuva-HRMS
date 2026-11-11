@@ -157,7 +157,7 @@ export function EmployeesPage() {
           </EmptyState>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[14.5px] md:min-w-[860px]">
+            <table className="w-full text-left text-[14.5px] md:min-w-[720px]">
               <thead>
                 <tr className="text-[12.5px] font-semibold text-ink-3">
                   <th scope="col" className="px-5 pt-4 pb-2 font-semibold">
@@ -167,7 +167,6 @@ export function EmployeesPage() {
                     <SortButton label="Employee ID" active={filters.sort === 'id'} onClick={() => setFilter('sort', 'id')} />
                   </th>
                   <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold lg:table-cell">Department</th>
-                  <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold lg:table-cell">Reports to</th>
                   <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold md:table-cell">Type</th>
                   <th scope="col" className="hidden px-3 pt-4 pb-2 md:table-cell">
                     <SortButton label="Joined" active={filters.sort === 'joining'} onClick={() => setFilter('sort', 'joining')} />
@@ -189,14 +188,6 @@ export function EmployeesPage() {
                     </td>
                     <td className="tabular hidden px-3 py-3.5 font-semibold tracking-[0.03em] text-ink-2 md:table-cell">{e.employee_id}</td>
                     <td className="hidden px-3 py-3.5 lg:table-cell">{e.department?.name ?? <span className="text-ink-3">—</span>}</td>
-                    <td className="hidden px-3 py-3.5 lg:table-cell">
-                      {e.manager ? (
-                        <span className="flex items-center gap-2">
-                          <Avatar name={e.manager.full_name} seed={e.manager.employee_id} size={24} />
-                          <span className="truncate">{e.manager.full_name}</span>
-                        </span>
-                      ) : <span className="text-ink-3">—</span>}
-                    </td>
                     <td className="hidden px-3 py-3.5 md:table-cell">
                       {e.employment_status === 'exited' ? <StatusPill tone="neutral">Exited</StatusPill> : e.employment_type ? <Tag>{EMPLOYMENT_TYPES[e.employment_type]}</Tag> : <span className="text-ink-3">—</span>}
                     </td>
@@ -257,7 +248,6 @@ const createSchema = z.object({
   department_id: z.string(),
   designation_id: z.string(),
   location_id: z.string(),
-  manager_id: z.string(),
 })
 type CreateValues = z.infer<typeof createSchema>
 
@@ -280,36 +270,14 @@ export function OrgSelect({ label, items, error, ...rest }: { label: string; ite
   )
 }
 
-export function ManagerSelect({ value, onChange, error, excludeId }: { value: string; onChange: (v: string) => void; error?: string; excludeId?: string }) {
-  const people = useQuery({ queryKey: ['employees', 'all-active'], queryFn: () => empApi.listEmployees({ status: 'active', sort: 'name', page_size: 100 }), staleTime: 30_000 })
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor="sel-manager" className="text-[13.5px] font-semibold">Reporting manager</label>
-      <select
-        id="sel-manager"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-invalid={!!error || undefined}
-        className={cx('h-11 w-full cursor-pointer rounded-[10px] border bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15', error ? 'border-bad' : 'border-line-2 hover:border-ink-3')}
-      >
-        <option value="">No manager</option>
-        {people.data?.items.filter((p) => p.id !== excludeId).map((p) => (
-          <option key={p.id} value={p.id}>{p.full_name} ({p.employee_id}){p.designation ? `, ${p.designation.name}` : ''}</option>
-        ))}
-      </select>
-      {error && <p className="text-[13px] font-medium text-bad">{error}</p>}
-    </div>
-  )
-}
-
 export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }: { open: boolean; onClose: () => void; onCreated: (e: EmployeeDetail) => void; newHire?: boolean }) {
   const queryClient = useQueryClient()
   const org = useOrgLists(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [existing, setExisting] = useState(false)
   const today = new Date().toISOString().slice(0, 10)
-  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '', location_id: '', manager_id: '' }
-  const { register, handleSubmit, setError, reset, watch, setValue, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
+  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '', location_id: '' }
+  const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
   const close = () => { reset(blank); setFormError(null); setExisting(false); onClose() }
 
   const onSubmit = handleSubmit(async (v) => {
@@ -325,7 +293,6 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         department_id: v.department_id || null,
         designation_id: v.designation_id || null,
         location_id: v.location_id || null,
-        manager_id: v.manager_id || null,
         skip_onboarding: !newHire && existing,
       })
       await Promise.all([
@@ -342,7 +309,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       setFormError(applyServerErrors(err, setError, {
         full_name: 'full_name', personal_email: 'personal_email', work_email: 'work_email', mobile: 'mobile',
         date_of_joining: 'date_of_joining', employment_type: 'employment_type', department_id: 'department_id',
-        designation_id: 'designation_id', location_id: 'location_id', manager_id: 'manager_id',
+        designation_id: 'designation_id', location_id: 'location_id',
       }))
     }
   })
@@ -391,7 +358,6 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
           <OrgSelect label="Department" items={org.departments} error={formState.errors.department_id?.message} {...register('department_id')} />
           <OrgSelect label="Designation" items={org.designations} error={formState.errors.designation_id?.message} {...register('designation_id')} />
           <OrgSelect label="Work location" items={org.locations} error={formState.errors.location_id?.message} {...register('location_id')} />
-          <ManagerSelect value={watch('manager_id')} onChange={(v) => setValue('manager_id', v)} error={formState.errors.manager_id?.message} />
           {org.departments.length === 0 && (
             <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">
               <Building2 aria-hidden className="mt-0.5 size-4 shrink-0" />

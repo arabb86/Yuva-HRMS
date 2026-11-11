@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
-from app.core.errors import bad_request, forbidden, not_found
+from app.core.errors import bad_request, forbidden
 from app.models import DocumentCategory, EmploymentType, User
 from app.schemas.admin import Page
 from app.schemas.employees import (
@@ -58,12 +58,11 @@ for _kind in svc.ORG_MODELS:
 
 # ---------------------------------------------------------------- directory
 
-def _list(db: Session, only_reports_of, q, department_id, designation_id, location_id, manager_id, employment_type,
+def _list(db: Session, q, department_id, designation_id, location_id, employment_type,
           status_filter, page, page_size, sort) -> Page[EmployeeListItem]:
     rows, total = svc.list_employees(
-        db, q=q, department_id=department_id, designation_id=designation_id, location_id=location_id, manager_id=manager_id,
+        db, q=q, department_id=department_id, designation_id=designation_id, location_id=location_id,
         employment_type=employment_type, status=status_filter, page=page, page_size=page_size, sort=sort,
-        only_reports_of=only_reports_of,
     )
     return Page(items=[svc.to_list_item(e) for e in rows], total=total, page=page, page_size=page_size)
 
@@ -74,7 +73,6 @@ def list_employees(
     department_id: uuid.UUID | None = None,
     designation_id: uuid.UUID | None = None,
     location_id: uuid.UUID | None = None,
-    manager_id: uuid.UUID | None = None,
     employment_type: EmploymentType | None = None,
     status_filter: str | None = Query(default="active", alias="status", pattern="^(active|exited|all)$"),
     page: int = Query(default=1, ge=1),
@@ -83,20 +81,8 @@ def list_employees(
     _: User = Depends(require("employees.read")),
     db: Session = Depends(get_db),
 ):
-    return _list(db, None, q, department_id, designation_id, location_id, manager_id, employment_type,
+    return _list(db, q, department_id, designation_id, location_id, employment_type,
                  status_filter, page, page_size, sort)
-
-
-@router.get("/team", response_model=Page[EmployeeListItem])
-def my_team(
-    q: str | None = Query(default=None, max_length=100),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=100),
-    viewer: User = Depends(require("team.read")),
-    db: Session = Depends(get_db),
-):
-    """Direct reports of the signed-in manager. Nobody else's."""
-    return _list(db, viewer.employee_id, q, None, None, None, None, None, "active", page, page_size, "name")
 
 
 @router.post("/employees", response_model=EmployeeDetail, status_code=status.HTTP_201_CREATED)
@@ -166,7 +152,7 @@ def _doc_access(db: Session, actor: User, employee_id: uuid.UUID, manage: bool):
     emp, rel = svc.get_visible(db, actor, employee_id)
     caps = svc.viewer_caps(actor, emp, rel)
     if not (caps.can_manage_documents if manage else caps.can_view_documents):
-        raise not_found("Employee not found.") if rel == "manager" else forbidden()
+        raise forbidden()
     return emp
 
 

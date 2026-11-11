@@ -5,7 +5,7 @@ import { FileUp, Paperclip } from 'lucide-react'
 import * as leaveApi from '@/api/leave'
 import { ApiError, downloadFile } from '@/api/client'
 import type { CalendarRow, HalfDay, LeaveBalance, LeaveRequest, LeaveStatus, LedgerLine } from '@/api/types'
-import { Avatar, Banner, Button, Dialog, Drawer, StatusPill, Tag, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Dialog, Drawer, StatusPill, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
@@ -120,14 +120,12 @@ export function RequestList({ items, showPerson, emptyText, mine = false }: { it
                     {showPerson && <>{r.employee.full_name} <span className="tabular text-[13px] font-normal text-ink-3">{r.employee.employee_id}</span></>}
                     <span className="inline-flex items-center gap-1.5"><TypeDot color={r.leave_type.color} />{r.leave_type.name}</span>
                     <StatusPill tone={st.tone}>{st.label}</StatusPill>
-                    {r.no_manager && r.status === 'pending' && <Tag>No manager</Tag>}
-                    {r.manager_away && r.status === 'pending' && <Tag>Manager on leave</Tag>}
                   </p>
                   <p className="tabular mt-0.5 text-[14px] font-medium text-ink-2">{when(r)} · {days(r.days)}</p>
                   <p className="mt-1 text-[14px]">“{r.reason}”</p>
                   <p className="mt-1 text-[12.5px] text-ink-3">
                     Applied {timeAgo(r.created_at)}
-                    {r.reviewed_by && ` · ${st.label === 'Cancelled' ? 'Approved' : st.label} by ${r.reviewed_by}${r.decided_by_hr ? ' (HR)' : ''}`}
+                    {r.reviewed_by && ` · ${st.label === 'Cancelled' ? 'Approved' : st.label} by ${r.reviewed_by}`}
                     {r.review_note && `: ${r.review_note}`}
                     {r.cancelled_by && ` · ${r.original_end_date ? `Shortened from ${formatDate(r.original_end_date)}` : 'Cancelled'} by ${r.cancelled_by}`}
                     {r.cancel_note && `: ${r.cancel_note}`}
@@ -258,7 +256,7 @@ export function ApplyDrawer({ open, onClose, balances }: { open: boolean; onClos
   })
   const p = pv.data
   return (
-    <Drawer open={open} onClose={() => { reset(); onClose() }} title="Apply for leave" description="Your reporting manager approves it; HR does if you don’t have one."
+    <Drawer open={open} onClose={() => { reset(); onClose() }} title="Apply for leave" description="HR approves it."
       footer={<><Button variant="secondary" onClick={() => { reset(); onClose() }}>Cancel</Button>
         <Button busy={m.isPending} disabled={!!p && !p.enough} onClick={() => { if (reason.trim().length < 3) setError('Add a short reason.'); else m.mutate() }}>Apply</Button></>}>
       <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>

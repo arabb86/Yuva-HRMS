@@ -102,12 +102,11 @@ export function hostOf(url: string) {
   try { return new URL(url).host.replace(/^www\./, '') } catch { return 'link' }
 }
 
-/* ---------------------------------------------------------------- progress table (HR and managers) */
+/* ---------------------------------------------------------------- progress table (HR) */
 
 type StateFilter = 'all' | 'open' | 'overdue' | 'completed'
 
-export function Tracker({ scope, programId, departments, programs, showProgram = true }: {
-  scope: 'all' | 'team'
+export function Tracker({ programId, departments, programs, showProgram = true }: {
   programId?: string
   departments?: { id: string; name: string }[]
   programs?: { id: string; title: string }[]
@@ -118,7 +117,7 @@ export function Tracker({ scope, programId, departments, programs, showProgram =
   const [program, setProgram] = useState('')
   const [dept, setDept] = useState('')
   const [open, setOpen] = useState<string | null>(null)
-  const query = { scope, program_id: programId || program || undefined, department_id: dept || undefined, state: state === 'all' ? undefined : state }
+  const query = { program_id: programId || program || undefined, department_id: dept || undefined, state: state === 'all' ? undefined : state }
   const list = useQuery({ queryKey: ['training', 'track', query], queryFn: () => trApi.track(query) })
   const rows = (list.data ?? []).filter((a) => {
     const t = q.trim().toLowerCase()
@@ -145,9 +144,9 @@ export function Tracker({ scope, programId, departments, programs, showProgram =
             </select>
           )}
           <div className={cx('relative', showProgram && 'xl:w-56')}>
-            <label htmlFor={`tr-search-${scope}`} className="sr-only">Search people</label>
+            <label htmlFor={`tr-search-${programId ?? 'all'}`} className="sr-only">Search people</label>
             <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-            <input id={`tr-search-${scope}`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or Employee ID"
+            <input id={`tr-search-${programId ?? 'all'}`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or Employee ID"
               className="h-10 w-full rounded-[10px] border border-line-2 bg-surface pr-3 pl-9 text-[14px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15" />
           </div>
         </div>
@@ -158,8 +157,7 @@ export function Tracker({ scope, programId, departments, programs, showProgram =
         <div className="p-5"><Banner kind="bad">{errText(list.error, 'Couldn’t load.')}</Banner></div>
       ) : rows.length === 0 ? (
         <EmptyState icon={BookOpen} title={q || state !== 'all' || program || dept ? 'No one matches' : 'No one is assigned yet'}>
-          {q || state !== 'all' || program || dept ? 'Try a different filter.' : scope === 'team'
-            ? 'Training HR assigns to your team appears here.' : 'Assign a published training to people or departments to track it here.'}
+          {q || state !== 'all' || program || dept ? 'Try a different filter.' : 'Assign a published training to people or departments to track it here.'}
         </EmptyState>
       ) : (
         <div className="overflow-x-auto">

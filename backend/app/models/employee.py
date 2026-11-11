@@ -85,7 +85,6 @@ class Employee(UUIDPk, Timestamps, Base):
     __tablename__ = "employees"
     __table_args__ = (
         CheckConstraint("employee_code = upper(employee_code)", name="employee_code_upper"),
-        CheckConstraint("manager_id IS NULL OR manager_id <> id", name="not_own_manager"),
     )
 
     # Identity and contact
@@ -119,7 +118,6 @@ class Employee(UUIDPk, Timestamps, Base):
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), index=True)
     designation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("designations.id", ondelete="RESTRICT"), index=True)
     location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("locations.id", ondelete="RESTRICT"), index=True)
-    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), index=True)
     # Working hours (Phase 5). Empty means the default shift.
     shift_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("shifts.id", ondelete="RESTRICT"), index=True)
 
@@ -144,7 +142,6 @@ class Employee(UUIDPk, Timestamps, Base):
     department: Mapped[Department | None] = relationship(lazy="joined")
     designation: Mapped[Designation | None] = relationship(lazy="joined")
     location: Mapped[Location | None] = relationship(lazy="joined")
-    manager: Mapped["Employee | None"] = relationship(remote_side="Employee.id", lazy="joined", join_depth=1)
     shift: Mapped["Shift | None"] = relationship(lazy="joined")  # noqa: F821
     emergency_contacts: Mapped[list["EmergencyContact"]] = relationship(
         back_populates="employee", cascade="all, delete-orphan", order_by="EmergencyContact.position", lazy="selectin"

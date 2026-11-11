@@ -4,7 +4,6 @@ import type {
   LedgerLine, MyLeave,
 } from './types'
 
-export type Scope = 'all' | 'team'
 export type ApplyBody = { leave_type_id: string; start_date: string; end_date: string; half_day: HalfDay | null; reason: string }
 
 /* The employee */
@@ -27,14 +26,15 @@ export const cancel = (id: string, body: { note?: string | null; from_date?: str
   api<LeaveRequest>(`/leave/requests/${id}/cancel`, { method: 'POST', body })
 
 /* Managers and HR */
-export const requests = (status: LeaveStatus, scope: Scope, q = '') => api<LeaveRequest[]>('/leave/requests', { query: { status, scope, q } })
-export const summary = (scope: Scope) => api<{ pending: number; on_leave_today: number }>('/leave/summary', { query: { scope } })
-export const calendar = (month: string, scope: Scope) => api<CalendarRow[]>('/leave/calendar', { query: { month, scope } })
+export const requests = (status: LeaveStatus, q = '', hrOnly = false) =>
+  api<LeaveRequest[]>('/leave/requests', { query: { status, q, hr_only: hrOnly ? 'true' : undefined } })
+export const summary = () => api<{ pending: number; on_leave_today: number }>('/leave/summary')
+export const calendar = (month: string) => api<CalendarRow[]>('/leave/calendar', { query: { month } })
 export const employee = (id: string, year?: number) => api<EmployeeLeave>(`/leave/employees/${id}`, { query: { year } })
 export const adjust = (id: string, body: { leave_type_id: string; days: number; note: string }) =>
   api<void>(`/leave/employees/${id}/adjust`, { method: 'POST', body })
-export const report = (scope: Scope, year?: number) => api<LeaveReportRow[]>('/leave/report', { query: { scope, year } })
-export const reportCsvPath = (scope: Scope) => `/leave/report.csv?scope=${scope}`
+export const report = (year?: number) => api<LeaveReportRow[]>('/leave/report', { query: { year } })
+export const reportCsvPath = () => '/leave/report.csv'
 
 /* Policy */
 export const types = () => api<LeaveType[]>('/leave/types')

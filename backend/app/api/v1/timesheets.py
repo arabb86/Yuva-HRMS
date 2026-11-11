@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
+from app.core.permissions import APPROVE_HR
 from app.models import User
 from app.schemas.timesheets import (
     ApproveManyIn,
@@ -29,12 +30,10 @@ from app.services.audit import RequestMeta
 
 router = APIRouter(tags=["timesheets"])
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
-SCOPE = Query(default="all", pattern="^(all|team)$")
 
 me_dep = require("me.timesheets")
 hr_dep = require("timesheets.manage")
-team_dep = require_any("timesheets.manage", "timesheets.approve.team", "team.read")
-review_dep = require_any("timesheets.manage", "timesheets.approve.team")
+review_dep = require_any("timesheets.manage", APPROVE_HR)
 
 
 # ---------------------------------------------------------------- the employee
@@ -72,18 +71,18 @@ def recall(day: date, request: Request, user: User = Depends(me_dep), db: Sessio
     return svc.day_view(db, user, user.employee, "self", day)
 
 
-# ---------------------------------------------------------------- managers and HR
+# ---------------------------------------------------------------- HR (and the named approver for HR's own days)
 
 @router.get("/timesheets", response_model=list[TimesheetOut])
 def queue(status_filter: str | None = Query(default="submitted", alias="status", pattern="^(submitted|approved|rejected|all)$"),
-          scope: str = SCOPE, employee_id: uuid.UUID | None = None, month: str | None = MONTH,
-          user: User = Depends(team_dep), db: Session = Depends(get_db)):
-    return svc.queue(db, user, None if status_filter == "all" else status_filter, scope == "team", employee_id, month)
+          employee_id: uuid.UUID | None = None, month: str | None = MONTH, hr_only: bool = False,
+          user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return svc.queue(db, user, None if status_filter == "all" else status_filter, employee_id, month, hr_only)
 
 
 @router.get("/timesheets/summary")
-def summary(scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
-    return {"pending": svc.pending_count(db, user, scope == "team")}
+def summary(user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return {"pending": svc.pending_count(db, user)}
 
 
 @router.post("/timesheets/approve")
@@ -92,13 +91,13 @@ def approve_many(body: ApproveManyIn, request: Request, user: User = Depends(rev
 
 
 @router.get("/timesheets/report", response_model=ReportOut)
-def report(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
-    return svc.report(db, user, month, scope == "team")
+def report(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.report(db, user, month)
 
 
 @router.get("/timesheets/entries.csv")
-def entries_csv(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
-    label, text = svc.entries_csv(db, user, month, scope == "team")
+def entries_csv(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    label, text = svc.entries_csv(db, user, month)
     return Response(content=text, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="timesheets-{label}.csv"'})
 
 

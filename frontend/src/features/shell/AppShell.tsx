@@ -100,7 +100,7 @@ export function AppShell() {
     navigate('/login', { replace: true })
   }
 
-  const roleLabel = me ? roleNames(me.roles).join(', ') : ''
+  const roleLabel = me ? (me.role_names?.length ? me.role_names : roleNames(me.roles)).join(', ') : ''
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   return (

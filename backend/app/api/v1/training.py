@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import require, require_any
+from app.core.deps import require
 from app.core.errors import bad_request
 from app.models import User
 from app.schemas.training import (
@@ -32,7 +32,6 @@ router = APIRouter(tags=["training"])
 
 me_dep = require("me.training")
 hr_dep = require("training.manage")
-track_dep = require_any("training.manage", "team.read")
 
 
 def _file(step, data: bytes) -> Response:
@@ -158,18 +157,18 @@ def assign(pid: uuid.UUID, body: AssignIn, request: Request, background: Backgro
     return result
 
 
-# ---------------------------------------------------------------- progress (HR, and managers for their team)
+# ---------------------------------------------------------------- progress (HR)
 
 @router.get("/training/assignments", response_model=list[AssignmentOut])
 def tracker(program_id: uuid.UUID | None = None, department_id: uuid.UUID | None = None,
             state: str | None = Query(default=None, pattern="^(not_started|in_progress|completed|overdue|open)$"),
-            q: str | None = Query(default=None, max_length=100), scope: str = Query(default="all", pattern="^(all|team)$"),
-            user: User = Depends(track_dep), db: Session = Depends(get_db)):
-    return svc.tracker(db, user, program_id=program_id, department_id=department_id, state=state, q=q, team_only=scope == "team")
+            q: str | None = Query(default=None, max_length=100),
+            user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.tracker(db, user, program_id=program_id, department_id=department_id, state=state, q=q)
 
 
 @router.get("/training/assignments/{aid}", response_model=AssignmentDetail)
-def assignment(aid: uuid.UUID, user: User = Depends(track_dep), db: Session = Depends(get_db)):
+def assignment(aid: uuid.UUID, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
     a, _ = svc.visible_assignment(db, user, aid)
     return svc.detail(db, a, user)
 

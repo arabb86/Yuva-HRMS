@@ -220,7 +220,6 @@ class LeaveRequestOut(BaseModel):
     reviewed_by: str | None
     reviewed_at: datetime | None
     review_note: str | None
-    decided_by_hr: bool
     cancelled_by: str | None
     cancelled_at: datetime | None
     cancel_note: str | None
@@ -232,8 +231,6 @@ class LeaveRequestOut(BaseModel):
     can_cancel: bool
     cancel_needs_date: bool  # the leave has started: only the remaining days can be cancelled
     can_attach: bool
-    no_manager: bool
-    manager_away: bool  # the reporting manager is on approved leave today
 
 
 class CalendarLeave(BaseModel):

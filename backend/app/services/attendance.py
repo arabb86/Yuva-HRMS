@@ -9,8 +9,8 @@ Rules, in brief (defaults live in the seed and in AppSetting "attendance"):
   minutes in the office; half day = at least the half-day minutes; less = absent.
   "Left early" is flagged only when HR switches it on.
 - Approved work-from-home / on-duty days count as present even without a check-in.
-- Corrections and remote requests go to the reporting manager, or to HR when there isn't one.
-  HR can approve anything and fix any day directly. Nobody reviews their own.
+- Corrections and remote requests go to HR; HR's own go to the person the System Admin names
+  (see services/approvals.py). HR can fix any day directly. Nobody reviews their own.
 Statuses are worked out when read, never stored.
 """
 
@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.core.client_ip import IPAddress
 from app.core.config import get_settings
 from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.core.permissions import APPROVE_HR
 from app.models import (
     AttendanceDay,
     AttendanceMode,
@@ -67,7 +68,7 @@ from app.schemas.attendance import (
     Summary,
     TodayOut,
 )
-from app.services import audit
+from app.services import approvals, audit
 from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
@@ -543,20 +544,23 @@ def summarise(days: list[DayOut]) -> Summary:
 
 # ---------------------------------------------------------------- who may see whom
 
-def relation(viewer: User, emp: Employee) -> str | None:
+MANAGE = "attendance.manage"
+
+
+def relation(viewer: User, emp: Employee, db: Session | None = None) -> str | None:
     perms = viewer.permission_codes
     if viewer.employee_id == emp.id and "me.attendance" in perms:
         return "self"
-    if "attendance.manage" in perms:
+    if MANAGE in perms:
         return "hr"
-    if "team.read" in perms and emp.manager_id == viewer.employee_id:
-        return "manager"
+    if db is not None and APPROVE_HR in perms and approvals.goes_to_named(db, emp, MANAGE):
+        return "approver"
     return None
 
 
 def visible_employee(db: Session, viewer: User, employee_id: uuid.UUID) -> tuple[Employee, str]:
     emp = db.get(Employee, employee_id)
-    rel = relation(viewer, emp) if emp else None
+    rel = relation(viewer, emp, db) if emp else None
     if emp is None or rel is None:
         raise not_found("Employee not found.")
     return emp, rel
@@ -570,26 +574,24 @@ def month_for(db: Session, viewer: User, emp: Employee, rel: str, month: str | N
                     can_edit=rel == "hr" and viewer.employee_id != emp.id)
 
 
-def _people(db: Session, viewer: User, start: date, end: date, team_only: bool) -> list[Employee]:
+def _people(db: Session, start: date, end: date) -> list[Employee]:
     stmt = select(Employee).where(
         or_(Employee.date_of_joining.is_(None), Employee.date_of_joining <= end),
         or_(Employee.employment_status == EmploymentStatus.active,
             and_(Employee.date_of_exit.is_not(None), Employee.date_of_exit >= start)),
     )
-    if team_only or "attendance.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
     return list(db.scalars(stmt.order_by(Employee.full_name)).unique().all())
 
 
-def register(db: Session, viewer: User, d: date, team_only: bool) -> list[RegisterRow]:
-    people = [e for e in _people(db, viewer, d, d, team_only) if _employed(e, d)]
+def register(db: Session, viewer: User, d: date) -> list[RegisterRow]:
+    people = [e for e in _people(db, d, d) if _employed(e, d)]
     ctx = load_context(db, [e.id for e in people], d, d)
     return [RegisterRow(employee=emp_service.to_list_item(e), day=build_day(e, d, ctx)) for e in people]
 
 
-def report(db: Session, viewer: User, month: str | None, team_only: bool) -> tuple[str, list[ReportRow]]:
+def report(db: Session, viewer: User, month: str | None) -> tuple[str, list[ReportRow]]:
     start, end = parse_month(month)
-    people = _people(db, viewer, start, end, team_only)
+    people = _people(db, start, end)
     ctx = load_context(db, [e.id for e in people], start, end)
     rows = [ReportRow(employee=emp_service.to_list_item(e), summary=summarise([build_day(e, d, ctx) for d in _dates(start, end)]))
             for e in people]
@@ -702,13 +704,10 @@ def check_out(db: Session, user: User, ip: IPAddress | None, meta: RequestMeta) 
 
 # ---------------------------------------------------------------- requests
 
-def can_review(viewer: User, req: AttendanceRequest) -> bool:
-    if req.status != RequestStatus.pending or viewer.employee_id == req.employee_id:
+def can_review(db: Session, viewer: User, req: AttendanceRequest) -> bool:
+    if req.status != RequestStatus.pending:
         return False
-    perms = viewer.permission_codes
-    if "attendance.manage" in perms:
-        return True
-    return "attendance.approve.team" in perms and req.employee.manager_id == viewer.employee_id
+    return approvals.can_decide(db, viewer, req.employee, MANAGE)
 
 
 def request_out(db: Session, req: AttendanceRequest, viewer: User) -> RequestOut:
@@ -720,7 +719,7 @@ def request_out(db: Session, req: AttendanceRequest, viewer: User) -> RequestOut
         check_in_time=_hhmm(req.check_in_time), check_out_time=_hhmm(req.check_out_time), reason=req.reason,
         status=req.status, created_at=req.created_at, reviewed_by=reviewer, reviewed_at=req.reviewed_at,
         review_note=req.review_note, employee=emp_service.to_list_item(req.employee),
-        can_review=can_review(viewer, req),
+        can_review=can_review(db, viewer, req),
         can_cancel=req.status == RequestStatus.pending and req.employee_id == viewer.employee_id,
     )
 
@@ -773,27 +772,28 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
 
 def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> AttendanceRequest:
     req = db.get(AttendanceRequest, req_id)
-    if req is None or relation(viewer, req.employee) is None:
+    if req is None or relation(viewer, req.employee, db) is None:
         raise not_found("Request not found.")
     return req
 
 
-def review_queue(db: Session, viewer: User, status: str | None, team_only: bool) -> list[RequestOut]:
+def review_queue(db: Session, viewer: User, status: str | None, hr_only: bool = False) -> list[RequestOut]:
+    """HR: everyone but themselves. The named approver (without HR access): HR's own requests only."""
     stmt = select(AttendanceRequest).join(AttendanceRequest.employee).where(AttendanceRequest.employee_id != viewer.employee_id)
-    if team_only or "attendance.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
     if status:
         stmt = stmt.where(AttendanceRequest.status == RequestStatus(status))
     order = AttendanceRequest.created_at.asc() if status == "pending" else AttendanceRequest.updated_at.desc()
-    return [request_out(db, r, viewer) for r in db.scalars(stmt.order_by(order).limit(300)).unique().all()]
+    rows = db.scalars(stmt.order_by(order).limit(300)).unique().all()
+    if hr_only or MANAGE not in viewer.permission_codes:
+        rows = [r for r in rows if approvals.goes_to_named(db, r.employee, MANAGE)]
+    return [request_out(db, r, viewer) for r in rows]
 
 
-def pending_count(db: Session, viewer: User, team_only: bool) -> int:
-    stmt = select(func.count(AttendanceRequest.id)).join(AttendanceRequest.employee).where(
-        AttendanceRequest.status == RequestStatus.pending, AttendanceRequest.employee_id != viewer.employee_id)
-    if team_only or "attendance.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
-    return db.scalar(stmt) or 0
+def pending_count(db: Session, viewer: User) -> int:
+    if MANAGE not in viewer.permission_codes:
+        return len(review_queue(db, viewer, "pending"))
+    return db.scalar(select(func.count(AttendanceRequest.id)).where(
+        AttendanceRequest.status == RequestStatus.pending, AttendanceRequest.employee_id != viewer.employee_id)) or 0
 
 
 def _upsert_row(db: Session, emp: Employee, d: date) -> AttendanceDay:
@@ -824,7 +824,7 @@ def _set_times(row: AttendanceDay, d: date, ci: time | None, co: time | None, *,
 
 
 def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> None:
-    if not can_review(viewer, req):
+    if not can_review(db, viewer, req):
         if req.status != RequestStatus.pending:
             raise conflict("already_reviewed", "This request has already been dealt with.")
         raise forbidden("cannot_review", "You can’t review this request.")
@@ -876,9 +876,9 @@ def edit_day(db: Session, actor: User, emp: Employee, rel: str, d: date, data: D
     db.commit()
 
 
-def summary_counts(db: Session, viewer: User, team_only: bool) -> dict:
+def summary_counts(db: Session, viewer: User) -> dict:
     today = org_today()
-    rows = register(db, viewer, today, team_only)
+    rows = register(db, viewer, today)
     in_now = sum(1 for r in rows if r.day.check_in)
     expected = sum(1 for r in rows if r.day.day_type == "working")
     return {
@@ -886,6 +886,6 @@ def summary_counts(db: Session, viewer: User, team_only: bool) -> dict:
         "late": sum(1 for r in rows if r.day.late),
         "not_checked_in": sum(1 for r in rows if r.day.status == "not_checked_in"),
         "remote": sum(1 for r in rows if r.day.remote),
-        "pending_requests": pending_count(db, viewer, team_only),
+        "pending_requests": pending_count(db, viewer),
     }
 

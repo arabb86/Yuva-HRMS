@@ -1,7 +1,6 @@
 import { api } from './client'
 import type { Project, TaskCategory, Timesheet, TsMonth, TsReport } from './types'
 
-export type Scope = 'all' | 'team'
 export type EntryBody = { project_id: string | null; category_id: string; minutes: number; description: string }
 
 /* The employee */
@@ -13,17 +12,17 @@ export const submit = (day: string) => api<Timesheet>(`/me/timesheets/${day}/sub
 export const recall = (day: string) => api<Timesheet>(`/me/timesheets/${day}/recall`, { method: 'POST' })
 
 /* Review */
-export const queue = (status: 'submitted' | 'approved' | 'rejected' | 'all', scope: Scope, month?: string) =>
-  api<Timesheet[]>('/timesheets', { query: { status, scope, month } })
-export const summary = (scope: Scope) => api<{ pending: number }>('/timesheets/summary', { query: { scope } })
+export const queue = (status: 'submitted' | 'approved' | 'rejected' | 'all', month?: string, hrOnly = false) =>
+  api<Timesheet[]>('/timesheets', { query: { status, month, hr_only: hrOnly ? 'true' : undefined } })
+export const summary = () => api<{ pending: number }>('/timesheets/summary')
 export const approve = (id: string, note: string | null) => api<Timesheet>(`/timesheets/${id}/approve`, { method: 'POST', body: { note } })
 export const reject = (id: string, note: string) => api<Timesheet>(`/timesheets/${id}/reject`, { method: 'POST', body: { note } })
 export const approveMany = (ids: string[]) => api<{ approved: number; skipped: number }>('/timesheets/approve', { method: 'POST', body: { ids } })
 export const reopen = (id: string, note: string) => api<Timesheet>(`/timesheets/${id}/reopen`, { method: 'POST', body: { note } })
 export const employeeMonth = (id: string, month: string) => api<TsMonth>(`/timesheets/employees/${id}`, { query: { month } })
 export const employeeDay = (id: string, day: string) => api<Timesheet>(`/timesheets/employees/${id}/${day}`)
-export const report = (month: string, scope: Scope) => api<TsReport>('/timesheets/report', { query: { month, scope } })
-export const csvPath = (month: string, scope: Scope) => `/timesheets/entries.csv?month=${month}&scope=${scope}`
+export const report = (month: string) => api<TsReport>('/timesheets/report', { query: { month } })
+export const csvPath = (month: string) => `/timesheets/entries.csv?month=${month}`
 
 /* Setup */
 export const projects = () => api<Project[]>('/timesheets/setup/projects')

@@ -5,12 +5,12 @@ they are credited, pro-rating, carry forward, half days, whether weekly offs and
 negative balances, backdating, documents, who it applies to). This module only applies them.
 
 Workflow:
-- The employee applies. The reporting manager approves or rejects (a reason is needed to reject).
-  With no manager, HR does. HR can act on any request (recorded as decided by HR). Nobody decides
-  their own. Days are deducted from the balance on approval; requests waiting count as "booked".
+- The employee applies. HR approves or rejects (a reason is needed to reject); HR's own requests go
+  to the person the System Admin names (see services/approvals.py). Nobody decides their own.
+  Days are deducted from the balance on approval; requests waiting count as "booked".
 - A waiting request can be cancelled by the employee. An approved leave that hasn't started can be
-  cancelled by the employee, the manager or HR, and its days are refunded. Once it has started,
-  the manager or HR cancels the remaining days.
+  cancelled by the employee or HR, and its days are refunded. Once it has started, HR cancels the
+  remaining days.
 - Credits, carry forward and lapses are added automatically (hourly job, and on reading a balance).
 Every balance change takes a per-person-and-type lock so two approvals can't overspend.
 """
@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core import storage
 from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.core.permissions import APPROVE_HR
 from app.models import (
     CarryForward,
     CreditMethod,
@@ -59,8 +60,8 @@ from app.schemas.leave import (
     PreviewOut,
     ReportRow,
 )
+from app.services import approvals, audit
 from app.services import attendance as att
-from app.services import audit
 from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
@@ -475,11 +476,7 @@ def _contact(emp: Employee) -> str:
 
 
 def _approvers(db: Session, emp: Employee) -> list[Employee]:
-    m = emp.manager
-    if m is not None and m.employment_status == EmploymentStatus.active and m.user is not None and m.user.is_active:
-        return [m]
-    hr = db.scalars(select(User).where(User.is_active.is_(True))).unique().all()
-    return [u.employee for u in hr if "leave.manage" in u.permission_codes and u.employee_id != emp.id and u.employee]
+    return [u.employee for u in approvals.deciders(db, emp, MANAGE) if u.employee]
 
 
 def _when(r: LeaveRequest) -> str:
@@ -555,30 +552,33 @@ def document(db: Session, viewer: User, r: LeaveRequest) -> tuple[bytes, str, st
 
 # ---------------------------------------------------------------- who may do what
 
-def relation(viewer: User, emp: Employee) -> str | None:
+MANAGE = "leave.manage"
+
+
+def relation(db: Session, viewer: User, emp: Employee) -> str | None:
+    """self, hr, or approver (the person named to decide HR's own requests, for those people only)."""
     perms = viewer.permission_codes
     if viewer.employee_id == emp.id:
         return "self"
-    if "leave.manage" in perms:
+    if MANAGE in perms:
         return "hr"
-    if ("leave.approve.team" in perms or "team.read" in perms) and emp.manager_id == viewer.employee_id:
-        return "manager"
+    if APPROVE_HR in perms and approvals.goes_to_named(db, emp, MANAGE):
+        return "approver"
     return None
 
 
 def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> tuple[LeaveRequest, str]:
     r = db.get(LeaveRequest, req_id)
-    rel = relation(viewer, r.employee) if r else None
+    rel = relation(db, viewer, r.employee) if r else None
     if r is None or rel is None:
         raise not_found("Leave not found.")
     return r, rel
 
 
-def can_review(viewer: User, r: LeaveRequest) -> bool:
-    if r.status != LeaveStatus.pending or viewer.employee_id == r.employee_id:
+def can_review(db: Session, viewer: User, r: LeaveRequest) -> bool:
+    if r.status != LeaveStatus.pending:
         return False
-    perms = viewer.permission_codes
-    return "leave.manage" in perms or ("leave.approve.team" in perms and r.employee.manager_id == viewer.employee_id)
+    return approvals.can_decide(db, viewer, r.employee, MANAGE)
 
 
 def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
@@ -591,53 +591,39 @@ def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
     started = r.start_date <= today
     if rel == "self":
         return not started, False
-    can = rel == "hr" or ("leave.approve.team" in viewer.permission_codes and rel == "manager")
-    return can, started
+    return rel in ("hr", "approver"), started
 
 
-def _away_today(db: Session, emp_ids: set) -> set:
-    today = att.org_today()
-    if not emp_ids:
-        return set()
-    return set(db.scalars(select(LeaveRequest.employee_id).where(
-        LeaveRequest.employee_id.in_(emp_ids), LeaveRequest.status == LeaveStatus.approved,
-        LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)).all())
-
-
-def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = None, away: set | None = None) -> LeaveRequestOut:
-    rel = rel or relation(viewer, r.employee) or "hr"
+def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = None) -> LeaveRequestOut:
+    rel = rel or relation(db, viewer, r.employee) or "hr"
     names = _names(db, {r.reviewed_by_id, r.cancelled_by_id})
     can_cancel, remaining = _cancel_rule(viewer, r, rel)
-    mgr = r.employee.manager
-    away = away if away is not None else _away_today(db, {mgr.id} if mgr else set())
     return LeaveRequestOut(
         id=r.id, employee=emp_service.to_list_item(r.employee), leave_type=type_out(r.leave_type), leave_year=r.leave_year,
         start_date=r.start_date, end_date=r.end_date, half_day=r.half_day, days=_d(r.days), reason=r.reason, status=r.status,
         created_at=r.created_at, reviewed_by=names.get(r.reviewed_by_id), reviewed_at=r.reviewed_at, review_note=r.review_note,
-        decided_by_hr=r.decided_by_hr, cancelled_by=names.get(r.cancelled_by_id), cancelled_at=r.cancelled_at,
+        cancelled_by=names.get(r.cancelled_by_id), cancelled_at=r.cancelled_at,
         cancel_note=r.cancel_note, original_end_date=r.original_end_date, document_name=r.document_name,
         document_required=_document_required(r.leave_type, _d(r.days)) and not r.document_key,
-        can_review=can_review(viewer, r), can_cancel=can_cancel, cancel_needs_date=remaining,
+        can_review=can_review(db, viewer, r), can_cancel=can_cancel, cancel_needs_date=remaining,
         can_attach=rel == "self" and r.status in OPEN and r.end_date >= att.org_today() - timedelta(days=30),
-        no_manager=mgr is None, manager_away=bool(mgr and mgr.id in away),
     )
 
 
 # ---------------------------------------------------------------- deciding
 
 def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str | None, meta: RequestMeta) -> list[OutgoingEmail]:
-    if not can_review(viewer, r):
+    if not can_review(db, viewer, r):
         if r.status != LeaveStatus.pending:
             raise conflict("already_decided", "This leave has already been dealt with.")
         raise forbidden("cannot_review", "You can’t decide this leave.")
     if not approve and not note:
         raise bad_request("note_required", "Say why you’re rejecting it.", {"note": "Add a short reason."})
-    by_hr = r.employee.manager_id != viewer.employee_id
     lt = r.leave_type
     if approve:
-        if _document_required(lt, _d(r.days)) and not r.document_key and not (by_hr and note):
+        if _document_required(lt, _d(r.days)) and not r.document_key and not note:
             raise conflict("document_required", f"{lt.name} over {fmt_days(_d(lt.document_after_days))} needs a supporting "
-                           "document. Ask them to attach it" + (", or approve with a note explaining why not." if by_hr else "."))
+                           "document. Ask them to attach it, or approve with a note explaining why not.")
         _lock(db, r.employee_id, lt.id)
         bal = _sum(db, r.employee_id, lt.id, r.leave_year) - _booked(db, r.employee_id, lt.id, r.leave_year, exclude=r.id)
         if _d(r.days) > bal and not lt.allow_negative:
@@ -649,11 +635,10 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
     r.reviewed_by_id = viewer.id
     r.reviewed_at = _now()
     r.review_note = note
-    r.decided_by_hr = by_hr
     audit.record(db, "leave.approved" if approve else "leave.rejected", actor_id=viewer.id, meta=meta, entity_type="employee",
                  entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
                                                    "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
-                                                   "days": str(_d(r.days)), "by_hr": by_hr, "note": note})
+                                                   "days": str(_d(r.days)), "note": note})
     reviewer = viewer.employee.full_name if viewer.employee else "HR"
     emails = [_mail(db, r.employee, "leave_approved" if approve else "leave_rejected", r, reviewer=reviewer, note=note or "")]
     db.commit()
@@ -665,7 +650,7 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
     can, remaining = _cancel_rule(viewer, r, rel)
     if not can:
         if rel == "self" and r.status == LeaveStatus.approved and r.start_date <= att.org_today():
-            raise forbidden("leave_started", "This leave has started. Ask your manager or HR to cancel the remaining days.")
+            raise forbidden("leave_started", "This leave has started. Ask HR to cancel the remaining days.")
         raise conflict("cannot_cancel", "This leave can’t be cancelled.")
     if rel != "self" and not note:
         raise bad_request("note_required", "Say why you’re cancelling it.", {"note": "Add a short reason."})
@@ -716,15 +701,9 @@ def my_requests(db: Session, user: User) -> list[LeaveRequestOut]:
     return [request_out(db, r, user, "self") for r in rows]
 
 
-def _scope(stmt, viewer: User, team_only: bool):
-    if team_only or "leave.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
-    return stmt
-
-
-def queue(db: Session, viewer: User, status: str | None, team_only: bool, q: str | None) -> list[LeaveRequestOut]:
-    stmt = _scope(select(LeaveRequest).join(LeaveRequest.employee), viewer, team_only).where(
-        LeaveRequest.employee_id != viewer.employee_id)
+def queue(db: Session, viewer: User, status: str | None, q: str | None, hr_only: bool = False) -> list[LeaveRequestOut]:
+    """HR: everyone's requests but their own. The named approver (without HR access): HR's requests only."""
+    stmt = select(LeaveRequest).join(LeaveRequest.employee).where(LeaveRequest.employee_id != viewer.employee_id)
     if status:
         stmt = stmt.where(LeaveRequest.status == LeaveStatus(status))
     if q:
@@ -732,13 +711,14 @@ def queue(db: Session, viewer: User, status: str | None, team_only: bool, q: str
         stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like)))
     order = LeaveRequest.start_date.asc() if status == "pending" else LeaveRequest.updated_at.desc()
     rows = db.scalars(stmt.order_by(order).limit(300)).unique().all()
-    away = _away_today(db, {r.employee.manager_id for r in rows if r.employee.manager_id})
-    return [request_out(db, r, viewer, away=away) for r in rows]
+    if hr_only or MANAGE not in viewer.permission_codes:
+        rows = [r for r in rows if approvals.goes_to_named(db, r.employee, MANAGE)]
+    return [request_out(db, r, viewer) for r in rows]
 
 
-def calendar(db: Session, viewer: User, month: str | None, team_only: bool) -> list[CalendarRow]:
+def calendar(db: Session, viewer: User, month: str | None) -> list[CalendarRow]:
     start, end = att.parse_month(month)
-    people_stmt = _scope(select(Employee), viewer, team_only).where(
+    people_stmt = select(Employee).where(
         or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= start))
     people = list(db.scalars(people_stmt.order_by(Employee.full_name)).unique().all())
     ids = [p.id for p in people]
@@ -765,11 +745,11 @@ def employee_view(db: Session, viewer: User, emp: Employee, rel: str, year: int 
                             can_adjust=rel == "hr" and viewer.employee_id != emp.id)
 
 
-def report(db: Session, viewer: User, year: int | None, team_only: bool) -> tuple[int, list[ReportRow]]:
+def report(db: Session, viewer: User, year: int | None) -> tuple[int, list[ReportRow]]:
     sm = start_month(db)
     y = year if year is not None else year_of(att.org_today(), sm)
     ystart, _ = year_range(y, sm)
-    people = db.scalars(_scope(select(Employee), viewer, team_only).where(
+    people = db.scalars(select(Employee).where(
         or_(Employee.employment_status == EmploymentStatus.active, Employee.date_of_exit >= ystart))
         .order_by(Employee.full_name)).unique().all()
     rows = []
@@ -792,11 +772,11 @@ def report_csv(rows: list[ReportRow]) -> str:
     return out.getvalue()
 
 
-def summary(db: Session, viewer: User, team_only: bool) -> LeaveSummary:
+def summary(db: Session, viewer: User) -> LeaveSummary:
     today = att.org_today()
-    pending = db.scalar(_scope(select(func.count(LeaveRequest.id)).join(LeaveRequest.employee), viewer, team_only).where(
-        LeaveRequest.status == LeaveStatus.pending, LeaveRequest.employee_id != viewer.employee_id)) or 0
-    away = db.scalar(_scope(select(func.count(func.distinct(LeaveRequest.employee_id))).join(LeaveRequest.employee), viewer,
-                            team_only).where(LeaveRequest.status == LeaveStatus.approved, LeaveRequest.start_date <= today,
-                                             LeaveRequest.end_date >= today)) or 0
+    pending = len(queue(db, viewer, "pending", None)) if MANAGE not in viewer.permission_codes else db.scalar(
+        select(func.count(LeaveRequest.id)).where(LeaveRequest.status == LeaveStatus.pending,
+                                                  LeaveRequest.employee_id != viewer.employee_id)) or 0
+    away = db.scalar(select(func.count(func.distinct(LeaveRequest.employee_id))).where(
+        LeaveRequest.status == LeaveStatus.approved, LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)) or 0
     return LeaveSummary(pending=pending, on_leave_today=away)

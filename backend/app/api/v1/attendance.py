@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.client_ip import client_ip
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
+from app.core.permissions import APPROVE_HR
 from app.models import User
 from app.schemas.attendance import (
     DayEditIn,
@@ -37,11 +38,9 @@ router = APIRouter(tags=["attendance"])
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
 STATUS = Query(default="pending", alias="status", pattern="^(pending|approved|rejected|cancelled)$")
 # Managers who are also HR can narrow lists to their own team.
-SCOPE = Query(default="all", pattern="^(all|team)$")
 
 me_dep = require("me.attendance")
-team_or_hr = require_any("attendance.manage", "team.read")
-review_dep = require_any("attendance.manage", "attendance.approve.team")
+review_dep = require_any("attendance.manage", APPROVE_HR)
 hr_dep = require("attendance.manage")
 
 
@@ -86,26 +85,26 @@ def cancel_request(req_id: uuid.UUID, request: Request, user: User = Depends(me_
     return svc.request_out(db, req, user)
 
 
-# ---------------------------------------------------------------- managers and HR
+# ---------------------------------------------------------------- HR (and the named approver for HR's own requests)
 
 @router.get("/attendance/summary")
-def summary(scope: str = SCOPE, user: User = Depends(team_or_hr), db: Session = Depends(get_db)):
-    return svc.summary_counts(db, user, scope == "team")
+def summary(user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.summary_counts(db, user)
 
 
 @router.get("/attendance/register", response_model=list[RegisterRow])
-def register(day: date | None = None, scope: str = SCOPE, user: User = Depends(team_or_hr), db: Session = Depends(get_db)):
-    return svc.register(db, user, day or svc.org_today(), scope == "team")
+def register(day: date | None = None, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.register(db, user, day or svc.org_today())
 
 
 @router.get("/attendance/report", response_model=list[ReportRow])
-def report(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_or_hr), db: Session = Depends(get_db)):
-    return svc.report(db, user, month, scope == "team")[1]
+def report(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.report(db, user, month)[1]
 
 
 @router.get("/attendance/report.csv")
-def report_csv(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_or_hr), db: Session = Depends(get_db)):
-    label, rows = svc.report(db, user, month, scope == "team")
+def report_csv(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    label, rows = svc.report(db, user, month)
     return Response(content=svc.report_csv(label, rows), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="attendance-{label}.csv"'})
 
@@ -125,8 +124,8 @@ def edit_day(employee_id: uuid.UUID, day: date, body: DayEditIn, request: Reques
 
 
 @router.get("/attendance/requests", response_model=list[RequestOut])
-def requests(status_filter: str = STATUS, scope: str = SCOPE, user: User = Depends(review_dep), db: Session = Depends(get_db)):
-    return svc.review_queue(db, user, status_filter, scope == "team")
+def requests(status_filter: str = STATUS, hr_only: bool = False, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return svc.review_queue(db, user, status_filter, hr_only)
 
 
 @router.post("/attendance/requests/{req_id}/approve", response_model=RequestOut)

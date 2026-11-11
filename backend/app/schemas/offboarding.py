@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models import ChecklistOwner, ExitType
+from app.models import ExitType
 from app.schemas.employees import EmployeeListItem, _clean
 
 
@@ -59,7 +59,6 @@ class TickIn(BaseModel):
 class TemplateItemIn(BaseModel):
     title: str = Field(min_length=2, max_length=150)
     description: str | None = Field(default=None, max_length=300)
-    owner: ChecklistOwner = ChecklistOwner.hr
 
     clean = field_validator("title", "description")(classmethod(_note))
 
@@ -67,7 +66,6 @@ class TemplateItemIn(BaseModel):
 class TemplateItemPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=150)
     description: str | None = Field(default=None, max_length=300)
-    owner: ChecklistOwner | None = None
     is_active: bool | None = None
 
     clean = field_validator("title", "description")(classmethod(_note))
@@ -77,7 +75,6 @@ class TemplateItemOut(BaseModel):
     id: uuid.UUID
     title: str
     description: str | None
-    owner: ChecklistOwner
     is_active: bool
 
 
@@ -85,7 +82,6 @@ class ChecklistItemOut(BaseModel):
     id: uuid.UUID
     title: str
     description: str | None
-    owner: ChecklistOwner
     done: bool
     done_at: datetime | None
     done_by: str | None
@@ -94,7 +90,7 @@ class ChecklistItemOut(BaseModel):
 
 
 class ExitViewer(BaseModel):
-    relation: Literal["hr", "self", "manager"]
+    relation: Literal["hr", "self"]
     can_accept: bool
     can_edit: bool
     can_cancel: bool

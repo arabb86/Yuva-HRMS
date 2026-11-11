@@ -10,17 +10,18 @@ import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from '@/features/auth/PasswordPages'
 import { EmployeesPage } from '@/features/employees/EmployeesPage'
-import { EmployeeProfilePage, MyProfilePage, OrganisationPage, TeamMemberPage, TeamPage } from '@/features/employees/pages'
+import { EmployeeProfilePage, MyProfilePage, OrganisationPage } from '@/features/employees/pages'
 import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
 import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
 import { MyPayslipsPage, PayrollPage } from '@/features/payroll/pages'
 import { HrTrainingPage, ProgramPage } from '@/features/training/Hr'
-import { MyTrainingDetailPage, MyTrainingPage, TeamTrainingPage } from '@/features/training/pages'
+import { MyTrainingDetailPage, MyTrainingPage } from '@/features/training/pages'
+import { HrRequestsPage } from '@/features/approvals/HrRequestsPage'
 import { RunPage } from '@/features/payroll/Runs'
-import { EmployeeTimesheetsPage, HrTimesheetsPage, MyTimesheetsPage, TeamTimesheetsPage } from '@/features/timesheets/pages'
-import { EmployeeLeavePage, HrLeavePage, MyLeavePage, TeamLeavePage } from '@/features/leave/pages'
-import { EmployeeAttendancePage, HrAttendancePage, MyAttendancePage, TeamAttendancePage } from '@/features/attendance/pages'
+import { EmployeeTimesheetsPage, HrTimesheetsPage, MyTimesheetsPage } from '@/features/timesheets/pages'
+import { EmployeeLeavePage, HrLeavePage, MyLeavePage } from '@/features/leave/pages'
+import { EmployeeAttendancePage, HrAttendancePage, MyAttendancePage } from '@/features/attendance/pages'
 import { NewHirePage } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
@@ -71,18 +72,12 @@ export default function App() {
                 <Route path="/hr/onboarding" element={<RequirePermission permission="onboarding.manage"><OnboardingListPage /></RequirePermission>} />
                 <Route path="/hr/onboarding/:id" element={<RequirePermission permission="onboarding.manage"><OnboardingReviewPage /></RequirePermission>} />
                 <Route path="/me/attendance" element={<RequirePermission permission="me.attendance"><MyAttendancePage /></RequirePermission>} />
-                <Route path="/team/attendance" element={<RequirePermission permission="team.read"><TeamAttendancePage /></RequirePermission>} />
-                <Route path="/team/attendance/:id" element={<RequirePermission permission="team.read"><EmployeeAttendancePage back={{ to: '/team/attendance', label: 'Team attendance' }} /></RequirePermission>} />
                 <Route path="/hr/attendance" element={<RequirePermission permission="attendance.manage"><HrAttendancePage /></RequirePermission>} />
                 <Route path="/hr/attendance/:id" element={<RequirePermission permission="attendance.manage"><EmployeeAttendancePage back={{ to: '/hr/attendance', label: 'Attendance' }} /></RequirePermission>} />
                 <Route path="/me/leave" element={<RequirePermission permission="me.leave"><MyLeavePage /></RequirePermission>} />
-                <Route path="/team/leave" element={<RequirePermission permission="leave.approve.team"><TeamLeavePage /></RequirePermission>} />
-                <Route path="/team/leave/:id" element={<RequirePermission permission="leave.approve.team"><EmployeeLeavePage back={{ to: '/team/leave?view=balances', label: 'Team leave' }} /></RequirePermission>} />
                 <Route path="/hr/leave" element={<RequirePermission permission="leave.manage"><HrLeavePage /></RequirePermission>} />
                 <Route path="/hr/leave/:id" element={<RequirePermission permission="leave.manage"><EmployeeLeavePage back={{ to: '/hr/leave?view=balances', label: 'Leave' }} /></RequirePermission>} />
                 <Route path="/me/timesheets" element={<RequirePermission permission="me.timesheets"><MyTimesheetsPage /></RequirePermission>} />
-                <Route path="/team/timesheets" element={<RequirePermission permission="timesheets.approve.team"><TeamTimesheetsPage /></RequirePermission>} />
-                <Route path="/team/timesheets/:id" element={<RequirePermission permission="timesheets.approve.team"><EmployeeTimesheetsPage back={{ to: '/team/timesheets?view=report', label: 'Team timesheets' }} /></RequirePermission>} />
                 <Route path="/hr/timesheets" element={<RequirePermission permission="timesheets.manage"><HrTimesheetsPage /></RequirePermission>} />
                 <Route path="/hr/timesheets/:id" element={<RequirePermission permission="timesheets.manage"><EmployeeTimesheetsPage back={{ to: '/hr/timesheets?view=report', label: 'Timesheets' }} /></RequirePermission>} />
                 <Route path="/me/payslips" element={<RequirePermission permission="me.payslips"><MyPayslipsPage /></RequirePermission>} />
@@ -90,15 +85,13 @@ export default function App() {
                 <Route path="/hr/payroll/:month" element={<RequirePermission permission="payroll.read"><RunPage /></RequirePermission>} />
                 <Route path="/me/training" element={<RequirePermission permission="me.training"><MyTrainingPage /></RequirePermission>} />
                 <Route path="/me/training/:id" element={<RequirePermission permission="me.training"><MyTrainingDetailPage /></RequirePermission>} />
-                <Route path="/team/training" element={<RequirePermission permission="team.read"><TeamTrainingPage /></RequirePermission>} />
                 <Route path="/hr/training" element={<RequirePermission permission="training.manage"><HrTrainingPage /></RequirePermission>} />
                 <Route path="/hr/training/:id" element={<RequirePermission permission="training.manage"><ProgramPage /></RequirePermission>} />
                 <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
+                <Route path="/approvals" element={<RequirePermission permission="approvals.hr_requests"><HrRequestsPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
                 <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
-                <Route path="/team" element={<RequirePermission permission="team.read"><TeamPage /></RequirePermission>} />
-                <Route path="/team/:id" element={<RequirePermission permission="team.read"><TeamMemberPage /></RequirePermission>} />
                 {PLACEHOLDERS.map((item) => (
                   <Route
                     key={item.to}

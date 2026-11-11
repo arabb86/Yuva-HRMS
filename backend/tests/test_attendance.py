@@ -40,20 +40,19 @@ def _setup(client):
     with SessionLocal() as db:
         ensure_attendance_defaults(db)
     hr_code, _, hr_uid = make_user(["hr_admin"], "Hema Rao", "hema@example.com")
-    mgr_code, _, mgr_uid = make_user(["manager"], "Mohan Das", "mohan@example.com")
+    mgr_code, _, mgr_uid = make_user(["hr_admin"], "Harsh Pal", "harsh@example.com")
     emp_code, _, emp_uid = make_user(["employee"], "Esha Nair", "esha@example.com")
     solo_code, _, solo_uid = make_user(["employee"], "Sam Iyer", "sam@example.com")
-    other_code, _, _ = make_user(["manager"], "Omar Khan", "omar@example.com")
+    other_code, _, _ = make_user(["employee"], "Omar Khan", "omar@example.com")
+    admin_code, _, _ = make_user(["super_admin"], "Arun Sen", "arun@example.com")
     with SessionLocal() as db:
-        mgr = db.get(User, mgr_uid).employee
         for uid in (hr_uid, mgr_uid, emp_uid, solo_uid):
             db.get(User, uid).employee.date_of_joining = date(2024, 1, 1)
-        db.get(User, emp_uid).employee.manager_id = mgr.id
         db.commit()
         ids = {k: str(db.get(User, u).employee_id) for k, u in (("hr", hr_uid), ("mgr", mgr_uid), ("emp", emp_uid), ("solo", solo_uid))}
     tok = lambda code: auth(login(client, code)["access_token"])  # noqa: E731
     return {"hr": tok(hr_code), "mgr": tok(mgr_code), "emp": tok(emp_code), "solo": tok(solo_code), "other": tok(other_code),
-            "ids": ids}
+            "admin": tok(admin_code), "ids": ids}
 
 
 def _put_day(emp_id, d: date, ci: str | None, co: str | None):
@@ -172,7 +171,7 @@ def test_day_statuses_follow_the_shift(client):
 
 # ---------------------------------------------------------------- requests and approvals
 
-def test_correction_goes_to_the_manager(client):
+def test_correction_goes_to_hr(client):
     s = _setup(client)
     fri = date(2026, 10, 9)
     body = {"kind": "correction", "start_date": fri.isoformat(), "check_in_time": "10:00", "check_out_time": "19:00",
@@ -189,30 +188,35 @@ def test_correction_goes_to_the_manager(client):
     month = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
     assert next(x for x in month["days"] if x["date"] == fri.isoformat())["has_pending_request"]
 
-    # The manager sees it; another manager doesn't; the employee can't approve their own.
+    # HR sees it; nobody else does; the employee can't approve their own.
     queue = client.get("/api/v1/attendance/requests", headers=s["mgr"]).json()
     assert [q["id"] for q in queue] == [req["id"]] and queue[0]["can_review"]
-    assert client.get("/api/v1/attendance/requests", headers=s["other"]).json() == []
-    assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["other"], json={}).status_code == 404
+    assert client.get("/api/v1/attendance/requests", headers=s["other"]).status_code == 403
+    assert client.get("/api/v1/attendance/requests", headers=s["admin"]).json() == []
+    assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["admin"], json={}).status_code == 404
     assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["emp"], json={}).status_code == 403
     assert client.post(f"/api/v1/attendance/requests/{req['id']}/reject", headers=s["mgr"], json={}).json()["code"] == "note_required"
     r = client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={"note": "OK"})
-    assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Mohan Das"
+    assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Harsh Pal"
     assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={}).json()["code"] == "already_reviewed"
     day = next(x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]
                if x["date"] == fri.isoformat())
     assert day["status"] == "present" and day["is_corrected"] and day["check_in"] == "10:00"
 
-    # The manager sees the team register and month, never other people's.
-    m = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["mgr"])
-    assert m.status_code == 200 and m.json()["can_edit"] is False
-    assert client.get(f"/api/v1/attendance/employees/{s['ids']['solo']}?month=2026-10", headers=s["mgr"]).status_code == 404
-    reg = client.get("/api/v1/attendance/register", headers=s["mgr"]).json()
-    assert [r["employee"]["full_name"] for r in reg] == ["Esha Nair"]
-    assert client.get("/api/v1/attendance/register", headers=s["emp"]).status_code == 403
+    # Only HR sees other people's attendance.
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["other"]).status_code == 404
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["admin"]).status_code == 404
+    for who in ("emp", "admin"):
+        assert client.get("/api/v1/attendance/register", headers=s[who]).status_code == 403
+
+    # HR's own request goes to the System Admin (until someone else is named), not to other HR.
+    hr_req = client.post("/api/v1/me/attendance/requests", headers=s["hr"], json=body).json()
+    assert client.post(f"/api/v1/attendance/requests/{hr_req['id']}/approve", headers=s["mgr"], json={}).status_code == 403
+    assert [q["id"] for q in client.get("/api/v1/attendance/requests", headers=s["admin"]).json()] == [hr_req["id"]]
+    assert client.post(f"/api/v1/attendance/requests/{hr_req['id']}/approve", headers=s["admin"], json={}).json()["status"] == "approved"
 
 
-def test_no_manager_falls_back_to_hr_and_wfh_skips_the_network(client, at):
+def test_work_from_home_skips_the_network(client, at):
     s = _setup(client)
     home = at(HOME)
     today = svc.org_today()
@@ -221,7 +225,6 @@ def test_no_manager_falls_back_to_hr_and_wfh_skips_the_network(client, at):
     r = client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=wfh)
     assert r.status_code == 201
     assert client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=wfh).json()["code"] == "request_exists"
-    assert client.get("/api/v1/attendance/requests", headers=s["mgr"]).json() == []
     hr_q = client.get("/api/v1/attendance/requests", headers=s["hr"]).json()
     assert len(hr_q) == 1 and hr_q[0]["can_review"]
     assert home.post("/api/v1/me/attendance/check-in", headers=s["solo"]).status_code == 403  # still pending
@@ -242,7 +245,7 @@ def test_hr_fixes_days_but_not_their_own(client):
     d = date(2026, 10, 8)
     body = {"check_in_time": "10:00", "check_out_time": "19:00", "note": "Badge reader log"}
     url = f"/api/v1/attendance/employees/{s['ids']['emp']}/days/{d.isoformat()}"
-    assert client.put(url, headers=s["mgr"], json=body).status_code == 403
+    assert client.put(url, headers=s["other"], json=body).status_code == 403
     assert client.put(url, headers=s["hr"], json=body).status_code == 204
     m = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["hr"]).json()
     assert m["can_edit"] and next(x for x in m["days"] if x["date"] == d.isoformat())["status"] == "present"
@@ -264,7 +267,7 @@ def test_shifts_holidays_networks_and_report(client):
     early = {"name": "Early", "grace_minutes": 10, "days": [
         {"weekday": wd, "start_time": "08:00", "end_time": "17:00", "full_day_minutes": 480, "half_day_minutes": 240}
         for wd in range(5)]}
-    assert client.post("/api/v1/attendance/shifts", headers=s["mgr"], json=early).status_code == 403
+    assert client.post("/api/v1/attendance/shifts", headers=s["other"], json=early).status_code == 403
     r = client.post("/api/v1/attendance/shifts", headers=s["hr"], json=early)
     assert r.status_code == 201 and not r.json()["is_default"]
     sid = r.json()["id"]
@@ -299,11 +302,11 @@ def test_shifts_holidays_networks_and_report(client):
     assert client.patch(f"/api/v1/attendance/networks/{nid}", headers=s["hr"], json={"is_active": False}).json()["is_active"] is False
     assert client.delete(f"/api/v1/attendance/networks/{nid}", headers=s["hr"]).status_code == 204
 
-    # Monthly report: HR sees everyone, the manager their team; CSV downloads.
+    # Monthly report: HR sees everyone; CSV downloads.
     _put_day(s["ids"]["emp"], date(2026, 10, 5), "08:00", "17:00")
     rows = client.get("/api/v1/attendance/report?month=2026-10", headers=s["hr"]).json()
-    assert len(rows) == 5
-    assert [r["employee"]["full_name"] for r in client.get("/api/v1/attendance/report?month=2026-10", headers=s["mgr"]).json()] == ["Esha Nair"]
+    assert len(rows) == 6
+    assert client.get("/api/v1/attendance/report?month=2026-10", headers=s["admin"]).status_code == 403
     csv = client.get("/api/v1/attendance/report.csv?month=2026-10", headers=s["hr"])
     assert csv.headers["content-type"].startswith("text/csv") and "attendance-2026-10.csv" in csv.headers["content-disposition"]
     assert csv.text.splitlines()[0].startswith("Employee ID,Name") and "Esha Nair" in csv.text

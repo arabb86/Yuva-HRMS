@@ -10,7 +10,7 @@ import { NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
 import { formatDateTime } from '@/lib/format'
 import { formatDate } from '@/lib/labels'
-import { KIND, MY_SOURCE, Progress, StatePill, StepContent, Tracker, downloadStep, dueText, errText } from './shared'
+import { KIND, MY_SOURCE, Progress, StatePill, StepContent, downloadStep, dueText, errText } from './shared'
 
 /* ---------------------------------------------------------------- my training */
 
@@ -136,16 +136,5 @@ function StepCard({ n, s, canTick, busy, onTick, download }: {
         </div>
       </div>
     </li>
-  )
-}
-
-/* ---------------------------------------------------------------- my team */
-
-export function TeamTrainingPage() {
-  return (
-    <>
-      <PageHeader title="Team training" description="Training assigned to the people who report to you, and how far they’ve got." />
-      <Card><Tracker scope="team" /></Card>
-    </>
   )
 }

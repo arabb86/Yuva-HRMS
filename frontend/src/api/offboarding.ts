@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { ExitCase, ExitListItem, ExitStatus, ExitSummary, ExitTemplateItem, ExitType, ChecklistOwner } from './types'
+import type { ExitCase, ExitListItem, ExitStatus, ExitSummary, ExitTemplateItem, ExitType } from './types'
 
 /* The employee */
 export const getMine = () => api<ExitCase | null>('/me/exit')
@@ -28,7 +28,7 @@ export const complete = (id: string) => api<ExitCase>(`/exits/${id}/complete`, {
 
 /* Checklist template */
 export const listTemplate = () => api<ExitTemplateItem[]>('/exit-checklist')
-export const addTemplate = (body: { title: string; description: string | null; owner: ChecklistOwner }) =>
+export const addTemplate = (body: { title: string; description: string | null }) =>
   api<ExitTemplateItem>('/exit-checklist', { method: 'POST', body })
 export const updateTemplate = (id: string, body: Partial<Omit<ExitTemplateItem, 'id'>>) =>
   api<ExitTemplateItem>(`/exit-checklist/${id}`, { method: 'PATCH', body })

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import bad_request, conflict, forbidden, not_found
-from app.core.permissions import PRIVILEGED_ROLES
+from app.core.permissions import ADMIN_PERMISSIONS, PRIVILEGED_ROLES
 from app.core.security import generate_temporary_password, hash_password
 from app.models import (
     EmailLog,
@@ -50,8 +50,12 @@ def _resolve_roles(db: Session, codes: list[str], actor: User | None) -> list[Ro
     if unknown:
         raise bad_request("unknown_role", "Unknown role.", {"roles": f"Unknown role: {', '.join(unknown)}"})
     if actor is not None and (set(wanted) & PRIVILEGED_ROLES) and not (set(actor.role_codes) & PRIVILEGED_ROLES):
-        raise forbidden("cannot_grant_role", "Only a Super Admin can grant the Super Admin role.")
+        raise forbidden("cannot_grant_role", "Only a System Admin can grant the System Admin role.")
     return list(roles)
+
+
+def _is_admin_role(role: Role) -> bool:
+    return role.code in PRIVILEGED_ROLES or bool({p.code for p in role.permissions} & ADMIN_PERMISSIONS)
 
 
 def _invite_email(db: Session, user: User, temp_password: str) -> OutgoingEmail:
@@ -142,11 +146,12 @@ def set_roles(db: Session, target: User, codes: list[str], actor: User, meta: Re
     roles = _resolve_roles(db, codes, actor)
     before = target.role_codes
     after = sorted(r.code for r in roles)
-    touches_privileged = (set(before) ^ set(after)) & PRIVILEGED_ROLES
-    if touches_privileged and not (set(actor.role_codes) & PRIVILEGED_ROLES):
-        raise forbidden("cannot_grant_role", "Only a Super Admin can change the Super Admin role.")
+    changed = {r.code: r for r in [*target.roles, *roles]}
+    touches_admin = any(_is_admin_role(changed[c]) for c in set(before) ^ set(after))
+    if touches_admin and not (set(actor.role_codes) & PRIVILEGED_ROLES):
+        raise forbidden("cannot_grant_role", "Only a System Admin can give or take away administration roles.")
     if "super_admin" in before and "super_admin" not in after and target.is_active and _active_super_admins(db) <= 1:
-        raise conflict("last_super_admin", "There must be at least one active Super Admin.")
+        raise conflict("last_super_admin", "There must be at least one active System Admin.")
     target.roles = roles
     target.token_version += 1  # new permissions take effect on the next request
     audit.record(db, "user.roles.changed", actor_id=actor.id, meta=meta, entity_type="user", entity_id=target.id,
@@ -160,7 +165,7 @@ def set_active(db: Session, target: User, active: bool, actor: User, meta: Reque
     if target.is_active == active:
         return target
     if not active and "super_admin" in target.role_codes and _active_super_admins(db) <= 1:
-        raise conflict("last_super_admin", "There must be at least one active Super Admin.")
+        raise conflict("last_super_admin", "There must be at least one active System Admin.")
     target.is_active = active
     target.token_version += 1
     if not active:

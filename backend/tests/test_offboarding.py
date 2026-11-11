@@ -13,17 +13,15 @@ from tests.conftest import auth, login, make_user
 
 
 def _setup(client):
-    """HR, a manager and their direct report, all signed in."""
+    """HR, another employee and the System Admin, all signed in."""
     with SessionLocal() as db:
         ensure_exit_checklist(db)
     hr_code, _, hr_uid = make_user(["hr_admin"], "Hema Rao", "hema@example.com")
-    mgr_code, _, mgr_uid = make_user(["manager"], "Mohan Das", "mohan@example.com")
+    mgr_code, _, _ = make_user(["super_admin"], "Arun Sen", "arun@example.com")
     emp_code, _, emp_uid = make_user(["employee"], "Esha Nair", "esha@example.com")
-    other_code, _, _ = make_user(["manager"], "Omar Khan", "omar@example.com")
+    other_code, _, _ = make_user(["employee"], "Omar Khan", "omar@example.com")
     with SessionLocal() as db:
-        mgr = db.get(User, mgr_uid).employee
         emp = db.get(User, emp_uid).employee
-        emp.manager_id = mgr.id
         emp.date_of_joining = date(2024, 1, 1)
         db.commit()
         emp_id = str(emp.id)
@@ -47,14 +45,13 @@ def test_resignation_accept_checklist_and_automatic_cut_off(client):
     assert case["status"] == "requested" and case["viewer"]["can_withdraw"] and case["items"] == []
     assert client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": asked}).status_code == 409
 
-    # HR sees it waiting for review; the manager sees it without the reason; another manager can't see it.
+    # HR sees it waiting for review; nobody else can see it, the System Admin included.
     assert [x["id"] for x in client.get("/api/v1/exits?status=requested", headers=s["hr"]).json()] == [case["id"]]
     assert client.get("/api/v1/exits/summary", headers=s["hr"]).json()["requested"] == 1
-    m = client.get(f"/api/v1/employees/{s['emp_id']}/exit", headers=s["mgr"]).json()
-    assert m["reason"] is None and m["viewer"]["relation"] == "manager"
+    assert client.get(f"/api/v1/employees/{s['emp_id']}/exit", headers=s["mgr"]).status_code == 404
     assert client.get(f"/api/v1/exits/{case['id']}", headers=s["other"]).status_code == 404
     assert client.get("/api/v1/exits", headers=s["mgr"]).status_code == 403
-    assert client.post(f"/api/v1/exits/{case['id']}/accept", headers=s["mgr"], json={"last_working_day": asked}).status_code == 403
+    assert client.post(f"/api/v1/exits/{case['id']}/accept", headers=s["mgr"], json={"last_working_day": asked}).status_code == 404
 
     # HR accepts with an agreed day: the checklist is copied and the date shows on the profile.
     agreed = (org_today() + timedelta(days=20)).isoformat()
@@ -66,16 +63,14 @@ def test_resignation_accept_checklist_and_automatic_cut_off(client):
     assert client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()["date_of_exit"] == agreed
     assert client.post("/api/v1/me/resignation/withdraw", headers=s["emp"]).status_code == 409
 
-    # The manager ticks the handover only; HR ticks anything.
-    handover = next(i for i in case["items"] if i["owner"] == "manager")
-    laptop = next(i for i in case["items"] if i["owner"] == "hr")
-    mv = client.get(f"/api/v1/exits/{case['id']}", headers=s["mgr"]).json()
-    assert next(i for i in mv["items"] if i["id"] == handover["id"])["can_tick"]
-    assert not next(i for i in mv["items"] if i["id"] == laptop["id"])["can_tick"]
-    r = client.patch(f"/api/v1/exits/{case['id']}/items/{handover['id']}", headers=s["mgr"], json={"done": True, "note": "Docs shared"})
+    # HR ticks every item; nobody else can.
+    handover = next(i for i in case["items"] if i["title"] == "Knowledge handover")
+    laptop = next(i for i in case["items"] if i["title"] == "Return laptop and equipment")
+    assert all(i["can_tick"] for i in case["items"]) and "owner" not in handover
+    r = client.patch(f"/api/v1/exits/{case['id']}/items/{handover['id']}", headers=s["hr"], json={"done": True, "note": "Docs shared"})
     assert r.status_code == 200 and r.json()["progress_done"] == 1
-    assert next(i for i in r.json()["items"] if i["id"] == handover["id"])["done_by"] == "Mohan Das"
-    assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["mgr"], json={"done": True}).status_code == 403
+    assert next(i for i in r.json()["items"] if i["id"] == handover["id"])["done_by"] == "Hema Rao"
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["mgr"], json={"done": True}).status_code == 404
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["hr"], json={"done": True}).status_code == 200
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["emp"], json={"done": False}).status_code == 403
 
@@ -161,7 +156,7 @@ def test_checklist_template(client):
     items = client.get("/api/v1/exit-checklist", headers=s["hr"]).json()
     assert len(items) == 6
     assert client.get("/api/v1/exit-checklist", headers=s["mgr"]).status_code == 403
-    r = client.post("/api/v1/exit-checklist", headers=s["hr"], json={"title": "Return parking pass", "owner": "hr"})
+    r = client.post("/api/v1/exit-checklist", headers=s["hr"], json={"title": "Return parking pass"})
     assert r.status_code == 201
     client.patch(f"/api/v1/exit-checklist/{items[4]['id']}", headers=s["hr"], json={"is_active": False})
     start = {"employee_id": s["emp_id"], "exit_type": "other", "last_working_day": (org_today() + timedelta(days=3)).isoformat()}

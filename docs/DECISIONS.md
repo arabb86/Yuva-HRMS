@@ -9,7 +9,7 @@ the code does not assume an answer.
 | Topic | Decision |
 | --- | --- |
 | Scope | Single organization, not multi-tenant |
-| Roles | Super Admin, HR Admin, Manager, Employee |
+| Roles | System Admin, HR Admin, Employee. **Replaced 11 Nov 2026:** there is no Manager role (see below) |
 | Username | The Employee ID, format `YIS0001`, sequential, never reused |
 | Invite | Email with Employee ID, a temporary password and the portal link |
 | First sign-in | Temporary password must be replaced before anything else |
@@ -20,7 +20,6 @@ the code does not assume an answer.
 | Access after exit | No sign-in after the last working day; HR sends payslips and documents on (confirmed 5 Nov 2026) |
 | Who starts an exit | HR starts exits; employees can submit a resignation, which HR must accept |
 | Notice period | Recorded only (asked-for vs agreed last day, notice date); no automatic rules |
-| Managers and exits | See the exit date and tick the handover task; never see the reason |
 | Rehire | A new Employee ID; the old record is kept |
 | Record retention | Kept indefinitely; nothing is deleted |
 | Office | One office: Synosoft Building, 2nd floor, Lakdipul, near Chicha's Restaurant (6 Nov 2026) |
@@ -31,12 +30,15 @@ the code does not assume an answer.
 | Salary basis | The employee record holds the yearly CTC. Payroll: CTC − employer contributions = gross; gross − employee deductions = net pay; the full breakdown is stored and shown on the payslip (tech lead, 10 Nov 2026) |
 | Statutory deductions | PF, ESI, Professional Tax and TDS are all built, switched off until HR or the accountant confirms and enters the rates (10 Nov 2026) |
 | Unpaid days | Calendar-day basis by default (monthly pay ÷ days in the month); HR can switch to working days (10 Nov 2026) |
-| Who runs payroll | HR Admin prepares and finalises. No separate approval step: the brief's approval stage was removed. Super Admin has no payroll access (10 Nov 2026) |
+| Who runs payroll | HR Admin prepares and finalises. No separate approval step: the brief's approval stage was removed. System Admin has no payroll access (10 Nov 2026) |
 | Payroll month and payslips | Calendar month, run any time after it; payslips released as soon as HR finalises (10 Nov 2026) |
-| Timesheets | Daily; time logged against projects and task categories (both set up by HR); the reporting manager approves, HR when there's none; a day is flagged when its hours and the time in the office differ by more than 1 hour; the standard draft / sent / approved / sent back flow (10 Nov 2026) |
+| Timesheets | Daily; time logged against projects and task categories (both set up by HR); HR approves (11 Nov 2026); a day is flagged when its hours and the time in the office differ by more than 1 hour; the standard draft / sent / approved / sent back flow (10 Nov 2026) |
+| Roles and approvals (11 Nov 2026) | Three built-in roles. **System Admin**: user accounts, roles and the audit log only; no employee records, onboarding, offboarding, attendance, leave, timesheets, payroll or training. **HR Admin**: everything to do with employees and their work, and approves everyone's leave, timesheets and attendance requests. **Employee**: self-service. No Manager role and no reporting manager: managers don't stand between HR and employees. This replaces the brief's "reporting manager approves" rule |
+| HR's own requests | Go to one specific person the System Admin chooses; until someone is chosen, the System Admin. That person sees only HR's requests. Their own requests go to HR like anyone else's |
+| Custom roles | The System Admin can add roles (CEO, CFO, ...) and choose what each can see and do, including every module. Only the System Admin creates or changes roles |
 | Training | Content not decided yet, so it's built flexibly: HR adds any mix of documents, links and text, assigns to people or departments and tracks completion. New joiners get the trainings marked for them automatically when onboarding is completed. Employees tick off each step; HR can mark complete by hand; due date optional, overdue highlighted; email on assignment (10 Nov 2026) |
 | Leave policy | Decided later by the company. HR adds leave types and sets each one's rules in the app; nothing is preset (10 Nov 2026) |
-| Leave | One approval level, reporting manager as approver |
+| Leave | One approval level; HR approves (11 Nov 2026) |
 | Payroll | Monthly; everything configurable |
 | Training | Internal only |
 | Attendance | Check-in only from an approved office network |
@@ -53,12 +55,15 @@ the code does not assume an answer.
 | Reset link lifetime | 30 minutes | `RESET_TOKEN_MINUTES` |
 | Phase 1 accounts | Created with onboarding already complete (staff who need access before the onboarding module exists) | `app/services/users.py` |
 | Duplicate accounts | Two active employees can't share a personal email | `app/services/users.py` |
-| Super Admin role | All permissions except payroll; only a Super Admin can grant it; at least one must stay active | `app/core/permissions.py` |
+| System Admin role | Users, roles and the audit log only; only a System Admin can grant it, or any role that can manage users or roles; at least one must stay active | `app/core/permissions.py` |
+| Nobody changes their own roles | Including the System Admin, so nobody can give themselves pay or HR access | `app/services/users.py` |
+| Audit log and pay | Anyone without payroll access (the System Admin) sees payroll entries without amounts | `app/api/v1/admin.py` |
+| Built-in vs custom roles | The three built-in roles are fixed. Custom roles can be changed any time and deleted when nobody holds them. A custom role can be named approver of HR's requests even if it also has HR access; the only HR person can't be named (nobody could then approve their own) | `app/services/roles.py`, `app/services/approvals.py` |
+| Who counts as HR for approvals | Anyone holding the module's "administer and approve" permission (leave, timesheets or attendance). Their requests go to the chosen person | `app/services/approvals.py` |
 | Hosting | Docker on Google Cloud Run | Phase 11 |
 | Employment types | Full-time, Intern, Contract, Consultant | `EmploymentType` in `app/models/employee.py` |
 | Employee self-edit | Mobile, address, emergency contacts (up to 3); everything else HR-only | `SELF_FIELDS` in `app/services/employees.py` |
 | HR editing themselves | May edit their own contact details, never their own employment details | `app/services/employees.py` |
-| Manager view of reports | Work details and contact only: no date of birth, address, PAN, emergency contacts or documents | `app/services/employees.py` |
 | Departments, designations, locations | Start empty; HR adds them. Items in use are switched off, never deleted | Organisation page |
 | PAN | Optional; stored encrypted, shown masked (`XXXXX1234X`); full value only for HR and the employee, and every reveal is logged | `app/core/crypto.py` |
 | Aadhaar | Not collected until the legal basis is confirmed | — |
@@ -66,14 +71,14 @@ the code does not assume an answer.
 | New hires vs existing staff | Adding an employee starts onboarding by default; "Already works here" skips it for current staff | Add employee form |
 | Onboarding steps | Date of birth, mobile, address, at least one emergency contact and bank details are needed to submit; gender and PAN optional | `checklist()` in `app/services/onboarding.py` |
 | Document types | PAN card, Address proof, Education certificate, Photo, Previous employment letter; all optional until HR marks them required | Onboarding settings |
-| Document verification | HR only (Super Admin and HR Admin); every uploaded file must be verified or rejected before activation; rejection needs a reason | `app/services/onboarding.py` |
+| Document verification | HR only; every uploaded file must be verified or rejected before activation; rejection needs a reason | `app/services/onboarding.py` |
 | Activation | Only after the new hire submits; every required document verified | `activate()` |
 | Reminder | One email, 2 days before joining by default, only if onboarding isn't finished; changeable from 30 days before to 60 days after | Onboarding settings |
 | HR flag | HR can ask an active employee to complete onboarding again; they get an email and are limited to onboarding screens until HR verifies | Profile, "Ask to complete onboarding" |
 | Employee uploads | Employees upload their own documents during onboarding only; afterwards only HR uploads | `app/services/onboarding.py` |
 | Bank details | Account number (9 to 18 digits, encrypted, masked), IFSC (checked for format), bank name; editable by HR, or by the employee during onboarding | `app/schemas/employees.py` |
 | Nobody reviews themselves | HR can't verify, send back, activate or flag their own onboarding | `app/services/onboarding.py` |
-| Exit checklist | Knowledge handover (manager), Return laptop and equipment, Return ID card, Remove system access, Exit interview, Final settlement to payroll (HR); copied onto each exit when it is scheduled | Offboarding, Checklist |
+| Exit checklist | Knowledge handover, Return laptop and equipment, Return ID card, Remove system access, Exit interview, Final settlement to payroll; all ticked by HR; copied onto each exit when it is scheduled | Offboarding, Checklist |
 | Cut-off | The hourly job completes exits the day after the last working day: sign-in off, sessions ended, marked exited. HR can also complete from the last day itself | `complete_due_exits()` in `app/services/offboarding.py` |
 | Resignation date | Must be today or later; the last working day can't be before the joining date | `app/services/offboarding.py` |
 | Withdrawing | The employee can withdraw until HR accepts; after that only HR can cancel (with a reason) | `app/services/offboarding.py` |
@@ -88,7 +93,7 @@ the code does not assume an answer.
 | Check-in rules | One check-in a day; check-out can be repeated and the latest counts; nothing before the joining date | `app/services/attendance.py` |
 | Work from home / on duty | A request for up to 31 days, from 30 days back to 90 days ahead. Once approved the days count as present even without a check-in, and check-in works from any network | `app/services/attendance.py` |
 | Corrections | For today or up to 60 days back; one waiting request per day; approved times replace the recorded ones | `app/services/attendance.py` |
-| Approver | The reporting manager; HR (attendance admins) when there is no manager, and HR can approve anything. Rejecting needs a reason. Nobody approves their own | `can_review()` |
+| Approver | HR (attendance admins); HR's own go to the chosen person. Rejecting needs a reason. Nobody approves their own | `can_review()` |
 | HR corrections | HR can set or clear any day's times with a note; not their own days | Employee attendance page |
 | Statuses | Worked out when read, never stored, so rule changes apply to past days too. A day keeps the shift times it had when first recorded | `build_day()` |
 | Leave rules per type | Days a year with yearly or monthly credit, or "HR grants when needed"; pro-rating on joining; carry forward none / all / capped; half days; counting weekly offs and holidays; negative balance; days of backdating; document above N days; employment types | Leave → Leave policy |
@@ -100,17 +105,16 @@ the code does not assume an answer.
 | Day count | Days the person's shift works, minus holidays, unless the type counts weekly offs and holidays. Saturday counts as one working day on the General shift | `count_days()` |
 | Half days | Morning or afternoon, one date only. Two halves of one day can be separate requests | `app/schemas/leave.py` |
 | Leave years | A request can't cross the end of the leave year; apply for each year separately | `_validate()` |
-| Leave approver | The reporting manager. With no manager (or one who has left), HR admins. HR can decide any request; it's recorded as decided by HR. Nobody decides their own. Rejecting needs a reason | `can_review()` |
-| Manager on leave | Their team's requests are tagged "Manager on leave" in HR's queue so HR can step in | Leave → Requests |
-| Documents | Optional on any leave; when a type needs one above N days, the manager can't approve without it. HR can approve without it by adding a note | `decide()` |
-| Cancelling leave | Waiting: the employee. Approved, not started: employee, manager or HR (others give a reason); days returned. Started: manager or HR cancels from a chosen date; earlier days stay | `cancel()` |
+| Leave approver | HR admins; HR's own go to the chosen person. Nobody decides their own. Rejecting needs a reason | `can_review()` |
+| Documents | Optional on any leave; when a type needs one above N days, approving without it needs a note explaining why | `decide()` |
+| Cancelling leave | Waiting: the employee. Approved, not started: the employee or HR (HR gives a reason); days returned. Started: HR cancels from a chosen date; earlier days stay | `cancel()` |
 | HR adjustments | Add or remove days with a reason, in half days; not on their own balance | Employee leave page |
-| Leave emails | The approver (manager, or every HR admin) when leave is requested; the employee when it's approved, rejected or cancelled by someone else | `LEAVE_EMAILS` in `app/services/email.py` |
+| Leave emails | The approvers (every HR admin, or the chosen person for HR's own) when leave is requested; the employee when it's approved, rejected or cancelled by someone else | `LEAVE_EMAILS` in `app/services/email.py` |
 | Leave and attendance | Approved full-day leave shows "On leave" instead of absent. Half-day leave plus at least the half-day hours worked is present; a morning off isn't a late start | `build_day()` in `app/services/attendance.py` |
 | Timesheet entries | Hours in 15-minute steps, at most 24 hours a day; a category and a description on every entry, a project optional | `app/schemas/timesheets.py` |
 | Timesheet window | Today and up to 30 days back, within the employment dates; not the future | `EDIT_DAYS_BACK` in `app/services/timesheets.py` |
 | Timesheet flow | Draft → sent (locked) → approved (final) or sent back with a comment. The employee can recall a sent day before it's decided. HR can reopen an approved day with a reason. Every step is shown as the day's history | `app/services/timesheets.py` |
-| Timesheet approver | The reporting manager (one day or many at once); HR (timesheets admins) when there's no manager, and HR can decide any day. Nobody decides their own. Sending back needs a comment. No emails: daily emails would be noise, so waiting days show in the app | `can_review()` |
+| Timesheet approver | HR (one day or many at once); HR's own go to the chosen person. Nobody decides their own. Sending back needs a comment. No emails: daily emails would be noise, so waiting days show in the app | `can_review()` |
 | Matching attendance | Compared when read, never forced to match. Flagged: hours differ from office time by more than the limit (HR setting, default 60 minutes); time logged with no check-in or no check-out; time logged on a day of full leave. Approved remote days aren't compared | `flag_for()` |
 | Missing timesheets | A past day with a check-in (or an approved remote day) and nothing sent is counted as "not sent" | `_rows()` |
 | Timesheet reports | Hours sent and approved per person against office time; hours by project and by category (sent and approved days); CSV of every entry | Timesheets → Report |
@@ -129,7 +133,7 @@ the code does not assume an answer.
 | Training assignment | Only active employees; a department means its active members at that moment (later joiners to the department aren't added automatically). Anyone who already has it is skipped. Due date: the one HR picks, else the training's "days to finish" from the day assigned, else none. One email per person per assignment | `assign()` |
 | New joiners | Published trainings marked "for new joiners" are assigned when HR completes onboarding. Employees added as existing staff (skipping onboarding) aren't treated as new joiners; HR assigns those by hand. Marking a training for new joiners later doesn't reach people already onboarded | `assign_new_joiner()` |
 | Training completion | Complete when every step is ticked (by the employee), or when HR marks it complete with a note (not for themselves). HR can remove an unfinished assignment; finished ones stay on record | `tick()`, `complete()` |
-| Training access | HR Admin and Super Admin manage training (training.manage). Managers see their direct reports' progress, read only. Employees see only their own, and files only of trainings assigned to them | `app/api/v1/training.py` |
+| Training access | HR manages and tracks training. Employees see only their own, and files only of trainings assigned to them | `app/api/v1/training.py` |
 | Turned-away attempts | Every refused check-in is logged with its address; HR sees the last 7 days to spot a changed office IP | Attendance → Settings |
 
 ## Open
@@ -146,4 +150,5 @@ the code does not assume an answer.
 | Salary component structure and proportions (the example is only a starting point) | Before the first payroll |
 | What the trainings contain (HR adds them in the app when decided) | Any time |
 | Training reminders before the due date (today: one email on assignment, overdue shown in the app) | Any time |
+| The System Admin's own record: if they're also a member of staff, another System Admin gives their account the Employee role too (for their own leave, attendance and payslips). Otherwise the System Admin account still has an employee record and shows up in HR's lists | Before go-live |
 | Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |

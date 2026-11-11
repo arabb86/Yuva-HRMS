@@ -64,7 +64,8 @@ class User(UUIDPk, Timestamps, Base):
 
     @property
     def permission_codes(self) -> set[str]:
-        return {p.code for r in self.roles for p in r.permissions}
+        """From the user's roles, plus anything derived for this request (see deps._load_user)."""
+        return {p.code for r in self.roles for p in r.permissions} | getattr(self, "_derived_permissions", set())
 
     @property
     def role_codes(self) -> list[str]:

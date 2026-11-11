@@ -93,6 +93,9 @@ def reset_password(body: ResetPasswordIn, request: Request, db: Session = Depend
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+ROLE_ORDER = {"super_admin": 0, "hr_admin": 1, "employee": 9}
+
+
 @me_router.get("/me", response_model=MeOut)
 def me(user: User = Depends(current_user_allowing_password_change)):
     return MeOut(
@@ -101,6 +104,7 @@ def me(user: User = Depends(current_user_allowing_password_change)):
         full_name=user.employee.full_name,
         email=user.employee.personal_email,
         roles=user.role_codes,
+        role_names=[r.name for r in sorted(user.roles, key=lambda r: ROLE_ORDER.get(r.code, 5))],
         # Until the first password change, the account can do nothing else.
         permissions=[] if user.must_change_password else sorted(user.permission_codes),
         onboarding_status=user.employee.onboarding_status.value,

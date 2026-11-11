@@ -123,7 +123,6 @@ class TimesheetOut(BaseModel):
     reviewed_by: str | None
     reviewed_at: datetime | None
     review_note: str | None
-    decided_by_hr: bool
     attendance: Attendance
     flag: Flag | None
     history: list[HistoryItem]

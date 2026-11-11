@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
-from app.models import AuditLog, EmailLog
+from app.models import AuditLog, EmailLog, User
 from app.schemas.admin import UserCreateIn
 from app.services import email as email_service
 from app.services import users as user_service
@@ -72,23 +72,79 @@ def test_employee_ids_are_sequential_and_unique_under_concurrency():
 def test_permission_denials(client):
     hr, _, _ = make_user(["hr_admin"], "Hr Person")
     emp, _, _ = make_user(["employee"], "Plain Employee")
-    mgr, _, _ = make_user(["manager"], "Team Lead")
-    hr_t, emp_t, mgr_t = (login(client, c)["access_token"] for c in (hr, emp, mgr))
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    hr_t, emp_t, admin_t = (login(client, c)["access_token"] for c in (hr, emp, admin))
 
-    # Only Super Admin manages users.
-    for t in (hr_t, emp_t, mgr_t):
+    # Only the System Admin manages users and roles.
+    for t in (hr_t, emp_t):
         assert client.post("/api/v1/users", headers=auth(t), json=NEW_HIRE).status_code == 403
         assert client.get("/api/v1/users", headers=auth(t)).status_code == 403
-    # HR can read the audit log; employees and managers cannot.
-    assert client.get("/api/v1/audit-logs", headers=auth(hr_t)).status_code == 200
-    assert client.get("/api/v1/audit-logs", headers=auth(emp_t)).status_code == 403
-    assert client.get("/api/v1/audit-logs", headers=auth(mgr_t)).status_code == 403
-    # Payroll belongs to HR Admin alone (no separate approval); Super Admin can't see pay.
+        assert client.post("/api/v1/roles", headers=auth(t), json={"name": "CEO", "permissions": ["employees.read"]}).status_code == 403
+        assert client.get("/api/v1/audit-logs", headers=auth(t)).status_code == 403
+    assert client.get("/api/v1/audit-logs", headers=auth(admin_t)).status_code == 200
+    # The System Admin has nothing to do with employees or pay.
+    for path in ("/api/v1/employees", "/api/v1/onboarding", "/api/v1/exits", "/api/v1/leave/calendar", "/api/v1/leave/report",
+                 "/api/v1/attendance/register", "/api/v1/payroll/runs", "/api/v1/training/programs", "/api/v1/departments"):
+        assert client.get(path, headers=auth(admin_t)).status_code == 403, path
+    # Until someone else is named, the System Admin decides HR's own requests, and sees only those.
+    for path in ("/api/v1/leave/requests", "/api/v1/timesheets", "/api/v1/attendance/requests"):
+        assert client.get(path, headers=auth(admin_t)).json() == [], path
+    # Payroll belongs to HR Admin alone among the built-in roles.
     with SessionLocal() as db:
         from app.models import Role
         for role in db.scalars(select(Role)).all():
             payroll = {p.code for p in role.permissions} & {"payroll.read", "payroll.manage", "payroll.approve"}
             assert payroll == ({"payroll.read", "payroll.manage"} if role.code == "hr_admin" else set())
+        assert db.scalar(select(Role).where(Role.code == "manager")) is None
+
+
+def test_custom_roles(client):
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    _, _, ceo_id = make_user(["employee"], "Chitra Rao")
+    t = auth(login(client, admin)["access_token"])
+    assert client.post("/api/v1/roles", headers=t, json={"name": "CEO", "permissions": []}).json()["code"] == "no_permissions"
+    assert client.post("/api/v1/roles", headers=t, json={"name": "CEO", "permissions": ["nope"]}).json()["code"] == "unknown_permission"
+    r = client.post("/api/v1/roles", headers=t, json={"name": " CEO ", "description": "Chief executive",
+                                                      "permissions": ["employees.read", "payroll.read", "dashboard.hr"]})
+    assert r.status_code == 201, r.text
+    ceo = r.json()
+    assert ceo["code"] == "ceo" and ceo["name"] == "CEO" and not ceo["built_in"] and ceo["user_count"] == 0
+    assert client.post("/api/v1/roles", headers=t, json={"name": "ceo", "permissions": ["employees.read"]}).json()["code"] == "duplicate"
+    # Built-in roles are fixed.
+    assert client.put("/api/v1/roles/hr_admin", headers=t, json={"name": "HR", "permissions": ["employees.read"]}).json()["code"] == "built_in"
+    assert client.delete("/api/v1/roles/employee", headers=t).json()["code"] == "built_in"
+    # Give it to someone; they get exactly those permissions.
+    assert client.put(f"/api/v1/users/{ceo_id}/roles", headers=t, json={"roles": ["employee", "ceo"]}).status_code == 200
+    with SessionLocal() as db:
+        code = db.get(User, ceo_id).username
+    ct = auth(login(client, code)["access_token"])
+    perms = set(client.get("/api/v1/me", headers=ct).json()["permissions"])
+    assert {"employees.read", "payroll.read", "dashboard.hr", "me.leave"} <= perms and "payroll.manage" not in perms
+    assert client.get("/api/v1/employees", headers=ct).status_code == 200
+    # Changing the role changes what they can do.
+    r = client.put("/api/v1/roles/ceo", headers=t, json={"name": "CEO", "permissions": ["employees.read"]})
+    assert r.status_code == 200 and r.json()["user_count"] == 1
+    ct = auth(login(client, code)["access_token"])
+    assert "payroll.read" not in client.get("/api/v1/me", headers=ct).json()["permissions"]
+    assert client.delete("/api/v1/roles/ceo", headers=t).json()["code"] == "in_use"
+    client.put(f"/api/v1/users/{ceo_id}/roles", headers=t, json={"roles": ["employee"]})
+    assert client.delete("/api/v1/roles/ceo", headers=t).status_code == 204
+    # Nobody gives themselves a role.
+    with SessionLocal() as db:
+        admin_id = db.scalar(select(User.id).where(User.username == admin))
+    assert client.put(f"/api/v1/users/{admin_id}/roles", headers=t, json={"roles": ["super_admin", "hr_admin"]}).status_code == 403
+
+
+def test_audit_log_hides_pay_from_the_system_admin(client):
+    from app.services import audit
+
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    with SessionLocal() as db:
+        audit.record(db, "payroll.salary.set", actor_id=None, details={"employee_id": "YIS0009", "annual_ctc": "600000"})
+        db.commit()
+    t = auth(login(client, admin)["access_token"])
+    items = client.get("/api/v1/audit-logs", headers=t, params={"action": "payroll."}).json()["items"]
+    assert items[0]["details"] == {"employee_id": "YIS0009", "amounts": "hidden"}
 
 
 def test_admin_cannot_change_own_account(client):
@@ -113,7 +169,7 @@ def test_role_change_takes_effect_immediately(client):
     assert entry.details["before"] == ["hr_admin"] and entry.details["after"] == ["employee"]
 
 
-def test_only_super_admin_can_grant_super_admin(db):
+def test_only_system_admin_can_grant_system_admin(db):
     hr, _, hr_id = make_user(["hr_admin"], "Hr Person")
     _, _, target_id = make_user(["employee"], "Someone Else")
     actor = user_service.get_user(db, hr_id)
@@ -186,3 +242,22 @@ def test_admin_summary_counts(client):
     assert s["sign_ins_24h"] == 1 and s["failed_sign_ins_24h"] == 1
     hr, _, _ = make_user(["hr_admin"], "Hr Person")
     assert client.get("/api/v1/admin/summary", headers=auth(login(client, hr)["access_token"])).status_code == 403
+
+
+def test_naming_who_approves_hr_requests(client):
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    _, _, hr_id = make_user(["hr_admin"], "Hema Rao")
+    _, _, ceo_id = make_user(["employee"], "Chitra Rao")
+    t = auth(login(client, admin)["access_token"])
+    now = client.get("/api/v1/admin/approvals/hr-requests", headers=t).json()
+    assert now["is_default"] and now["user_id"] is None
+    # The only HR can't be named: nobody could then approve their own requests.
+    r = client.put("/api/v1/admin/approvals/hr-requests", headers=t, json={"user_id": str(hr_id)})
+    assert r.json()["code"] == "no_one_left"
+    r = client.put("/api/v1/admin/approvals/hr-requests", headers=t, json={"user_id": str(ceo_id)})
+    assert r.json()["full_name"] == "Chitra Rao" and not r.json()["is_default"]
+    # If they can no longer sign in, it falls back to the System Admins and says so.
+    client.post(f"/api/v1/users/{ceo_id}/deactivate", headers=t)
+    now = client.get("/api/v1/admin/approvals/hr-requests", headers=t).json()
+    assert now["is_default"] and now["problem"]
+    assert client.put("/api/v1/admin/approvals/hr-requests", headers=t, json={"user_id": None}).json()["problem"] is None

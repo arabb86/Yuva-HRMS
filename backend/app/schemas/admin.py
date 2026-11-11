@@ -63,6 +63,36 @@ class RoleOut(BaseModel):
     name: str
     description: str
     permissions: list[str]
+    built_in: bool = True
+    user_count: int = 0
+
+
+class RoleIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    description: str | None = Field(default=None, max_length=255)
+    permissions: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("name", "description")
+    @classmethod
+    def _trim(cls, v: str | None) -> str | None:
+        return " ".join(v.split()) or None if v is not None else None
+
+
+class PermissionOut(BaseModel):
+    code: str
+    description: str
+
+
+class ApproverOut(BaseModel):
+    user_id: str | None  # who was named; None = the System Admins decide
+    employee_id: str | None
+    full_name: str | None
+    is_default: bool
+    problem: str | None = None  # e.g. the named person was deactivated
+
+
+class ApproverIn(BaseModel):
+    user_id: str | None = None
 
 
 class AuditOut(BaseModel):

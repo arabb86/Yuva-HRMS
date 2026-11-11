@@ -26,7 +26,6 @@ export type EmployeeQuery = {
   department_id?: string
   designation_id?: string
   location_id?: string
-  manager_id?: string
   employment_type?: string
   status?: 'active' | 'exited' | 'all'
   sort?: 'id' | 'name' | 'joining'
@@ -34,7 +33,6 @@ export type EmployeeQuery = {
   page_size?: number
 }
 export const listEmployees = (query: EmployeeQuery) => api<Page<EmployeeListItem>>('/employees', { query })
-export const listTeam = (q?: string) => api<Page<EmployeeListItem>>('/team', { query: { q } })
 
 export type EmployeeCreate = {
   full_name: string
@@ -46,7 +44,6 @@ export type EmployeeCreate = {
   department_id?: string | null
   designation_id?: string | null
   location_id?: string | null
-  manager_id?: string | null
   skip_onboarding?: boolean
 }
 export const createEmployee = (body: EmployeeCreate) => api<EmployeeDetail>('/employees', { method: 'POST', body })

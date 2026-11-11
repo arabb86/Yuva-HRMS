@@ -4,7 +4,6 @@ Who does what:
 - An employee can submit their resignation (status "requested") and withdraw it until HR acts.
 - HR (offboarding.manage) starts exits, accepts resignations with an agreed last working day,
   changes or cancels exits, ticks any checklist item and can complete an exit from the last day on.
-- A manager sees their direct report's exit and ticks the items owned by "manager".
 - Nobody processes their own exit.
 After the last working day the job switches off the sign-in, ends every session and marks the
 employee exited. Records are kept; nothing is deleted.
@@ -19,7 +18,6 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.models import (
-    ChecklistOwner,
     Employee,
     EmploymentStatus,
     ExitCase,
@@ -59,7 +57,7 @@ def _now() -> datetime:
 # ---------------------------------------------------------------- checklist template
 
 def _tpl_out(t: ExitChecklistTemplate) -> TemplateItemOut:
-    return TemplateItemOut(id=t.id, title=t.title, description=t.description, owner=t.owner, is_active=t.is_active)
+    return TemplateItemOut(id=t.id, title=t.title, description=t.description, is_active=t.is_active)
 
 
 def list_template(db: Session) -> list[TemplateItemOut]:
@@ -68,11 +66,11 @@ def list_template(db: Session) -> list[TemplateItemOut]:
 
 def create_template_item(db: Session, data: TemplateItemIn, actor: User, meta: RequestMeta) -> TemplateItemOut:
     position = (db.scalar(select(func.max(ExitChecklistTemplate.position))) or 0) + 1
-    t = ExitChecklistTemplate(title=data.title, description=data.description, owner=data.owner, position=position)
+    t = ExitChecklistTemplate(title=data.title, description=data.description, position=position)
     db.add(t)
     db.flush()
     audit.record(db, "offboarding.template.created", actor_id=actor.id, meta=meta, entity_type="exit_template", entity_id=t.id,
-                 details={"title": t.title, "owner": t.owner.value})
+                 details={"title": t.title})
     db.commit()
     return _tpl_out(t)
 
@@ -105,8 +103,6 @@ def relation(viewer: User, case: ExitCase) -> str | None:
         return "self"
     if "offboarding.manage" in perms:
         return "hr"
-    if "team.read" in perms and case.employee.manager_id == viewer.employee_id:
-        return "manager"
     return None
 
 
@@ -128,7 +124,7 @@ def _require_hr(viewer: User, case: ExitCase, rel: str) -> None:
 def _can_tick(viewer: User, case: ExitCase, rel: str, item: ExitChecklistItem) -> bool:
     if case.status not in (ExitStatus.scheduled, ExitStatus.completed):
         return False
-    return rel == "hr" or (rel == "manager" and item.owner == ChecklistOwner.manager)
+    return rel == "hr"
 
 
 # ---------------------------------------------------------------- serialising
@@ -171,7 +167,7 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         progress_total=len(case.items),
         employee=emp_service.to_list_item(case.employee),
         items=[
-            ChecklistItemOut(id=i.id, title=i.title, description=i.description, owner=i.owner, done=i.done_at is not None,
+            ChecklistItemOut(id=i.id, title=i.title, description=i.description, done=i.done_at is not None,
                              done_at=i.done_at, done_by=names.get(i.done_by_id), note=i.note,
                              can_tick=_can_tick(viewer, case, rel, i))
             for i in case.items
@@ -212,7 +208,7 @@ def _check_last_day(emp: Employee, last_day: date, field: str) -> None:
 def _copy_checklist(db: Session, case: ExitCase) -> None:
     for i, t in enumerate(db.scalars(select(ExitChecklistTemplate).where(ExitChecklistTemplate.is_active.is_(True))
                                      .order_by(ExitChecklistTemplate.position)).all()):
-        case.items.append(ExitChecklistItem(title=t.title, description=t.description, owner=t.owner, position=i))
+        case.items.append(ExitChecklistItem(title=t.title, description=t.description, position=i))
 
 
 def _commit_new(db: Session) -> None:

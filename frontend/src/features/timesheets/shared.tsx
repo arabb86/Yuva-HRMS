@@ -95,7 +95,7 @@ const toHours = (min: number) => String(Number((min / 60).toFixed(2)))
 const selectCls = 'h-10 w-full cursor-pointer rounded-[10px] border border-line-2 bg-surface px-2.5 text-[14px] outline-none hover:border-ink-3 focus:border-brand focus:ring-4 focus:ring-brand/15'
 const inputCls = 'h-10 w-full rounded-[10px] border border-line-2 bg-surface px-3 text-[14px] outline-none hover:border-ink-3 focus:border-brand focus:ring-4 focus:ring-brand/15'
 
-/** The day editor for the employee, or the read-only view (with review actions) for managers and HR. */
+/** The day editor for the employee, or the read-only view (with review actions) for HR. */
 export function DayDrawer({ day, employeeId, onClose }: { day: string | null; employeeId?: string; onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
@@ -219,7 +219,7 @@ export function DayDrawer({ day, employeeId, onClose }: { day: string | null; em
               {t.can_edit && diff !== null && diff !== 0 && <span className="text-ink-3"> ({diff > 0 ? '+' : '−'}{hm(Math.abs(diff))})</span>}
             </p>
             {t.flag && !dirty && <p className="mt-0.5 flex items-center gap-1.5 text-[13.5px] font-semibold text-attention"><AlertTriangle aria-hidden className="size-4" />{t.flag.message}</p>}
-            {t.can_edit && <p className="mt-0.5 text-[12.5px] text-ink-3">The hours don’t have to match attendance exactly; big differences are flagged for your manager.</p>}
+            {t.can_edit && <p className="mt-0.5 text-[12.5px] text-ink-3">The hours don’t have to match attendance exactly; big differences are flagged for HR.</p>}
           </div>
 
           {!!t.history.length && (

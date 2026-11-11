@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
 from app.core.errors import not_found
+from app.core.permissions import APPROVE_HR
 from app.models import Employee, User
 from app.schemas.leave import (
     AdjustIn,
@@ -31,12 +32,11 @@ from app.services.audit import RequestMeta
 from app.services.email import deliver
 
 router = APIRouter(tags=["leave"])
-SCOPE = Query(default="all", pattern="^(all|team)$")
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
 
 me_dep = require("me.leave")
 hr_dep = require("leave.manage")
-team_dep = require_any("leave.manage", "leave.approve.team", "team.read")
+review_dep = require_any("leave.manage", APPROVE_HR)
 
 
 def _send(background: BackgroundTasks, emails) -> None:
@@ -80,7 +80,7 @@ async def attach(req_id: uuid.UUID, file: UploadFile = File(...), user: User = D
     return svc.request_out(db, r, user, rel)
 
 
-# ---------------------------------------------------------------- one request (employee, manager, HR)
+# ---------------------------------------------------------------- one request (employee, HR, the named approver)
 
 @router.get("/leave/requests/{req_id}/document")
 def download(req_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -100,7 +100,7 @@ def cancel(req_id: uuid.UUID, body: CancelIn, request: Request, background: Back
 
 
 @router.post("/leave/requests/{req_id}/approve", response_model=LeaveRequestOut)
-def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(team_dep),
+def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(review_dep),
             db: Session = Depends(get_db)):
     r, rel = svc.get_request(db, user, req_id)
     _send(background, svc.decide(db, user, r, True, body.note, RequestMeta.from_request(request)))
@@ -109,7 +109,7 @@ def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, background: Bac
 
 
 @router.post("/leave/requests/{req_id}/reject", response_model=LeaveRequestOut)
-def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(team_dep),
+def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(review_dep),
            db: Session = Depends(get_db)):
     r, rel = svc.get_request(db, user, req_id)
     _send(background, svc.decide(db, user, r, False, body.note, RequestMeta.from_request(request)))
@@ -117,30 +117,30 @@ def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, background: Back
     return svc.request_out(db, r, user, rel)
 
 
-# ---------------------------------------------------------------- managers and HR
+# ---------------------------------------------------------------- HR (and the named approver for HR's own requests)
 
 @router.get("/leave/requests", response_model=list[LeaveRequestOut])
 def requests(status_filter: str | None = Query(default="pending", alias="status", pattern="^(pending|approved|rejected|cancelled)$"),
-             scope: str = SCOPE, q: str | None = Query(default=None, max_length=100), user: User = Depends(team_dep),
+             q: str | None = Query(default=None, max_length=100), hr_only: bool = False, user: User = Depends(review_dep),
              db: Session = Depends(get_db)):
-    return svc.queue(db, user, status_filter, scope == "team", q)
+    return svc.queue(db, user, status_filter, q, hr_only)
 
 
 @router.get("/leave/summary", response_model=LeaveSummary)
-def summary(scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
-    return svc.summary(db, user, scope == "team")
+def summary(user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return svc.summary(db, user)
 
 
 @router.get("/leave/calendar", response_model=list[CalendarRow])
-def calendar(month: str | None = MONTH, scope: str = SCOPE, user: User = Depends(team_dep), db: Session = Depends(get_db)):
-    return svc.calendar(db, user, month, scope == "team")
+def calendar(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.calendar(db, user, month)
 
 
 @router.get("/leave/employees/{employee_id}", response_model=EmployeeLeaveOut)
 def employee_leave(employee_id: uuid.UUID, year: int | None = Query(default=None, ge=2000, le=2100),
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     emp = db.get(Employee, employee_id)
-    rel = svc.relation(user, emp) if emp else None
+    rel = svc.relation(db, user, emp) if emp else None
     if emp is None or rel is None or rel == "self":
         raise not_found("Employee not found.")
     return svc.employee_view(db, user, emp, rel, year)
@@ -155,15 +155,15 @@ def adjust(employee_id: uuid.UUID, body: AdjustIn, request: Request, user: User 
 
 
 @router.get("/leave/report", response_model=list[ReportRow])
-def report(year: int | None = Query(default=None, ge=2000, le=2100), scope: str = SCOPE, user: User = Depends(team_dep),
+def report(year: int | None = Query(default=None, ge=2000, le=2100), user: User = Depends(hr_dep),
            db: Session = Depends(get_db)):
-    return svc.report(db, user, year, scope == "team")[1]
+    return svc.report(db, user, year)[1]
 
 
 @router.get("/leave/report.csv")
-def report_csv(year: int | None = Query(default=None, ge=2000, le=2100), scope: str = SCOPE, user: User = Depends(team_dep),
+def report_csv(year: int | None = Query(default=None, ge=2000, le=2100), user: User = Depends(hr_dep),
                db: Session = Depends(get_db)):
-    y, rows = svc.report(db, user, year, scope == "team")
+    y, rows = svc.report(db, user, year)
     return Response(content=svc.report_csv(rows), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="leave-balances-{y}.csv"'})
 

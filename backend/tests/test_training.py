@@ -17,7 +17,6 @@ PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
 def _setup(client):
     people = {}
     for key, roles, name, email in (("hr", ["hr_admin"], "Hema Rao", "hema@example.com"),
-                                    ("mgr", ["manager"], "Mohan Das", "mohan@example.com"),
                                     ("emp", ["employee"], "Esha Nair", "esha@example.com"),
                                     ("eng2", ["employee"], "Ravi Kumar", "ravi@example.com"),
                                     ("ops", ["employee"], "Sam Iyer", "sam@example.com"),
@@ -30,7 +29,6 @@ def _setup(client):
         ids = {k: db.get(User, v[2]).employee_id for k, v in people.items()}
         for k in ("emp", "eng2"):
             db.get(Employee, ids[k]).department_id = eng
-        db.get(Employee, ids["emp"]).manager_id = ids["mgr"]
         db.get(Employee, ids["ops"]).department_id = ops
         db.commit()
     s["ids"] = {k: str(v) for k, v in ids.items()}
@@ -64,8 +62,8 @@ def _steps(client, h, pid):
 def test_building_a_program(client):
     s = _setup(client)
     h = s["hr"]
-    for who in ("emp", "mgr", "admin"):
-        code = 403 if who in ("emp", "mgr") else 200
+    for who in ("emp", "admin"):
+        code = 403
         assert client.get("/api/v1/training/programs", headers=s[who]).status_code == code
     p = _program(client, h)
     assert p["status"] == "draft" and p["description"] == "Read and agree.\n\nThanks."
@@ -243,19 +241,16 @@ def test_new_joiners_get_training_on_activation(client):
     assert [(t["program"]["title"], t["source"], t["due_date"]) for t in track] == [("Induction", "new_joiner", str(TODAY + timedelta(days=7)))]
 
 
-def test_managers_see_their_team_only(client):
+def test_only_hr_tracks_and_leavers_get_nothing(client):
     s = _setup(client)
     h, ids = s["hr"], s["ids"]
     p = _steps(client, h, _program(client, h)["id"])
     _publish(client, h, p)
     client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={"employee_ids": [ids["emp"], ids["ops"]]})
-    team = client.get("/api/v1/training/assignments", headers=s["mgr"]).json()
-    assert [t["employee"]["full_name"] for t in team] == ["Esha Nair"] and not team[0]["can_complete"]
-    assert client.get(f"/api/v1/training/assignments/{team[0]['id']}", headers=s["mgr"]).json()["steps"][0]["done"] is False
-    other = next(t for t in client.get("/api/v1/training/assignments", headers=h).json() if t["employee"]["full_name"] == "Sam Iyer")
-    assert client.get(f"/api/v1/training/assignments/{other['id']}", headers=s["mgr"]).status_code == 404
-    assert client.post(f"/api/v1/training/assignments/{team[0]['id']}/complete", headers=s["mgr"], json={"note": "done"}).status_code == 403
-    assert client.get("/api/v1/training/assignments", headers=s["emp"]).status_code == 403
+    track = client.get("/api/v1/training/assignments", headers=h).json()
+    for who in ("emp", "admin"):
+        assert client.get("/api/v1/training/assignments", headers=s[who]).status_code == 403
+        assert client.get(f"/api/v1/training/assignments/{track[0]['id']}", headers=s[who]).status_code == 403
     # People who have left can't be given new training.
     with SessionLocal() as db:
         db.get(Employee, ids["eng2"]).employment_status = EmploymentStatus.exited

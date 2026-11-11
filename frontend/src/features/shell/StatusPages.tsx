@@ -5,14 +5,6 @@ import { Button, Card, EmptyState } from '@/components/ui'
 import type { NavItem } from './nav'
 
 const PHASE_SCOPE: Record<number, string> = {
-  2: 'Employee records, departments, designations and reporting managers.',
-  3: 'Onboarding new hires: invites, document collection and verification.',
-  4: 'Exits: exit checklists, asset return and access removal.',
-  5: 'Office-network check-in and check-out, shifts, holidays and corrections.',
-  6: 'Leave types, balances, applications and manager approval.',
-  7: 'Daily and weekly timesheets, approval and comparison with attendance.',
-  8: 'Salary structures, monthly payroll runs and payslips.',
-  9: 'Internal training programs, assignments and progress.',
   10: 'Dashboards that bring the modules together.',
 }
 
@@ -36,7 +28,7 @@ export function NoAccess() {
   return (
     <Card className="mx-auto mt-6 max-w-xl">
       <EmptyState icon={Lock} title="You don’t have access to this page" action={homeLink}>
-        Your role doesn’t include it. If you need it for your work, ask a Super Admin to review your access.
+        Your role doesn’t include it. If you need it for your work, ask the System Admin to review your access.
       </EmptyState>
     </Card>
   )

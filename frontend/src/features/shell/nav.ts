@@ -11,12 +11,10 @@ import {
   LayoutDashboard,
   LogOut as Exit,
   ScrollText,
-  Settings,
   ShieldCheck,
   UserPlus,
   UserRound,
   Users,
-  UsersRound,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
@@ -39,16 +37,7 @@ export const NAV: NavGroup[] = [
       { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets' },
       { to: '/me/payslips', label: 'My payslips', icon: FileText, permission: 'me.payslips' },
       { to: '/me/training', label: 'My training', icon: BookOpen, permission: 'me.training' },
-    ],
-  },
-  {
-    label: 'My team',
-    items: [
-      { to: '/team', label: 'My team', icon: UsersRound, permission: 'team.read' },
-      { to: '/team/attendance', label: 'Team attendance', icon: Clock, permission: 'team.read' },
-      { to: '/team/leave', label: 'Team leave', icon: CalendarCheck, permission: 'leave.approve.team' },
-      { to: '/team/timesheets', label: 'Team timesheets', icon: ClipboardList, permission: 'timesheets.approve.team' },
-      { to: '/team/training', label: 'Team training', icon: BookOpen, permission: 'team.read' },
+      { to: '/approvals', label: 'HR’s requests', icon: CalendarCheck, permission: 'approvals.hr_requests' },
     ],
   },
   {
@@ -72,23 +61,23 @@ export const NAV: NavGroup[] = [
       { to: '/admin/users', label: 'Users', icon: UserRound, permission: 'users.read' },
       { to: '/admin/roles', label: 'Roles', icon: ShieldCheck, permission: 'roles.read' },
       { to: '/admin/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.read' },
-      { to: '/admin/settings', label: 'Settings', icon: Settings, permission: 'settings.manage', phase: 11 },
     ],
   },
 ]
 
 export const PLACEHOLDERS: NavItem[] = NAV.flatMap((g) => g.items).filter((i) => i.phase !== undefined)
 
+/** Names of the built-in roles. Custom roles (CEO, CFO, ...) carry their own names from the server. */
 export const ROLE_LABELS: Record<string, string> = {
-  super_admin: 'Super Admin',
+  super_admin: 'System Admin',
   hr_admin: 'HR Admin',
-  manager: 'Manager',
   employee: 'Employee',
 }
 
-const ROLE_ORDER = ['super_admin', 'hr_admin', 'manager', 'employee']
+const ROLE_ORDER = ['super_admin', 'hr_admin', 'employee']
 
-/** Role names, most senior first, e.g. ["Manager", "Employee"]. */
+/** Role names, most senior first, e.g. ["HR Admin", "Employee"]. */
 export function roleNames(roles: string[]): string[] {
-  return [...roles].sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b)).map((r) => ROLE_LABELS[r] ?? r)
+  const rank = (r: string) => (ROLE_ORDER.includes(r) ? ROLE_ORDER.indexOf(r) : 1.5)
+  return [...roles].sort((a, b) => rank(a) - rank(b)).map((r) => ROLE_LABELS[r] ?? r.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))
 }

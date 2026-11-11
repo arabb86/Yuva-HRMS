@@ -3,7 +3,7 @@ import type { Program, ProgramListItem, ProgramStatus, TrainingAssignment, Train
 
 export type ProgramBody = { title: string; description: string | null; for_new_joiners: boolean; due_days: number | null }
 export type StepBody = { kind: 'text' | 'link'; title: string; body: string | null; url: string | null }
-export type TrackQuery = { program_id?: string; department_id?: string; state?: string; q?: string; scope?: 'all' | 'team' }
+export type TrackQuery = { program_id?: string; department_id?: string; state?: string; q?: string }
 
 /* The employee */
 export const mine = () => api<TrainingAssignment[]>('/me/training')

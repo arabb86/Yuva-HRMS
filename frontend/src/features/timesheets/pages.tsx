@@ -27,7 +27,7 @@ export function MyTimesheetsPage() {
   const [open, setOpen] = useState<string | null>(null)
   return (
     <>
-      <PageHeader title="My timesheets" description="Log what you worked on each day and send it to your manager. You can fill in up to 30 days back."
+      <PageHeader title="My timesheets" description="Log what you worked on each day and send it to HR for approval. You can fill in up to 30 days back."
         actions={<Button onClick={() => setOpen(localDate())}><Plus aria-hidden className="size-[18px]" /> Fill in today</Button>} />
       <Card className="p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -41,11 +41,11 @@ export function MyTimesheetsPage() {
   )
 }
 
-/* ---------------------------------------------------------------- review, report (team and HR) */
+/* ---------------------------------------------------------------- review, report */
 
-function Review({ scope }: { scope: tsApi.Scope }) {
+export function TimesheetReview({ hrOnly = false }: { hrOnly?: boolean }) {
   const [status, setStatus] = useParam('status', 'submitted')
-  const q = useQuery({ queryKey: ['timesheets', 'queue', scope, status], queryFn: () => tsApi.queue(status as 'submitted', scope) })
+  const q = useQuery({ queryKey: ['timesheets', 'queue', status, hrOnly], queryFn: () => tsApi.queue(status as 'submitted', undefined, hrOnly) })
   const [open, setOpen] = useState<Timesheet | null>(null)
   return (
     <Card className="p-5">
@@ -62,11 +62,11 @@ function Review({ scope }: { scope: tsApi.Scope }) {
   )
 }
 
-function Report({ scope, base }: { scope: tsApi.Scope; base: string }) {
+function Report({ base }: { base: string }) {
   const [month, setMonth] = useParam('month', thisMonth())
   const navigate = useNavigate()
   const toast = useToast()
-  const q = useQuery({ queryKey: ['timesheets', 'report', scope, month], queryFn: () => tsApi.report(month, scope) })
+  const q = useQuery({ queryKey: ['timesheets', 'report', month], queryFn: () => tsApi.report(month) })
   const [busy, setBusy] = useState(false)
   const r = q.data
   return (
@@ -76,7 +76,7 @@ function Report({ scope, base }: { scope: tsApi.Scope; base: string }) {
           <MonthNav month={month} onChange={setMonth} />
           <Button variant="secondary" busy={busy} onClick={async () => {
             setBusy(true)
-            try { await downloadFile(tsApi.csvPath(month, scope), `timesheets-${month}.csv`) } catch { toast('bad', 'Couldn’t download.') } finally { setBusy(false) }
+            try { await downloadFile(tsApi.csvPath(month), `timesheets-${month}.csv`) } catch { toast('bad', 'Couldn’t download.') } finally { setBusy(false) }
           }}><Download aria-hidden className="size-4" /> Download entries (CSV)</Button>
         </div>
         {q.isPending ? <div className="p-5"><Skeleton className="h-40" /></div> : !r?.by_person.length ? <EmptyState icon={FolderKanban} title="No one to show" /> : (
@@ -134,23 +134,9 @@ function Report({ scope, base }: { scope: tsApi.Scope; base: string }) {
   )
 }
 
-export function TeamTimesheetsPage() {
-  const [tab, setTab] = useParam('view', 'review')
-  const s = useQuery({ queryKey: ['timesheets', 'summary', 'team'], queryFn: () => tsApi.summary('team') })
-  return (
-    <>
-      <PageHeader title="Team timesheets" description="Approve your team’s days and see where their time went." />
-      <div className="mb-5">
-        <Segmented label="View" value={tab} onChange={setTab} options={[{ value: 'review', label: 'Review', count: s.data?.pending }, { value: 'report', label: 'Month' }]} />
-      </div>
-      {tab === 'report' ? <Report scope="team" base="/team/timesheets" /> : <Review scope="team" />}
-    </>
-  )
-}
-
 export function HrTimesheetsPage() {
   const [tab, setTab] = useParam('view', 'review')
-  const s = useQuery({ queryKey: ['timesheets', 'summary', 'all'], queryFn: () => tsApi.summary('all') })
+  const s = useQuery({ queryKey: ['timesheets', 'summary'], queryFn: () => tsApi.summary() })
   return (
     <>
       <PageHeader title="Timesheets" description="Everyone’s timesheets, where time goes by project, and the projects and categories people log against."
@@ -160,7 +146,7 @@ export function HrTimesheetsPage() {
           { value: 'review', label: 'Review', count: s.data?.pending }, { value: 'report', label: 'Report' }, { value: 'setup', label: 'Projects and categories' },
         ]} />
       </div>
-      {tab === 'report' ? <Report scope="all" base="/hr/timesheets" /> : tab === 'setup' ? <Setup /> : <Review scope="all" />}
+      {tab === 'report' ? <Report base="/hr/timesheets" /> : tab === 'setup' ? <Setup /> : <TimesheetReview />}
     </>
   )
 }

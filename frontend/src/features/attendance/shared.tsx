@@ -309,7 +309,7 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
   }
   return (
     <Dialog open onClose={onClose} title="New attendance request"
-      description="Your reporting manager approves it. If you don’t have one, HR does.">
+      description="HR approves it.">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
         {error && <Banner kind="bad">{error}</Banner>}
         <div className="flex flex-col gap-1.5">

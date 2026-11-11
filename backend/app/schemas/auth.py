@@ -43,6 +43,7 @@ class MeOut(BaseModel):
     full_name: str
     email: EmailStr
     roles: list[str]
+    role_names: list[str] = []
     permissions: list[str]
     onboarding_status: str
     must_change_password: bool

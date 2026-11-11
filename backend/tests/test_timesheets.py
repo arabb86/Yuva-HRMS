@@ -1,4 +1,4 @@
-"""Phase 7: daily timesheets against projects and task categories, reviewed by the manager."""
+"""Phase 7: daily timesheets against projects and task categories, reviewed by HR."""
 
 from datetime import date, time, timedelta
 
@@ -16,16 +16,16 @@ def _setup(client):
         ensure_attendance_defaults(db)
     codes = {}
     for key, roles, name, email in (("hr", ["hr_admin"], "Hema Rao", "hema@example.com"),
-                                    ("mgr", ["manager"], "Mohan Das", "mohan@example.com"),
+                                    ("hr2", ["hr_admin"], "Harsh Pal", "harsh@example.com"),
+                                    ("admin", ["super_admin"], "Arun Sen", "arun@example.com"),
                                     ("emp", ["employee"], "Esha Nair", "esha@example.com"),
                                     ("solo", ["employee"], "Sam Iyer", "sam@example.com"),
-                                    ("other", ["manager"], "Omar Khan", "omar@example.com")):
+                                    ("other", ["employee"], "Omar Khan", "omar@example.com")):
         codes[key] = make_user(roles, name, email)
     with SessionLocal() as db:
         ids = {k: db.get(User, v[2]).employee_id for k, v in codes.items()}
         for k in ids:
             db.get(Employee, ids[k]).date_of_joining = date(2024, 1, 1)
-        db.get(Employee, ids["emp"]).manager_id = ids["mgr"]
         db.commit()
     s = {k: auth(login(client, v[0])["access_token"]) for k, v in codes.items()}
     s["ids"] = {k: str(v) for k, v in ids.items()}
@@ -60,7 +60,7 @@ def _entries(s, dev=300, meet=120):
 
 def test_setup_is_hr_only(client):
     s = _setup(client)
-    assert client.post("/api/v1/timesheets/setup/projects", headers=s["mgr"], json={"name": "Nope"}).status_code == 403
+    assert client.post("/api/v1/timesheets/setup/projects", headers=s["admin"], json={"name": "Nope"}).status_code == 403
     assert client.post("/api/v1/timesheets/setup/categories", headers=s["hr"], json={"name": "development"}).json()["code"] == "name_taken"
     opts = client.get("/api/v1/me/timesheets/options", headers=s["emp"]).json()
     assert [p["name"] for p in opts["projects"]] == ["Client X website"] and len(opts["categories"]) == 2
@@ -97,33 +97,35 @@ def test_daily_flow_and_review(client):
     client.put(url, headers=s["emp"], json=_entries(s, dev=360))
     client.post(f"{url}/submit", headers=s["emp"])
 
-    # The manager reviews; others can't.
-    q = client.get("/api/v1/timesheets", headers=s["mgr"]).json()
+    # HR reviews; others can't.
+    q = client.get("/api/v1/timesheets", headers=s["hr2"]).json()
     assert [x["id"] for x in q] == [sheet["id"]] and q[0]["can_review"] and q[0]["total_minutes"] == 480
-    assert client.get("/api/v1/timesheets", headers=s["other"]).json() == []
-    assert client.post(f"/api/v1/timesheets/{sheet['id']}/approve", headers=s["other"], json={}).status_code == 404
+    assert client.get("/api/v1/timesheets", headers=s["other"]).status_code == 403
+    assert client.get("/api/v1/timesheets", headers=s["admin"]).json() == []
+    assert client.post(f"/api/v1/timesheets/{sheet['id']}/approve", headers=s["other"], json={}).status_code == 403
+    assert client.post(f"/api/v1/timesheets/{sheet['id']}/approve", headers=s["admin"], json={}).status_code == 404
     assert client.post(f"/api/v1/timesheets/{sheet['id']}/approve", headers=s["emp"], json={}).status_code == 403
-    assert client.post(f"/api/v1/timesheets/{sheet['id']}/reject", headers=s["mgr"], json={}).json()["code"] == "note_required"
-    r = client.post(f"/api/v1/timesheets/{sheet['id']}/reject", headers=s["mgr"], json={"note": "Split the meeting by project"})
+    assert client.post(f"/api/v1/timesheets/{sheet['id']}/reject", headers=s["hr2"], json={}).json()["code"] == "note_required"
+    r = client.post(f"/api/v1/timesheets/{sheet['id']}/reject", headers=s["hr2"], json={"note": "Split the meeting by project"})
     assert r.json()["status"] == "rejected"
     mine = client.get(url, headers=s["emp"]).json()
     assert mine["can_edit"] and mine["review_note"] == "Split the meeting by project"
     client.post(f"{url}/submit", headers=s["emp"])
-    r = client.post(f"/api/v1/timesheets/{sheet['id']}/approve", headers=s["mgr"], json={})
-    assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Mohan Das" and not r.json()["decided_by_hr"]
+    r = client.post(f"/api/v1/timesheets/{sheet['id']}/approve", headers=s["hr2"], json={})
+    assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Harsh Pal"
     actions = [h["action"] for h in client.get(url, headers=s["emp"]).json()["history"]]
     assert actions == ["Sent for approval", "Recalled to edit", "Sent again", "Sent back", "Sent again", "Approved"]
 
-    # Approved is final for the employee; HR can reopen with a reason, not the manager.
+    # Approved is final for the employee; HR can reopen with a reason.
     assert client.post(f"{url}/recall", headers=s["emp"]).json()["code"] == "not_submitted"
-    assert client.post(f"/api/v1/timesheets/{sheet['id']}/reopen", headers=s["mgr"], json={"note": "x"}).status_code == 403
+    assert client.post(f"/api/v1/timesheets/{sheet['id']}/reopen", headers=s["admin"], json={"note": "x"}).status_code == 403
     assert client.post(f"/api/v1/timesheets/{sheet['id']}/reopen", headers=s["hr"], json={}).json()["code"] == "note_required"
     r = client.post(f"/api/v1/timesheets/{sheet['id']}/reopen", headers=s["hr"], json={"note": "Wrong project"})
     assert r.json()["status"] == "draft"
     assert client.get(url, headers=s["emp"]).json()["can_edit"]
 
 
-def test_no_manager_goes_to_hr_and_bulk_approve(client):
+def test_bulk_approve_and_hr_own_days(client):
     s = _setup(client)
     days = [_workday(1), _workday(2)]
     days = [days[0], days[1] if days[1] != days[0] else _workday(4)]
@@ -131,17 +133,20 @@ def test_no_manager_goes_to_hr_and_bulk_approve(client):
     for d in days:
         client.put(f"/api/v1/me/timesheets/{d.isoformat()}", headers=s["solo"], json=_entries(s))
         ids.append(client.post(f"/api/v1/me/timesheets/{d.isoformat()}/submit", headers=s["solo"]).json()["id"])
-    assert client.get("/api/v1/timesheets", headers=s["mgr"]).json() == []
     assert client.get("/api/v1/timesheets/summary", headers=s["hr"]).json()["pending"] == 2
+    assert client.get("/api/v1/timesheets/summary", headers=s["admin"]).json()["pending"] == 0
     r = client.post("/api/v1/timesheets/approve", headers=s["hr"], json={"ids": ids + [s["web"]]})
     assert r.json() == {"approved": 2, "skipped": 1}
-    assert all(x["decided_by_hr"] for x in client.get("/api/v1/timesheets?status=approved", headers=s["hr"]).json())
 
-    # HR can't approve their own.
+    # HR can't approve their own, nor can other HR: the System Admin does (until someone else is named).
     d = _workday()
     client.put(f"/api/v1/me/timesheets/{d.isoformat()}", headers=s["hr"], json=_entries(s))
     own = client.post(f"/api/v1/me/timesheets/{d.isoformat()}/submit", headers=s["hr"]).json()["id"]
     assert client.post(f"/api/v1/timesheets/{own}/approve", headers=s["hr"], json={}).status_code == 403
+    assert client.post(f"/api/v1/timesheets/{own}/approve", headers=s["hr2"], json={}).status_code == 403
+    assert [x["id"] for x in client.get("/api/v1/timesheets", headers=s["admin"]).json()] == [own]
+    assert client.get("/api/v1/timesheets/summary", headers=s["admin"]).json()["pending"] == 1
+    assert client.post(f"/api/v1/timesheets/{own}/approve", headers=s["admin"], json={}).json()["status"] == "approved"
 
 
 def test_attendance_comparison_flags(client):
@@ -168,14 +173,14 @@ def test_attendance_comparison_flags(client):
     month = client.get(f"/api/v1/me/timesheets?month={a.strftime('%Y-%m')}", headers=s["emp"]).json()
     assert not next(r for r in month["days"] if r["date"] == a.isoformat())["missing"]
 
-    # Manager and HR views and reports.
-    assert client.get(f"/api/v1/timesheets/employees/{emp}?month={a.strftime('%Y-%m')}", headers=s["mgr"]).status_code == 200
-    assert client.get(f"/api/v1/timesheets/employees/{s['ids']['solo']}", headers=s["mgr"]).status_code == 404
+    # HR views and reports; nobody else sees other people's.
+    assert client.get(f"/api/v1/timesheets/employees/{emp}?month={a.strftime('%Y-%m')}", headers=s["hr"]).status_code == 200
+    assert client.get(f"/api/v1/timesheets/employees/{emp}", headers=s["other"]).status_code == 404
+    assert client.get(f"/api/v1/timesheets/employees/{emp}", headers=s["admin"]).status_code == 404
     rep = client.get(f"/api/v1/timesheets/report?month={a.strftime('%Y-%m')}", headers=s["hr"]).json()
     assert rep["by_project"][0] == {"project": "Client X website", "client": "Client X", "minutes": 420, "people": 1}
     esha = next(p for p in rep["by_person"] if p["employee"]["full_name"] == "Esha Nair")
     assert esha["logged_minutes"] == 480 and esha["office_minutes"] >= 540
     csv = client.get(f"/api/v1/timesheets/entries.csv?month={a.strftime('%Y-%m')}", headers=s["hr"])
     assert csv.text.startswith("Date,Employee ID") and "Checkout page" in csv.text
-    team = client.get(f"/api/v1/timesheets/report?month={a.strftime('%Y-%m')}&scope=team", headers=s["mgr"]).json()
-    assert [p["employee"]["full_name"] for p in team["by_person"]] == ["Esha Nair"]
+    assert client.get("/api/v1/timesheets/report", headers=s["admin"]).status_code == 403

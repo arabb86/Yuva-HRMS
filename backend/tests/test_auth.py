@@ -51,7 +51,7 @@ def test_lockout_after_repeated_failures(client):
 
 
 def test_temporary_password_forces_change_before_anything_else(client):
-    code, temp, _ = make_user(["hr_admin"], active_password=False)
+    code, temp, _ = make_user(["super_admin"], active_password=False)
     body = login(client, code, temp)
     assert body["must_change_password"] is True
     token = body["access_token"]

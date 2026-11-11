@@ -72,8 +72,6 @@ def relation(viewer: User, emp: Employee) -> str | None:
         return "self"
     if "training.manage" in viewer.permission_codes:
         return "hr"
-    if "team.read" in viewer.permission_codes and emp.manager_id == viewer.employee_id:
-        return "manager"
     return None
 
 
@@ -548,10 +546,8 @@ def tick(db: Session, user: User, a: TrainingAssignment, sid: uuid.UUID, done: b
 # ---------------------------------------------------------------- tracking
 
 def tracker(db: Session, viewer: User, *, program_id: uuid.UUID | None, department_id: uuid.UUID | None, state: str | None,
-            q: str | None, team_only: bool) -> list[AssignmentOut]:
+            q: str | None) -> list[AssignmentOut]:
     stmt = select(TrainingAssignment).join(Employee, Employee.id == TrainingAssignment.employee_id)
-    if team_only or "training.manage" not in viewer.permission_codes:
-        stmt = stmt.where(Employee.manager_id == viewer.employee_id)
     if program_id:
         stmt = stmt.where(TrainingAssignment.program_id == program_id)
     if department_id:

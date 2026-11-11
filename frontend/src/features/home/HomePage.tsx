@@ -14,6 +14,7 @@ import { eventIcon } from '@/features/admin/auditMeta'
 import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
+import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
 
 function greeting() {
   const hour = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -74,7 +75,7 @@ export function HomePage() {
   const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   if (!me) return null
 
-  const myRoles = roleNames(me.roles)
+  const myRoles = me.role_names?.length ? me.role_names : roleNames(me.roles)
   const coming = NAV.flatMap((g) => g.items)
     .filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
     .sort((a, b) => (a.phase ?? 0) - (b.phase ?? 0))
@@ -113,6 +114,7 @@ export function HomePage() {
           {can('me.attendance') && <TodayCard />}
           <LeaveCard />
           <HomeTrainingCard />
+          <HrRequestsCard />
           {canOnboard && (
             <Card className="p-6">
               <div className="mb-4 flex items-center justify-between">

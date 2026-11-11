@@ -1,19 +1,16 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Building2, MapPin, MoreHorizontal, Pencil, Plus, Power, PowerOff, Search, Tags, Users, type LucideIcon } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, Building2, MapPin, MoreHorizontal, Pencil, Plus, Power, PowerOff, Tags, type LucideIcon } from 'lucide-react'
+import { Link, useParams } from 'react-router-dom'
 
 import * as empApi from '@/api/employees'
 import { ApiError } from '@/api/client'
 import type { OrgItem, OrgKind } from '@/api/types'
 import { Banner, Button, Card, Dialog, EmptyState, Menu, PageHeader, Skeleton, StatusPill, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
-import { useAuth } from '@/features/auth/AuthProvider'
 import { NoAccess, NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
-import { formatDate } from '@/lib/labels'
-import { PersonCell } from './EmployeesPage'
-import { ProfileSkeleton, ProfileView, type ProfileLinks } from './ProfileView'
+import { ProfileSkeleton, ProfileView } from './ProfileView'
 
 function BackLink({ to, label }: { to: string; label: string }) {
   return (
@@ -34,85 +31,18 @@ function LoadError({ error }: { error: unknown }) {
 export function EmployeeProfilePage() {
   const { id = '' } = useParams()
   const q = useQuery({ queryKey: ['employee', id], queryFn: () => empApi.getEmployee(id) })
-  const links: ProfileLinks = { person: (pid) => `/hr/employees/${pid}` }
   if (q.isPending) return <ProfileSkeleton />
   if (q.isError) return <LoadError error={q.error} />
-  return <ProfileView emp={q.data} links={links} back={<BackLink to="/hr/employees" label="All employees" />} />
+  return <ProfileView emp={q.data} back={<BackLink to="/hr/employees" label="All employees" />} />
 }
 
 /* ---------------- Everyone: /me/profile ---------------- */
 
 export function MyProfilePage() {
-  const { can } = useAuth()
   const q = useQuery({ queryKey: ['me-profile'], queryFn: empApi.getMyProfile })
-  const links: ProfileLinks = {
-    person: (pid) => (can('employees.read') ? `/hr/employees/${pid}` : can('team.read') && q.data?.direct_reports.some((r) => r.id === pid) ? `/team/${pid}` : null),
-  }
   if (q.isPending) return <ProfileSkeleton />
   if (q.isError) return <LoadError error={q.error} />
-  return <ProfileView emp={q.data} links={links} />
-}
-
-/* ---------------- Managers: /team and /team/:id ---------------- */
-
-export function TeamPage() {
-  const [q, setQ] = useState('')
-  const team = useQuery({ queryKey: ['team'], queryFn: () => empApi.listTeam() })
-  const navigate = useNavigate()
-  const people = (team.data?.items ?? []).filter((e) => {
-    const s = q.trim().toLowerCase()
-    return !s || e.full_name.toLowerCase().includes(s) || e.employee_id.toLowerCase().includes(s)
-  })
-  return (
-    <>
-      <PageHeader title="My team" description="People who report directly to you." />
-      <Card>
-        {(team.data?.items.length ?? 0) > 6 && (
-          <div className="border-b border-line p-4">
-            <div className="relative max-w-sm">
-              <label htmlFor="team-search" className="sr-only">Search my team</label>
-              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-              <input id="team-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or Employee ID"
-                className="h-10 w-full rounded-[10px] border border-line-2 bg-surface pr-3 pl-9 text-[14px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15" />
-            </div>
-          </div>
-        )}
-        {team.isPending ? (
-          <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
-        ) : team.isError ? (
-          <div className="p-5"><Banner kind="bad">{team.error instanceof ApiError ? team.error.message : 'Couldn’t load your team.'}</Banner></div>
-        ) : people.length === 0 ? (
-          <EmptyState icon={Users} title={q ? 'No one matches' : 'No one reports to you yet'}>
-            {q ? 'Try another name.' : 'HR sets reporting managers on each employee’s profile.'}
-          </EmptyState>
-        ) : (
-          <ul className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-3">
-            {people.map((e) => (
-              <li key={e.id}>
-                <button onClick={() => navigate(`/team/${e.id}`)} className="w-full rounded-xl border border-line p-4 text-left transition-colors hover:border-line-2 hover:bg-surface-2">
-                  <PersonCell e={e} />
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 pl-12 text-[13px] text-ink-3">
-                    <span className="tabular font-semibold text-ink-2">{e.employee_id}</span>
-                    {e.date_of_exit ? <StatusPill tone="attention">Leaving {formatDate(e.date_of_exit)}</StatusPill>
-                      : e.date_of_joining && <span>Joined {formatDate(e.date_of_joining)}</span>}
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-    </>
-  )
-}
-
-export function TeamMemberPage() {
-  const { id = '' } = useParams()
-  const q = useQuery({ queryKey: ['employee', id], queryFn: () => empApi.getEmployee(id) })
-  const links: ProfileLinks = { person: (pid) => (pid === q.data?.manager?.id ? '/me/profile' : null) }
-  if (q.isPending) return <ProfileSkeleton />
-  if (q.isError) return <LoadError error={q.error} />
-  return <ProfileView emp={q.data} links={links} back={<BackLink to="/team" label="My team" />} />
+  return <ProfileView emp={q.data} />
 }
 
 /* ---------------- HR: /hr/organisation ---------------- */

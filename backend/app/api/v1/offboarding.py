@@ -95,7 +95,7 @@ def start_exit(body: ExitStartIn, request: Request, actor: User = Depends(requir
     return _out(db, case, actor)
 
 
-# ---------------------------------------------------------------- one exit (HR, the employee, their manager)
+# ---------------------------------------------------------------- one exit (HR, the employee)
 
 @router.get("/employees/{employee_id}/exit", response_model=ExitOut | None)
 def exit_for_employee(employee_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):

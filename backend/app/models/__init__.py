@@ -38,7 +38,7 @@ from app.models.leave import (
     LeaveType,
     LedgerKind,
 )
-from app.models.offboarding import ChecklistOwner, ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
+from app.models.offboarding import ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
 from app.models.payroll import (
     ComponentKind,
     ComponentMethod,
@@ -103,7 +103,6 @@ __all__ = [
     "ShiftDay",
     "AppSetting",
     "AuditLog",
-    "ChecklistOwner",
     "Base",
     "Department",
     "Designation",

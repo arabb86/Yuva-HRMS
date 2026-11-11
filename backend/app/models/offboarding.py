@@ -25,11 +25,6 @@ class ExitStatus(str, enum.Enum):
     cancelled = "cancelled"  # withdrawn or rejected
 
 
-class ChecklistOwner(str, enum.Enum):
-    hr = "hr"
-    manager = "manager"
-
-
 class ExitChecklistTemplate(UUIDPk, Timestamps, Base):
     """The standard list of tasks copied onto every new exit. HR edits it."""
 
@@ -37,7 +32,6 @@ class ExitChecklistTemplate(UUIDPk, Timestamps, Base):
 
     title: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(String(300))
-    owner: Mapped[ChecklistOwner] = mapped_column(Enum(ChecklistOwner, name="checklist_owner"), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
@@ -78,7 +72,6 @@ class ExitChecklistItem(UUIDPk, Base):
     exit_case_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("exit_cases.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(String(300))
-    owner: Mapped[ChecklistOwner] = mapped_column(Enum(ChecklistOwner, name="checklist_owner"), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     done_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))

@@ -8,7 +8,6 @@ import { ApiError, downloadFile } from '@/api/client'
 import type { AttendanceDay, AttendanceRequest, RegisterRow, RequestKind } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, EmptyState, PageHeader, Segmented, Skeleton, StatusPill, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
-import { useAuth } from '@/features/auth/AuthProvider'
 import { NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
@@ -96,12 +95,12 @@ function MyRequests({ items }: { items: AttendanceRequest[] }) {
 
 type Filter = 'all' | 'not_in' | 'late' | 'remote'
 
-function Register({ scope, base }: { scope: attApi.Scope; base: string }) {
+function Register({ base }: { base: string }) {
   const [day, setDay] = useParam('day', localDate())
   const [filter, setFilter] = useState<Filter>('all')
   const [q, setQ] = useState('')
   const navigate = useNavigate()
-  const rows = useQuery({ queryKey: ['attendance', 'register', scope, day], queryFn: () => attApi.register(day, scope) })
+  const rows = useQuery({ queryKey: ['attendance', 'register', day], queryFn: () => attApi.register(day) })
   const list = rows.data ?? []
   const working = list.filter((r) => r.day.day_type === 'working')
   const counts = {
@@ -190,15 +189,15 @@ function RegisterLine({ r, onOpen }: { r: RegisterRow; onOpen: () => void }) {
 
 /* ---------------------------------------------------------------- the monthly report */
 
-function Report({ scope, base }: { scope: attApi.Scope; base: string }) {
+function Report({ base }: { base: string }) {
   const [month, setMonth] = useParam('month', thisMonth())
   const navigate = useNavigate()
   const toast = useToast()
-  const q = useQuery({ queryKey: ['attendance', 'report', scope, month], queryFn: () => attApi.report(month, scope) })
+  const q = useQuery({ queryKey: ['attendance', 'report', month], queryFn: () => attApi.report(month) })
   const [busy, setBusy] = useState(false)
   const download = async () => {
     setBusy(true)
-    try { await downloadFile(attApi.reportCsvPath(month, scope), `attendance-${month}.csv`) } catch { toast('bad', 'Couldn’t download the report.') } finally { setBusy(false) }
+    try { await downloadFile(attApi.reportCsvPath(month), `attendance-${month}.csv`) } catch { toast('bad', 'Couldn’t download the report.') } finally { setBusy(false) }
   }
   const cols = ['Working days', 'Present', 'Half days', 'On leave', 'Absent', 'Late', 'No check-out', 'Remote', 'Time in office']
   return (
@@ -242,9 +241,9 @@ function Report({ scope, base }: { scope: attApi.Scope; base: string }) {
 
 /* ---------------------------------------------------------------- requests queue */
 
-function Requests({ scope }: { scope: attApi.Scope }) {
+export function AttendanceRequests({ hrOnly = false }: { hrOnly?: boolean }) {
   const [status, setStatus] = useParam('requests', 'pending')
-  const q = useQuery({ queryKey: ['attendance', 'requests', scope, status], queryFn: () => attApi.requests(status as AttendanceRequest['status'], scope) })
+  const q = useQuery({ queryKey: ['attendance', 'requests', status, hrOnly], queryFn: () => attApi.requests(status as AttendanceRequest['status'], hrOnly) })
   return (
     <Card className="p-5">
       <div className="mb-4">
@@ -258,37 +257,13 @@ function Requests({ scope }: { scope: attApi.Scope }) {
   )
 }
 
-/* ---------------------------------------------------------------- Team attendance (managers) */
-
-type TeamTab = 'today' | 'month' | 'requests'
-
-export function TeamAttendancePage() {
-  const { can } = useAuth()
-  const [tab, setTab] = useParam('view', 'today')
-  const counts = useQuery({ queryKey: ['attendance', 'counts', 'team'], queryFn: () => attApi.counts('team') })
-  const canReview = can('attendance.approve.team') || can('attendance.manage')
-  return (
-    <>
-      <PageHeader title="Team attendance" description="Your direct reports: who’s in, the month so far, and requests waiting for you." />
-      <div className="mb-5">
-        <Segmented<TeamTab> label="View" value={tab as TeamTab} onChange={setTab} options={[
-          { value: 'today', label: 'Day' },
-          { value: 'month', label: 'Month' },
-          ...(canReview ? [{ value: 'requests' as TeamTab, label: 'Requests', count: counts.data?.pending_requests }] : []),
-        ]} />
-      </div>
-      {tab === 'month' ? <Report scope="team" base="/team/attendance" /> : tab === 'requests' && canReview ? <Requests scope="team" /> : <Register scope="team" base="/team/attendance" />}
-    </>
-  )
-}
-
 /* ---------------------------------------------------------------- HR attendance */
 
 type HrTab = 'today' | 'month' | 'requests' | 'settings'
 
 export function HrAttendancePage() {
   const [tab, setTab] = useParam('view', 'today')
-  const counts = useQuery({ queryKey: ['attendance', 'counts', 'all'], queryFn: () => attApi.counts('all') })
+  const counts = useQuery({ queryKey: ['attendance', 'counts'], queryFn: () => attApi.counts() })
   const c = counts.data
   return (
     <>
@@ -310,13 +285,13 @@ export function HrAttendancePage() {
           { value: 'requests', label: 'Requests', count: c?.pending_requests }, { value: 'settings', label: 'Settings' },
         ]} />
       </div>
-      {tab === 'month' ? <Report scope="all" base="/hr/attendance" /> : tab === 'requests' ? <Requests scope="all" />
-        : tab === 'settings' ? <AttendanceSettings /> : <Register scope="all" base="/hr/attendance" />}
+      {tab === 'month' ? <Report base="/hr/attendance" /> : tab === 'requests' ? <AttendanceRequests />
+        : tab === 'settings' ? <AttendanceSettings /> : <Register base="/hr/attendance" />}
     </>
   )
 }
 
-/* ---------------------------------------------------------------- one person's month (HR and managers) */
+/* ---------------------------------------------------------------- one person's month (HR) */
 
 export function EmployeeAttendancePage({ back }: { back: { to: string; label: string } }) {
   const { id = '' } = useParams()
@@ -376,7 +351,7 @@ function EditDayDialog({ employeeId, day, onClose }: { employeeId: string; day: 
           <TextField label="Check-in" type="time" value={ci} onChange={(e) => setCi(e.target.value)} />
           <TextField label="Check-out" type="time" value={co} onChange={(e) => setCo(e.target.value)} />
         </div>
-        <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Network outage, confirmed by the manager" />
+        <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Network outage, confirmed by IT" />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" busy={m.isPending}>Save</Button>

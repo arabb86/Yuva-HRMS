@@ -9,10 +9,9 @@ import { TypeDot, num } from './shared'
 /** Home: your leave balances, and requests waiting for you if you approve leave. */
 export function LeaveCard() {
   const { can } = useAuth()
-  const approver = can('leave.approve.team') || can('leave.manage')
+  const approver = can('leave.manage')
   const mine = useQuery({ queryKey: ['leave', 'mine'], queryFn: leaveApi.mine, enabled: can('me.leave') })
-  const waiting = useQuery({ queryKey: ['leave', 'summary', can('leave.manage') ? 'all' : 'team'],
-    queryFn: () => leaveApi.summary(can('leave.manage') ? 'all' : 'team'), enabled: approver })
+  const waiting = useQuery({ queryKey: ['leave', 'summary'], queryFn: () => leaveApi.summary(), enabled: approver })
   const d = mine.data
   if (!can('me.leave') && !approver) return null
   if (d && !d.balances.length && !waiting.data?.pending) return null
@@ -33,7 +32,7 @@ export function LeaveCard() {
         </ul>
       )}
       {!!waiting.data?.pending && (
-        <Link to={can('leave.manage') ? '/hr/leave' : '/team/leave'}
+        <Link to="/hr/leave"
           className="mt-4 flex items-center justify-between rounded-xl bg-attention-soft/70 px-4 py-3 text-[14px] font-semibold hover:bg-attention-soft">
           <span>{waiting.data.pending} leave {waiting.data.pending === 1 ? 'request is' : 'requests are'} waiting for you</span>
           <span className="text-brand">Review</span>

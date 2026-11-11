@@ -70,13 +70,13 @@ def test_hr_adds_employee_with_employment_details_and_invite(client):
     dep = _org(client, h, "departments", "Engineering")
     des = _org(client, h, "designations", "Software Engineer")
     loc = _org(client, h, "locations", "Hyderabad")
-    lead = _employee(client, h, "Lakshmi Iyer", department_id=dep)
-    emp = _employee(client, h, "Arjun Mehta", department_id=dep, designation_id=des, location_id=loc, manager_id=lead["id"],
+    _employee(client, h, "Lakshmi Iyer", department_id=dep)
+    emp = _employee(client, h, "Arjun Mehta", department_id=dep, designation_id=des, location_id=loc,
                     work_email="arjun@yuva.example")
 
     assert emp["employee_id"] == "YIS0003"
     assert emp["department"]["name"] == "Engineering" and emp["designation"]["name"] == "Software Engineer"
-    assert emp["manager"]["employee_id"] == lead["employee_id"]
+    assert "manager" not in emp and "direct_reports" not in emp
     assert emp["employment_type"] == "full_time" and emp["has_login"] is True
     assert any(m["To"] == "arjun@example.com" for m in email_service.OUTBOX)
 
@@ -86,42 +86,33 @@ def test_hr_adds_employee_with_employment_details_and_invite(client):
     assert [e["employee_id"] for e in found["items"]] == ["YIS0003"]
     deps = client.get("/api/v1/departments", headers=h).json()
     assert deps[0]["employee_count"] == 2
-    lead_detail = client.get(f"/api/v1/employees/{lead['id']}", headers=h).json()
-    assert [r["employee_id"] for r in lead_detail["direct_reports"]] == ["YIS0003"]
 
 
 # ---------------------------------------------------------------- scoped access
 
 def test_each_role_sees_only_what_it_should(client):
     h, _ = _hr(client)
-    mgr_code, _, mgr_user = make_user(["manager"], "Manoj Nair", "manoj@example.com")
-    mgr_emp = _employee_id_of(mgr_user)
-    report = _employee(client, h, "Ritu Das", manager_id=mgr_emp)
+    admin_code, _, _ = make_user(["super_admin"], "Arun Sen", "arun@example.com")
+    report = _employee(client, h, "Ritu Das")
     other = _employee(client, h, "Omar Khan")
     client.patch(f"/api/v1/employees/{report['id']}", headers=h,
                  json={"pan": "ABCDE1234F", "city": "Hyderabad", "postal_code": "500081", "date_of_birth": "1995-04-12"})
 
-    mh = auth(login(client, mgr_code)["access_token"])
-    team = client.get("/api/v1/team", headers=mh).json()
-    assert [e["full_name"] for e in team["items"]] == ["Ritu Das"]
-    seen = client.get(f"/api/v1/employees/{report['id']}", headers=mh).json()
-    assert seen["viewer"]["relation"] == "manager"
-    assert seen["address"] is None and seen["pan_masked"] is None and seen["date_of_birth"] is None
-    assert seen["emergency_contacts"] is None
-    assert client.get(f"/api/v1/employees/{other['id']}", headers=mh).status_code == 404
-    assert client.get("/api/v1/employees", headers=mh).status_code == 403
-    assert client.get(f"/api/v1/employees/{report['id']}/documents", headers=mh).status_code == 404
+    # The System Admin doesn't see employee records.
+    ah = auth(login(client, admin_code)["access_token"])
+    assert client.get(f"/api/v1/employees/{report['id']}", headers=ah).status_code == 404
+    assert client.get("/api/v1/employees", headers=ah).status_code == 403
+    assert client.get(f"/api/v1/employees/{report['id']}/documents", headers=ah).status_code == 404
 
     full = client.get(f"/api/v1/employees/{report['id']}", headers=h).json()
     assert full["pan_masked"] == "XXXXX1234X" and full["address"]["city"] == "Hyderabad"
     assert full["viewer"]["can_edit_employment"] is True and full["viewer"]["can_view_history"] is True
 
-    # An employee without the Manager role has no team view.
     rh = auth(login(client, report["employee_id"], _temp_password_for(report["employee_id"]))["access_token"])
     client.post("/api/v1/auth/change-password", headers=rh,
                 json={"current_password": _temp_password_for(report["employee_id"]), "new_password": "Ritu-new-pass42"})
     rh = auth(login(client, report["employee_id"], "Ritu-new-pass42")["access_token"])
-    assert client.get("/api/v1/team", headers=rh).status_code == 403
+    assert client.get("/api/v1/team", headers=rh).status_code == 404
     assert client.get(f"/api/v1/employees/{other['id']}", headers=rh).status_code == 404
     mine = client.get("/api/v1/me/profile", headers=rh).json()
     assert mine["viewer"]["relation"] == "self" and mine["pan_masked"] == "XXXXX1234X"
@@ -197,19 +188,6 @@ def test_hr_edits_are_tracked_and_pan_is_encrypted(client):
     assert required.status_code == 400 and "full_name" in required.json()["details"]
     bad_pan = client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"pan": "12345"})
     assert bad_pan.status_code == 422 and "pan" in bad_pan.json()["details"]
-
-
-def test_reporting_lines_cannot_loop(client):
-    h, _ = _hr(client)
-    a = _employee(client, h, "Anil Kumar")
-    b = _employee(client, h, "Bina Shah", manager_id=a["id"])
-    c = _employee(client, h, "Chetan Rao", manager_id=b["id"])
-    loop = client.patch(f"/api/v1/employees/{a['id']}", headers=h, json={"manager_id": c["id"]})
-    assert loop.status_code == 400 and loop.json()["code"] == "manager_loop"
-    self_mgr = client.patch(f"/api/v1/employees/{a['id']}", headers=h, json={"manager_id": a["id"]})
-    assert self_mgr.status_code == 400 and "manager_id" in self_mgr.json()["details"]
-    cleared = client.patch(f"/api/v1/employees/{c['id']}", headers=h, json={"manager_id": None})
-    assert cleared.status_code == 200 and cleared.json()["manager"] is None
 
 
 def test_hr_cannot_change_their_own_employment_details(client):

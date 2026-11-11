@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Briefcase, ClipboardCheck, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Landmark, Mail, MapPin, Pencil, Phone, Plus,
-  ShieldAlert, Trash2, Upload, UserRound, Users,
+  ShieldAlert, Trash2, Upload, UserRound,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
@@ -16,14 +16,12 @@ import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
 import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, ONBOARDING_STATUS, formatBytes, formatDate } from '@/lib/labels'
-import { ManagerSelect, OrgSelect, useOrgLists } from './EmployeesPage'
+import { OrgSelect, useOrgLists } from './EmployeesPage'
 import { ShiftSelect } from '@/features/attendance/ShiftSelect'
 
 type Tab = 'overview' | 'documents' | 'history'
 type Section = 'employment' | 'contact' | 'personal' | 'address' | 'emergency' | 'bank'
 
-/** Where a person's profile links to, depending on who is looking. */
-export type ProfileLinks = { person: (id: string) => string | null }
 
 export function ProfileSkeleton() {
   return (
@@ -37,7 +35,7 @@ export function ProfileSkeleton() {
   )
 }
 
-export function ProfileView({ emp, links, back }: { emp: EmployeeDetail; links: ProfileLinks; back?: ReactNode }) {
+export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNode }) {
   const v = emp.viewer
   const [tab, setTab] = useState<Tab>('overview')
   const [editing, setEditing] = useState<Section | null>(null)
@@ -83,7 +81,7 @@ export function ProfileView({ emp, links, back }: { emp: EmployeeDetail; links: 
       {v.relation === 'hr' && <OnboardingStrip emp={emp} />}
       <ExitPanel emp={emp} />
 
-      {tab === 'overview' && <Overview emp={emp} links={links} onEdit={setEditing} />}
+      {tab === 'overview' && <Overview emp={emp} onEdit={setEditing} />}
       {tab === 'documents' && <DocumentsTab emp={emp} />}
       {tab === 'history' && <HistoryTab emp={emp} />}
 
@@ -123,20 +121,6 @@ function Fields({ rows }: { rows: [string, ReactNode][] }) {
   )
 }
 
-function PersonLink({ p, links }: { p: { id: string; full_name: string; employee_id: string; designation?: string | null }; links: ProfileLinks }) {
-  const to = links.person(p.id)
-  const inner = (
-    <span className="flex items-center gap-2.5">
-      <Avatar name={p.full_name} seed={p.employee_id} size={30} />
-      <span className="min-w-0">
-        <span className="block truncate font-semibold">{p.full_name}</span>
-        {p.designation && <span className="block truncate text-[12.5px] text-ink-3">{p.designation}</span>}
-      </span>
-    </span>
-  )
-  return to ? <Link to={to} className="-m-1 inline-block rounded-lg p-1 hover:bg-surface-2">{inner}</Link> : inner
-}
-
 /** A masked value (PAN, bank account) with an optional, logged "show full value" button. */
 function SecretValue({ masked, canReveal, reveal, what }: { masked: string; canReveal: boolean; reveal: () => Promise<string | null>; what: string }) {
   const [shown, setShown] = useState<string | null>(null)
@@ -159,7 +143,7 @@ function SecretValue({ masked, canReveal, reveal, what }: { masked: string; canR
   )
 }
 
-function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileLinks; onEdit: (s: Section) => void }) {
+function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) => void }) {
   const v = emp.viewer
   const isSelf = v.relation === 'self'
   const a = emp.address
@@ -179,7 +163,6 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
           ['Work location', emp.location?.name],
           ['Employment type', emp.employment_type ? EMPLOYMENT_TYPES[emp.employment_type] : null],
           ['Joined', emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
-          ['Reports to', emp.manager ? <PersonLink p={emp.manager} links={links} /> : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
       </InfoCard>
@@ -192,7 +175,7 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
         ]} />
       </InfoCard>
 
-      {v.relation !== 'manager' && (
+      {(
         <InfoCard icon={IdCard} title="Personal details" onEdit={v.can_edit_personal ? () => onEdit('personal') : undefined}
           note={isSelf && !v.can_edit_personal ? 'Something wrong here? Ask HR to correct it.' : undefined}>
           <Fields rows={[
@@ -203,7 +186,7 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
         </InfoCard>
       )}
 
-      {v.relation !== 'manager' && (
+      {(
         <InfoCard icon={Landmark} title="Bank details" onEdit={v.can_edit_personal ? () => onEdit('bank') : undefined}
           note={isSelf ? 'Used for your salary. To change it, contact HR.' : undefined}>
           <Fields rows={[
@@ -216,13 +199,13 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
         </InfoCard>
       )}
 
-      {v.relation !== 'manager' && (
+      {(
         <InfoCard icon={MapPin} title="Address" onEdit={v.can_edit_contact ? () => onEdit('address') : undefined}>
           {addressText ? <p className="font-medium whitespace-pre-line">{addressText}</p> : <p className="text-ink-3">No address added yet.</p>}
         </InfoCard>
       )}
 
-      {v.relation !== 'manager' && (
+      {(
         <InfoCard icon={ShieldAlert} title="Emergency contacts" onEdit={v.can_edit_emergency ? () => onEdit('emergency') : undefined}>
           {emp.emergency_contacts?.length ? (
             <ul className="flex flex-col gap-3">
@@ -241,13 +224,6 @@ function Overview({ emp, links, onEdit }: { emp: EmployeeDetail; links: ProfileL
         </InfoCard>
       )}
 
-      {emp.direct_reports.length > 0 && (
-        <InfoCard icon={Users} title={`Direct reports (${emp.direct_reports.length})`}>
-          <ul className="flex flex-col gap-2">
-            {emp.direct_reports.map((r) => <li key={r.id}><PersonLink p={r} links={links} /></li>)}
-          </ul>
-        </InfoCard>
-      )}
     </div>
   )
 }
@@ -290,7 +266,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
 
   const initial: Record<string, string> = {
     department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '', location_id: emp.location?.id ?? '',
-    manager_id: emp.manager?.id ?? '', shift_id: emp.shift?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
+    shift_id: emp.shift?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
     full_name: emp.full_name, personal_email: emp.personal_email, work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
     date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
     address_line1: emp.address?.address_line1 ?? '', address_line2: emp.address?.address_line2 ?? '', city: emp.address?.city ?? '',
@@ -305,7 +281,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   )
 
   const FIELDS: Record<Exclude<Section, 'emergency'>, string[]> = {
-    employment: ['designation_id', 'department_id', 'location_id', 'manager_id', 'shift_id', 'employment_type', 'date_of_joining'],
+    employment: ['designation_id', 'department_id', 'location_id', 'shift_id', 'employment_type', 'date_of_joining'],
     contact: isSelf && !hrEdit ? ['mobile'] : ['work_email', 'personal_email', 'mobile'],
     personal: ['full_name', 'date_of_birth', 'gender', 'pan'],
     address: ['address_line1', 'address_line2', 'city', 'state', 'postal_code', 'country'],
@@ -362,7 +338,6 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
             <OrgSelect label="Designation" items={org.designations} value={values.designation_id} onChange={set('designation_id')} error={errors.designation_id} />
             <OrgSelect label="Department" items={org.departments} value={values.department_id} onChange={set('department_id')} error={errors.department_id} />
             <OrgSelect label="Work location" items={org.locations} value={values.location_id} onChange={set('location_id')} error={errors.location_id} />
-            <ManagerSelect value={values.manager_id} onChange={(m) => setValues((v) => ({ ...v, manager_id: m }))} error={errors.manager_id} excludeId={emp.id} />
             <ShiftSelect value={values.shift_id} onChange={set('shift_id')} error={errors.shift_id} />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">

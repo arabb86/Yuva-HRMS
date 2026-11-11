@@ -7,8 +7,23 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.db import get_db
 from app.core.deps import require
-from app.models import AuditLog, EmailLog, Employee, Role, User
-from app.schemas.admin import AdminSummaryOut, AuditOut, Page, RoleOut, UserCreateIn, UserOut, UserRolesIn
+from app.core.permissions import PERMISSIONS
+from app.models import AuditLog, EmailLog, Employee, User
+from app.schemas.admin import (
+    AdminSummaryOut,
+    ApproverIn,
+    ApproverOut,
+    AuditOut,
+    Page,
+    PermissionOut,
+    RoleIn,
+    RoleOut,
+    UserCreateIn,
+    UserOut,
+    UserRolesIn,
+)
+from app.services import approvals
+from app.services import roles as role_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
 from app.services.email import deliver
@@ -133,9 +148,41 @@ def admin_summary(_: User = Depends(require("users.read")), db: Session = Depend
 
 @router.get("/roles", response_model=list[RoleOut])
 def list_roles(_: User = Depends(require("roles.read")), db: Session = Depends(get_db)):
-    roles = db.scalars(select(Role).order_by(Role.name)).all()
-    return [RoleOut(code=r.code, name=r.name, description=r.description,
-                    permissions=sorted(p.code for p in r.permissions)) for r in roles]
+    return role_service.list_roles(db)
+
+
+@router.get("/permissions", response_model=list[PermissionOut])
+def list_permissions(_: User = Depends(require("roles.read"))):
+    return [PermissionOut(code=c, description=d) for c, d in PERMISSIONS.items()]
+
+
+@router.post("/roles", response_model=RoleOut, status_code=status.HTTP_201_CREATED)
+def create_role(body: RoleIn, request: Request, actor: User = Depends(require("roles.write")), db: Session = Depends(get_db)):
+    role = role_service.create(db, body, actor, RequestMeta.from_request(request))
+    return next(r for r in role_service.list_roles(db) if r.code == role.code)
+
+
+@router.put("/roles/{code}", response_model=RoleOut)
+def update_role(code: str, body: RoleIn, request: Request, actor: User = Depends(require("roles.write")),
+                db: Session = Depends(get_db)):
+    role = role_service.update(db, role_service.get(db, code), body, actor, RequestMeta.from_request(request))
+    return next(r for r in role_service.list_roles(db) if r.code == role.code)
+
+
+@router.delete("/roles/{code}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_role(code: str, request: Request, actor: User = Depends(require("roles.write")), db: Session = Depends(get_db)):
+    role_service.delete(db, role_service.get(db, code), actor, RequestMeta.from_request(request))
+
+
+@router.get("/admin/approvals/hr-requests", response_model=ApproverOut)
+def get_approver(_: User = Depends(require("roles.read")), db: Session = Depends(get_db)):
+    return approvals.approver_out(db)
+
+
+@router.put("/admin/approvals/hr-requests", response_model=ApproverOut)
+def set_approver(body: ApproverIn, request: Request, actor: User = Depends(require("roles.write")), db: Session = Depends(get_db)):
+    approvals.set_approver(db, body.user_id, actor, RequestMeta.from_request(request))
+    return approvals.approver_out(db)
 
 
 @router.get("/audit-logs", response_model=Page[AuditOut])
@@ -146,9 +193,10 @@ def audit_logs(
     date_to: datetime | None = Query(default=None, alias="to"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
-    _: User = Depends(require("audit.read")),
+    viewer: User = Depends(require("audit.read")),
     db: Session = Depends(get_db),
 ):
+    see_pay = "payroll.read" in viewer.permission_codes
     actor_user = aliased(User)
     actor_emp = aliased(Employee)
     stmt = (
@@ -168,7 +216,18 @@ def audit_logs(
     rows = db.execute(stmt.order_by(AuditLog.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     items = [
         AuditOut(id=a.id, occurred_at=a.occurred_at, actor_employee_id=code, actor_name=name, action=a.action,
-                 entity_type=a.entity_type, entity_id=a.entity_id, ip=a.ip, details=a.details)
+                 entity_type=a.entity_type, entity_id=a.entity_id, ip=a.ip,
+                 details=a.details if see_pay or not a.action.startswith("payroll.") else _without_pay(a.details))
         for a, code, name in rows
     ]
     return Page(items=items, total=total, page=page, page_size=page_size)
+
+
+def _without_pay(details: dict | None) -> dict | None:
+    """Payroll entries for someone who can't see pay: who and when, never amounts."""
+    if not details:
+        return details
+    keep = {"employee_id", "month", "effective_from", "name", "code", "version"}
+    out = {k: v for k, v in details.items() if k in keep}
+    out["amounts"] = "hidden"
+    return out

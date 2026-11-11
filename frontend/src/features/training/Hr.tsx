@@ -38,7 +38,7 @@ export function HrTrainingPage() {
         <Segmented label="View" value={view} onChange={set} options={[{ value: 'programs', label: 'Trainings' }, { value: 'progress', label: 'Progress' }]} />
       </div>
       {view === 'progress' ? (
-        <Card><Tracker scope="all" departments={depts.data} programs={all.data?.filter((p) => p.counts.assigned > 0)} /></Card>
+        <Card><Tracker departments={depts.data} programs={all.data?.filter((p) => p.counts.assigned > 0)} /></Card>
       ) : <ProgramList onNew={() => setCreating(true)} />}
       <ProgramDialog open={creating} onClose={() => setCreating(false)} />
     </>
@@ -281,7 +281,7 @@ export function ProgramPage() {
             </div>
             {p.status === 'published' && <Button size="sm" variant="secondary" onClick={() => setAssigning(true)}><UserPlus aria-hidden className="size-4" /> Assign</Button>}
           </div>
-          {p.counts.assigned ? <Tracker scope="all" programId={p.id} showProgram={false} /> : (
+          {p.counts.assigned ? <Tracker programId={p.id} showProgram={false} /> : (
             <EmptyState icon={UserPlus} title="Nobody assigned yet">
               {p.status === 'published' ? 'Assign it to people or whole departments.' : p.status === 'draft' ? 'Publish it first, then assign it.' : 'Restore it to assign it.'}
               {p.for_new_joiners && p.status === 'published' && ' New joiners will get it when their onboarding is completed.'}

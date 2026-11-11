@@ -15,6 +15,7 @@ export type Me = {
   full_name: string
   email: string
   roles: string[]
+  role_names: string[]
   permissions: string[]
   onboarding_status: OnboardingStatus
   must_change_password: boolean
@@ -55,7 +56,13 @@ export type Role = {
   name: string
   description: string
   permissions: string[]
+  built_in: boolean
+  user_count: number
 }
+
+export type PermissionInfo = { code: string; description: string }
+
+export type HrApprover = { user_id: string | null; employee_id: string | null; full_name: string | null; is_default: boolean; problem: string | null }
 
 export type AuditEntry = {
   id: number
@@ -101,7 +108,6 @@ export type EmployeeListItem = {
   designation: Ref | null
   department: Ref | null
   location: Ref | null
-  manager: PersonRef | null
   employment_type: EmploymentType | null
   date_of_joining: string | null
   employment_status: 'active' | 'exited'
@@ -118,7 +124,7 @@ export type Address = {
 }
 
 export type Viewer = {
-  relation: 'hr' | 'self' | 'manager'
+  relation: 'hr' | 'self'
   can_edit_employment: boolean
   can_edit_personal: boolean
   can_edit_contact: boolean
@@ -137,7 +143,6 @@ export type EmployeeDetail = EmployeeListItem & {
   onboarding_status: OnboardingStatus
   shift: { id: string; name: string } | null
   has_login: boolean
-  direct_reports: PersonRef[]
   date_of_birth: string | null
   gender: Gender | null
   address: Address | null
@@ -234,13 +239,11 @@ export type OnboardingSummary = { invited: number; in_progress: number; submitte
 
 export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'other'
 export type ExitStatus = 'requested' | 'scheduled' | 'completed' | 'cancelled'
-export type ChecklistOwner = 'hr' | 'manager'
 
 export type ExitChecklistItem = {
   id: string
   title: string
   description: string | null
-  owner: ChecklistOwner
   done: boolean
   done_at: string | null
   done_by: string | null
@@ -269,7 +272,7 @@ export type ExitCase = {
   employee: EmployeeListItem
   items: ExitChecklistItem[]
   viewer: {
-    relation: 'hr' | 'self' | 'manager'
+    relation: 'hr' | 'self'
     can_accept: boolean
     can_edit: boolean
     can_cancel: boolean
@@ -283,7 +286,7 @@ export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'reque
 
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number }
 
-export type ExitTemplateItem = { id: string; title: string; description: string | null; owner: ChecklistOwner; is_active: boolean }
+export type ExitTemplateItem = { id: string; title: string; description: string | null; is_active: boolean }
 
 /* ---------------- Attendance ---------------- */
 
@@ -418,7 +421,6 @@ export type LeaveRequest = {
   reviewed_by: string | null
   reviewed_at: string | null
   review_note: string | null
-  decided_by_hr: boolean
   cancelled_by: string | null
   cancelled_at: string | null
   cancel_note: string | null
@@ -429,8 +431,6 @@ export type LeaveRequest = {
   can_cancel: boolean
   cancel_needs_date: boolean
   can_attach: boolean
-  no_manager: boolean
-  manager_away: boolean
 }
 
 export type LedgerLine = { id: string; leave_type: string; leave_year: number; kind: 'credit' | 'carry_forward' | 'lapse' | 'adjustment' | 'leave' | 'refund'; days: string; note: string | null; by: string | null; created_at: string }
@@ -460,7 +460,6 @@ export type Timesheet = {
   reviewed_by: string | null
   reviewed_at: string | null
   review_note: string | null
-  decided_by_hr: boolean
   attendance: TsAttendance
   flag: TsFlag | null
   history: { action: string; by: string | null; note: string | null; at: string }[]

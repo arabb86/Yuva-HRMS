@@ -4,7 +4,6 @@ import type {
   ReportRow, RequestKind, RequestStatus, Shift, ShiftDay,
 } from './types'
 
-export type Scope = 'all' | 'team'
 
 /* The employee */
 export const today = () => api<AttendanceToday>('/me/attendance/today')
@@ -17,14 +16,15 @@ export const createRequest = (body: RequestBody) => api<AttendanceRequest>('/me/
 export const cancelRequest = (id: string) => api<AttendanceRequest>(`/me/attendance/requests/${id}/cancel`, { method: 'POST' })
 
 /* Managers and HR */
-export const counts = (scope: Scope) => api<AttendanceCounts>('/attendance/summary', { query: { scope } })
-export const register = (day: string, scope: Scope) => api<RegisterRow[]>('/attendance/register', { query: { day, scope } })
-export const report = (month: string, scope: Scope) => api<ReportRow[]>('/attendance/report', { query: { month, scope } })
-export const reportCsvPath = (month: string, scope: Scope) => `/attendance/report.csv?month=${month}&scope=${scope}`
+export const counts = () => api<AttendanceCounts>('/attendance/summary')
+export const register = (day: string) => api<RegisterRow[]>('/attendance/register', { query: { day } })
+export const report = (month: string) => api<ReportRow[]>('/attendance/report', { query: { month } })
+export const reportCsvPath = (month: string) => `/attendance/report.csv?month=${month}`
 export const employeeMonth = (id: string, month: string) => api<AttendanceMonth>(`/attendance/employees/${id}`, { query: { month } })
 export const editDay = (id: string, day: string, body: { check_in_time: string | null; check_out_time: string | null; note: string }) =>
   api<void>(`/attendance/employees/${id}/days/${day}`, { method: 'PUT', body })
-export const requests = (status: RequestStatus, scope: Scope) => api<AttendanceRequest[]>('/attendance/requests', { query: { status, scope } })
+export const requests = (status: RequestStatus, hrOnly = false) =>
+  api<AttendanceRequest[]>('/attendance/requests', { query: { status, hr_only: hrOnly ? 'true' : undefined } })
 export const approve = (id: string, note: string | null) => api<AttendanceRequest>(`/attendance/requests/${id}/approve`, { method: 'POST', body: { note } })
 export const reject = (id: string, note: string) => api<AttendanceRequest>(`/attendance/requests/${id}/reject`, { method: 'POST', body: { note } })
 

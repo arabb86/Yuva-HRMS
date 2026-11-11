@@ -191,7 +191,7 @@ export function UsersPage() {
                       </td>
                       <td className="tabular hidden px-3 py-3.5 font-semibold tracking-[0.03em] text-ink-2 md:table-cell">{u.employee_id}</td>
                       <td className="hidden px-3 py-3.5 md:table-cell">
-                        <div className="flex flex-wrap gap-1">{u.roles.map((r) => <Tag key={r}>{ROLE_LABELS[r] ?? r}</Tag>)}</div>
+                        <div className="flex flex-wrap gap-1">{u.roles.map((r) => <Tag key={r}>{roles.data?.find((x) => x.code === r)?.name ?? ROLE_LABELS[r] ?? r}</Tag>)}</div>
                       </td>
                       <td className="hidden px-3 py-3.5 md:table-cell"><Status user={u} /></td>
                       <td className="hidden px-3 py-3.5 text-[13.5px] whitespace-nowrap text-ink-2 lg:table-cell">{timeAgo(u.last_login_at)}</td>
@@ -353,6 +353,7 @@ function EditRolesDialog({ user, roles, onClose, onSaved }: { user: UserRow | nu
     mutationFn: () => adminApi.setUserRoles(user!.id, current),
     onSuccess: async (u) => {
       await queryClient.invalidateQueries({ queryKey: ['users'] })
+      await queryClient.invalidateQueries({ queryKey: ['roles'] })
       setSelected(null)
       onSaved(u)
     },

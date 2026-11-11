@@ -18,6 +18,8 @@ DEFAULTS: dict[str, dict] = {
     # Unpaid days: "calendar" = monthly pay / days in the month; "working" = / working days in the month.
     # Absences in attendance aren't unpaid unless HR switches that on; HR can always add unpaid days by hand.
     "payroll": {"lop_basis": "calendar", "absent_as_unpaid": False},
+    # Who decides HR's own leave, timesheets and attendance requests. None = the System Admins.
+    "approvals": {"hr_requests_approver": None},
 }
 
 

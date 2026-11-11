@@ -1,9 +1,9 @@
-"""Seed roles, permissions and the first Super Admin.
+"""Seed roles, permissions and the first System Admin.
 
     python -m app.seed
 
 Safe to run repeatedly: it adds missing permissions and resets the built-in
-roles to their default permission sets. It creates a Super Admin only if none
+roles to their default permission sets. It creates a System Admin only if none
 exists, and prints that account's temporary password once.
 """
 
@@ -17,7 +17,6 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.permissions import PERMISSIONS, ROLES
 from app.models import (
-    ChecklistOwner,
     DocumentCategory,
     DocumentType,
     ExitChecklistTemplate,
@@ -34,6 +33,9 @@ from app.services.email import deliver
 
 
 def sync_roles(db: Session) -> None:
+    """Brings the permission catalog and the built-in roles up to date. Custom roles keep their own
+    permissions (minus any that no longer exist). Roles that were removed from the product (the old
+    Manager role, 11 Nov 2026) are taken off everyone and deleted; nobody is left without a role."""
     existing = {p.code: p for p in db.scalars(select(Permission)).all()}
     for code, description in PERMISSIONS.items():
         if code in existing:
@@ -42,6 +44,16 @@ def sync_roles(db: Session) -> None:
             existing[code] = Permission(code=code, description=description)
             db.add(existing[code])
     db.flush()
+    for code in RETIRED_ROLES:
+        role = db.scalar(select(Role).where(Role.code == code))
+        if role is None:
+            continue
+        employee_role = db.scalar(select(Role).where(Role.code == "employee"))
+        for user in db.scalars(select(User).where(User.roles.any(Role.id == role.id))).all():
+            user.roles = [r for r in user.roles if r.id != role.id] or ([employee_role] if employee_role else [])
+            user.token_version += 1
+        db.flush()
+        db.delete(role)
     for code, spec in ROLES.items():
         role = db.scalar(select(Role).where(Role.code == code))
         if role is None:
@@ -50,7 +62,14 @@ def sync_roles(db: Session) -> None:
         role.name = spec["name"]
         role.description = spec["description"]
         role.permissions = [existing[p] for p in sorted(spec["permissions"])]
+    db.flush()
+    for code, perm in list(existing.items()):
+        if code not in PERMISSIONS:
+            db.delete(perm)
     db.commit()
+
+
+RETIRED_ROLES = ("manager",)
 
 
 # Starting list, all optional. HR marks the ones it needs as mandatory in Onboarding settings.
@@ -74,20 +93,20 @@ def ensure_document_types(db: Session) -> None:
 
 # Standard exit tasks copied onto every new exit. HR can change, add or switch off items.
 DEFAULT_EXIT_CHECKLIST = [
-    ("Knowledge handover", "Hand over ongoing work, documents and contacts.", ChecklistOwner.manager),
-    ("Return laptop and equipment", "Laptop, charger, accessories and any other company equipment.", ChecklistOwner.hr),
-    ("Return ID card", "Office ID or access card.", ChecklistOwner.hr),
-    ("Remove system access", "Email, tools and shared accounts. HRMS sign-in ends automatically after the last day.", ChecklistOwner.hr),
-    ("Exit interview", "A short conversation about their time here.", ChecklistOwner.hr),
-    ("Final settlement to payroll", "Send the exit to payroll for final settlement.", ChecklistOwner.hr),
+    ("Knowledge handover", "Hand over ongoing work, documents and contacts."),
+    ("Return laptop and equipment", "Laptop, charger, accessories and any other company equipment."),
+    ("Return ID card", "Office ID or access card."),
+    ("Remove system access", "Email, tools and shared accounts. HRMS sign-in ends automatically after the last day."),
+    ("Exit interview", "A short conversation about their time here."),
+    ("Final settlement to payroll", "Send the exit to payroll for final settlement."),
 ]
 
 
 def ensure_exit_checklist(db: Session) -> None:
     if db.scalar(select(ExitChecklistTemplate.id).limit(1)) is not None:
         return
-    for i, (title, description, owner) in enumerate(DEFAULT_EXIT_CHECKLIST):
-        db.add(ExitChecklistTemplate(title=title, description=description, owner=owner, position=i))
+    for i, (title, description) in enumerate(DEFAULT_EXIT_CHECKLIST):
+        db.add(ExitChecklistTemplate(title=title, description=description, position=i))
     db.commit()
     print(f"Added {len(DEFAULT_EXIT_CHECKLIST)} default exit checklist items.")
 
@@ -122,13 +141,13 @@ def ensure_super_admin(db: Session) -> None:
     s = get_settings()
     has_admin = db.scalar(select(User.id).join(User.roles).where(Role.code == "super_admin").limit(1))
     if has_admin:
-        print("A Super Admin already exists; none created.")
+        print("A System Admin already exists; none created.")
         return
     data = UserCreateIn(full_name=s.seed_superadmin_name, personal_email=s.seed_superadmin_email, roles=["super_admin"])
     user, outgoing, temp = user_service.create_user(db, data, actor=None, meta=None)
     if outgoing is not None:
         deliver(outgoing)
-    print("Created the first Super Admin.")
+    print("Created the first System Admin.")
     print(f"  Employee ID:        {user.username}")
     print(f"  Temporary password: {temp}")
     print(f"  Expires in:         {s.temp_password_hours} hours. Change it at first sign-in.")

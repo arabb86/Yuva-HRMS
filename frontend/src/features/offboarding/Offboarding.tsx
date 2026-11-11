@@ -9,7 +9,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import * as empApi from '@/api/employees'
 import * as offApi from '@/api/offboarding'
 import { ApiError } from '@/api/client'
-import type { ChecklistOwner, EmployeeDetail, ExitCase, ExitChecklistItem, ExitListItem, ExitTemplateItem, ExitType } from '@/api/types'
+import type { EmployeeDetail, ExitCase, ExitChecklistItem, ExitListItem, ExitTemplateItem, ExitType } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -252,7 +252,7 @@ export function StartExitDrawer({ open, onClose, onStarted, employee }: {
         <div className="flex flex-col gap-1.5">
           <label htmlFor="exit-reason" className="text-[13.5px] font-semibold">Internal note (optional)</label>
           <textarea id="exit-reason" value={v.reason} onChange={set('reason')} maxLength={2000} className={areaCls}
-            placeholder="Only HR and the employee can see this. Their manager can’t." />
+            placeholder="Only HR and the employee can see this." />
         </div>
         <Banner kind="info">A checklist is created from your standard exit tasks. The day after the last working day, their sign-in is switched off automatically.</Banner>
       </form>
@@ -313,7 +313,6 @@ function ExitDetail({ c }: { c: ExitCase }) {
             <p className="mt-1 text-ink-2">
               <span className="tabular font-semibold">{e.employee_id}</span>
               {e.designation && <>, {e.designation.name}</>}
-              {e.manager && <>, reports to {e.manager.full_name}</>}
             </p>
             {c.status === 'scheduled' && <p className="mt-1.5 text-[13.5px] font-semibold text-brand-ink">{daysLeftLabel(c.days_left)}</p>}
           </div>
@@ -374,7 +373,7 @@ function ExitDetail({ c }: { c: ExitCase }) {
             <Progress done={c.progress_done} total={c.progress_total} />
           </div>
           <p className="mb-4 text-[13.5px] text-ink-3">
-            {c.status === 'requested' ? 'The checklist is created when you accept the resignation.' : 'Tasks marked “Manager” can also be ticked by their reporting manager.'}
+            {c.status === 'requested' ? 'The checklist is created when you accept the resignation.' : 'Tick each task off as it’s done.'}
           </p>
           {c.items.length > 0 && <Checklist c={c} />}
         </Card>
@@ -491,9 +490,7 @@ function CancelDialog({ c, onClose }: { c: ExitCase; onClose: () => void }) {
 
 /* ---------------------------------------------------------------- the checklist */
 
-const OWNER: Record<ChecklistOwner, string> = { hr: 'HR', manager: 'Manager' }
-
-export function Checklist({ c, only }: { c: ExitCase; only?: ChecklistOwner }) {
+export function Checklist({ c }: { c: ExitCase }) {
   const qc = useQueryClient()
   const cache = useExitCache()
   const toast = useToast()
@@ -507,7 +504,7 @@ export function Checklist({ c, only }: { c: ExitCase; only?: ChecklistOwner }) {
     onSuccess: (x) => cache(x),
     onError: async (e) => { toast('bad', errText(e)); await qc.invalidateQueries({ queryKey: ['exit'] }) },
   })
-  const items = c.items.filter((i) => !only || i.owner === only)
+  const items = c.items
   return (
     <ul className="flex flex-col gap-2">
       {items.map((i) => (
@@ -521,7 +518,6 @@ export function Checklist({ c, only }: { c: ExitCase; only?: ChecklistOwner }) {
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
                 <span className={cx('font-semibold', i.done && 'text-ink-2 line-through decoration-ink-3/60')}>{i.title}</span>
-                <Tag>{OWNER[i.owner]}</Tag>
               </span>
               <span id={`exit-item-${i.id}`} className="block text-[13px] text-ink-3">
                 {i.done && i.done_by ? `Done by ${i.done_by}${i.done_at ? `, ${timeAgo(i.done_at)}` : ''}${i.note ? `: ${i.note}` : ''}` : i.description}
@@ -536,7 +532,7 @@ export function Checklist({ c, only }: { c: ExitCase; only?: ChecklistOwner }) {
 
 /* ---------------------------------------------------------------- on a profile */
 
-/** The exit card on a profile: HR sees status and a link, the employee resigns or follows theirs, the manager signs off handover. */
+/** The exit card on a profile: HR sees status and a link, the employee resigns or follows theirs. */
 export function ExitPanel({ emp }: { emp: EmployeeDetail }) {
   const rel = emp.viewer.relation
   const { can } = useAuth()
@@ -589,21 +585,7 @@ export function ExitPanel({ emp }: { emp: EmployeeDetail }) {
     )
   }
 
-  // Manager
-  if (c.status === 'requested') return null
-  const mine = c.items.some((i) => i.owner === 'manager')
-  return (
-    <Card className="p-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="flex size-9 items-center justify-center rounded-lg bg-attention-soft text-attention"><DoorOpen aria-hidden className="size-[18px]" /></span>
-        <div className="flex-1">
-          <h2 className="text-[16px] font-bold">{c.status === 'completed' ? `${first} left on ${formatDate(c.last_working_day)}` : `${first} is leaving on ${formatDate(c.last_working_day)}`}</h2>
-          {c.status === 'scheduled' && <p className="text-[13.5px] text-ink-3">{daysLeftLabel(c.days_left)}. {mine ? 'Tick off the handover when it’s done.' : ''}</p>}
-        </div>
-      </div>
-      {mine && <div className="mt-4"><Checklist c={c} only="manager" /></div>}
-    </Card>
-  )
+  return null
 }
 
 function ResignDialog({ onClose }: { onClose: () => void }) {
@@ -630,7 +612,7 @@ function ResignDialog({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col gap-1.5">
           <label htmlFor="resign-reason" className="text-[13.5px] font-semibold">Reason (optional)</label>
           <textarea id="resign-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} className={areaCls}
-            placeholder="Only HR sees this. Your manager doesn’t." />
+            placeholder="Only HR sees this." />
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -717,7 +699,7 @@ function TemplateSettings() {
           {(q.data ?? []).map((t) => (
             <li key={t.id} className={cx('flex items-center gap-3 px-6 py-3.5', !t.is_active && 'opacity-60')}>
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 font-semibold">{t.title} <Tag>{OWNER[t.owner]}</Tag>{!t.is_active && <Tag>Off</Tag>}</p>
+                <p className="flex flex-wrap items-center gap-2 font-semibold">{t.title}{!t.is_active && <Tag>Off</Tag>}</p>
                 {t.description && <p className="truncate text-[13px] text-ink-3">{t.description}</p>}
               </div>
               <Menu label={`Options for ${t.title}`}
@@ -742,11 +724,10 @@ function TemplateDialog({ value, onClose }: { value: ExitTemplateItem | 'new'; o
   const isNew = value === 'new'
   const [title, setTitle] = useState(isNew ? '' : value.title)
   const [description, setDescription] = useState(isNew ? '' : value.description ?? '')
-  const [owner, setOwner] = useState<ChecklistOwner>(isNew ? 'hr' : value.owner)
   const [error, setError] = useState<string | null>(null)
   const save = useMutation({
     mutationFn: () => {
-      const body = { title: title.trim(), description: description.trim() || null, owner }
+      const body = { title: title.trim(), description: description.trim() || null }
       return isNew ? offApi.addTemplate(body) : offApi.updateTemplate(value.id, body)
     },
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['exit-checklist'] }); onClose() },
@@ -757,13 +738,6 @@ function TemplateDialog({ value, onClose }: { value: ExitTemplateItem | 'new'; o
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (title.trim().length >= 2) save.mutate(); else setError('Enter a task name.') }}>
         <TextField label="Task" value={title} onChange={(e) => { setTitle(e.target.value); setError(null) }} error={error ?? undefined} autoFocus placeholder="e.g. Return parking pass" />
         <TextField label="Details (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="tpl-owner" className="text-[13.5px] font-semibold">Who ticks it off</label>
-          <select id="tpl-owner" value={owner} onChange={(e) => setOwner(e.target.value as ChecklistOwner)} className={selectCls}>
-            <option value="hr">HR</option>
-            <option value="manager">Their reporting manager (or HR)</option>
-          </select>
-        </div>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" busy={save.isPending}>{isNew ? 'Add' : 'Save'}</Button>
