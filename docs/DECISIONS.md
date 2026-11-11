@@ -23,7 +23,7 @@ the code does not assume an answer.
 | Rehire | A new Employee ID; the old record is kept |
 | Record retention | Kept indefinitely; nothing is deleted |
 | Office | One office: Synosoft Building, 2nd floor, Lakdipul, near Chicha's Restaurant (6 Nov 2026) |
-| Office network | Public IP from ACT Fibernet: 183.83.38.235 and the IPv6 range 2406:b400:d13:4434::/64, entered as starting values; HR can change them. Whether the IP is static is to be confirmed with ACT |
+| Office network | Public IP from ACT Fibernet: 183.83.38.235 and the IPv6 range 2406:b400:d13:4434::/64, entered as starting values; HR can change them. A static IP is being bought from ACT (11 Nov 2026); HR enters it in Attendance → Settings and switches the old address off |
 | General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off |
 | Other shifts | HR can create shifts and assign one to any employee; everyone else follows the default |
 | Holidays | HR adds and removes them; none are preset |
@@ -147,7 +147,7 @@ the code does not assume an answer.
 | Topic | Needed by |
 | --- | --- |
 | Whether Aadhaar is collected, and on what legal basis | Before go-live |
-| Is the office IPv4 address static? (ask ACT Fibernet) | Before go-live |
+| The new static IP address from ACT, to be entered by HR | Before go-live |
 | Should "left early" be flagged? (switched off until decided) | Any time |
 | Email notifications for attendance requests (today they show in the app only) | Any time |
 | Leave types and their rules (HR enters them in the app; check against the Telangana Shops and Establishments Act) | Before go-live |
