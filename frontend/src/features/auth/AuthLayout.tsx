@@ -28,8 +28,8 @@ function IdCard() {
 
 export function AuthCard({ heading, subheading, children, footer }: { heading: string; subheading?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-      <main className="flex flex-col px-6 py-8 sm:px-12">
+    <div className="grid min-h-dvh lg:h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+      <main className="flex flex-col px-6 py-8 sm:px-12 lg:overflow-y-auto">
         <div className="flex items-center gap-3">
           <img src="/brand/yuva-logo.png" alt="YUVA Intelli AI Solutions" className="h-12 w-auto" />
           <span aria-hidden className="h-7 w-px bg-line-2" />
@@ -44,18 +44,21 @@ export function AuthCard({ heading, subheading, children, footer }: { heading: s
         <p className="text-[13px] text-ink-3">For YUVA Intelli Solutions employees only.</p>
       </main>
 
-      <aside aria-hidden className="relative m-3 hidden overflow-hidden rounded-[28px] bg-[#454e87] lg:flex lg:flex-col lg:justify-between">
+      <aside aria-hidden className="relative m-3 hidden overflow-hidden rounded-[28px] bg-[#454e87] lg:flex lg:flex-col">
         <div className="pointer-events-none absolute inset-0 opacity-[0.14]" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '22px 22px' }} />
-        <div className="relative px-12 pt-14">
-          <p className="max-w-[420px] font-[family-name:var(--font-display)] text-[36px] leading-[1.1] font-semibold tracking-[-0.02em] text-white">
+        <div className="relative px-12 pt-12 [@media(max-height:760px)]:pt-8">
+          <p className="max-w-[420px] font-[family-name:var(--font-display)] text-[34px] leading-[1.1] font-semibold [@media(max-height:760px)]:text-[28px] tracking-[-0.02em] text-white">
             Everything about your work at YUVA, <span className="text-[#ffb23f]">in one place.</span>
           </p>
-          <p className="mt-4 max-w-[380px] text-[15.5px] text-white/75">
+          <p className="mt-3 max-w-[380px] text-[15px] text-white/75">
             Your profile, attendance, leave, timesheets, payslips and training. One sign-in with your Employee ID.
           </p>
         </div>
-        <div className="relative flex flex-1 items-center justify-center pt-24 pb-12">
-          <IdCard />
+        {/* The badge fills the space left and shrinks on shorter screens, so the page never scrolls. */}
+        <div className="relative flex min-h-0 flex-1 items-center justify-center pt-16 pb-6">
+          <div className="origin-center [@media(max-height:900px)]:scale-[0.86] [@media(max-height:800px)]:scale-[0.74] [@media(max-height:700px)]:scale-[0.62]">
+            <IdCard />
+          </div>
         </div>
       </aside>
     </div>
