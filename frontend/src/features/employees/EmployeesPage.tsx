@@ -242,12 +242,11 @@ const createSchema = z.object({
   full_name: z.string().trim().min(2, 'Enter the full name.'),
   personal_email: z.string().trim().email('Enter a valid email address.'),
   work_email: z.union([z.literal(''), z.string().trim().email('Enter a valid email address.')]),
-  mobile: z.string().trim(),
+  mobile: z.string().trim().min(1, 'Enter the mobile number.'),
   date_of_joining: z.string().min(1, 'Choose the joining date.'),
   employment_type: z.string().min(1, 'Choose the employment type.'),
   department_id: z.string(),
   designation_id: z.string(),
-  location_id: z.string(),
 })
 type CreateValues = z.infer<typeof createSchema>
 
@@ -276,7 +275,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const [formError, setFormError] = useState<string | null>(null)
   const [existing, setExisting] = useState(false)
   const today = new Date().toISOString().slice(0, 10)
-  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '', location_id: '' }
+  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '' }
   const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
   const close = () => { reset(blank); setFormError(null); setExisting(false); onClose() }
 
@@ -287,12 +286,11 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         full_name: v.full_name,
         personal_email: v.personal_email,
         work_email: v.work_email || null,
-        mobile: v.mobile || null,
+        mobile: v.mobile,
         date_of_joining: v.date_of_joining,
         employment_type: v.employment_type as EmploymentType,
         department_id: v.department_id || null,
         designation_id: v.designation_id || null,
-        location_id: v.location_id || null,
         skip_onboarding: !newHire && existing,
       })
       await Promise.all([
@@ -309,7 +307,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       setFormError(applyServerErrors(err, setError, {
         full_name: 'full_name', personal_email: 'personal_email', work_email: 'work_email', mobile: 'mobile',
         date_of_joining: 'date_of_joining', employment_type: 'employment_type', department_id: 'department_id',
-        designation_id: 'designation_id', location_id: 'location_id',
+        designation_id: 'designation_id',
       }))
     }
   })
@@ -341,7 +339,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
           <TextField label="Personal email" type="email" hint="The invite is sent here." error={formState.errors.personal_email?.message} {...register('personal_email')} />
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField label="Work email (optional)" type="email" error={formState.errors.work_email?.message} {...register('work_email')} />
-            <TextField label="Mobile (optional)" type="tel" error={formState.errors.mobile?.message} {...register('mobile')} />
+            <TextField label="Mobile" type="tel" error={formState.errors.mobile?.message} {...register('mobile')} />
           </div>
         </section>
         <section className="flex flex-col gap-4 border-t border-line pt-5">
@@ -357,11 +355,10 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
           </div>
           <OrgSelect label="Department" items={org.departments} error={formState.errors.department_id?.message} {...register('department_id')} />
           <OrgSelect label="Designation" items={org.designations} error={formState.errors.designation_id?.message} {...register('designation_id')} />
-          <OrgSelect label="Work location" items={org.locations} error={formState.errors.location_id?.message} {...register('location_id')} />
           {org.departments.length === 0 && (
             <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">
               <Building2 aria-hidden className="mt-0.5 size-4 shrink-0" />
-              Departments, designations and locations come from the Organisation page.
+              Departments and designations come from the Organisation page.
             </p>
           )}
         </section>

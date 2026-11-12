@@ -46,6 +46,13 @@ def _mobile(v: str | None) -> str | None:
     return digits
 
 
+def _required_mobile(v: str | None) -> str:
+    v = _mobile(v)
+    if v is None:
+        raise ValueError("Enter the mobile number.")
+    return v
+
+
 # ---------------- Organisation lists ----------------
 
 class OrgItemIn(BaseModel):
@@ -200,7 +207,7 @@ class EmployeeCreateIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=150)
     personal_email: EmailStr
     work_email: EmailStr | None = None
-    mobile: str | None = Field(default=None, max_length=20)
+    mobile: str = Field(max_length=20)  # required when adding someone (YUVA, 12 Nov 2026)
     date_of_joining: date
     employment_type: EmploymentType
     department_id: uuid.UUID | None = None
@@ -210,7 +217,7 @@ class EmployeeCreateIn(BaseModel):
     skip_onboarding: bool = False
 
     clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
-    clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
+    clean_m = field_validator("mobile")(classmethod(lambda cls, v: _required_mobile(v)))
 
 
 class EmployeeUpdateIn(_AddressFields):

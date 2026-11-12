@@ -31,7 +31,7 @@ def _temp_password_for(code: str) -> str:
 def _new_hire(client, h, name="Neha Joshi", joining=None):
     r = client.post("/api/v1/employees", headers=h, json={
         "full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
-        "date_of_joining": (joining or date.today() + timedelta(days=10)).isoformat(), "employment_type": "full_time"})
+        "date_of_joining": (joining or date.today() + timedelta(days=10)).isoformat(), "employment_type": "full_time", "mobile": "9876543210"})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -74,7 +74,8 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     eh = _sign_in_first_time(client, emp)
     view = client.get("/api/v1/onboarding/me", headers=eh).json()
     assert view["status"] == "in_progress" and view["editable"] is True and view["can_submit"] is False
-    assert view["progress_done"] == 0 and view["progress_total"] == 6
+    # HR already entered the mobile number, so the Contact step starts done.
+    assert view["progress_done"] == 1 and view["progress_total"] == 6
 
     # Everything outside onboarding is closed until HR activates them.
     blocked = client.get("/api/v1/me/profile", headers=eh)
@@ -175,7 +176,7 @@ def test_existing_staff_skip_onboarding_and_hr_can_flag_them(client):
     _types(client, h)
     r = client.post("/api/v1/employees", headers=h, json={
         "full_name": "Old Timer", "personal_email": "old@example.com", "date_of_joining": "2019-04-01",
-        "employment_type": "full_time", "skip_onboarding": True})
+        "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210"})
     emp = r.json()
     assert emp["onboarding_status"] == "active"
     eh = _sign_in_first_time(client, emp)

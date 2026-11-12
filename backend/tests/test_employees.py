@@ -24,7 +24,7 @@ def _org(client, h, kind, name):
 
 def _employee(client, h, name, **extra):
     body = {"full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
-            "date_of_joining": "2026-11-02", "employment_type": "full_time", "skip_onboarding": True, **extra}
+            "date_of_joining": "2026-11-02", "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210", **extra}
     r = client.post("/api/v1/employees", headers=h, json=body)
     assert r.status_code == 201, r.text
     return r.json()
@@ -59,8 +59,17 @@ def test_inactive_department_cannot_be_assigned(client):
     client.patch(f"/api/v1/departments/{dep}", headers=h, json={"is_active": False})
     r = client.post("/api/v1/employees", headers=h, json={
         "full_name": "New Person", "personal_email": "new@example.com", "date_of_joining": "2026-11-02",
-        "employment_type": "intern", "department_id": dep})
+        "employment_type": "intern", "mobile": "9876543210", "department_id": dep})
     assert r.status_code == 400 and "department_id" in r.json()["details"]
+
+
+def test_mobile_is_required_when_adding_someone(client):
+    h, _ = _hr(client)
+    base = {"full_name": "No Phone", "personal_email": "nophone@example.com", "date_of_joining": "2026-11-02",
+            "employment_type": "full_time"}
+    for extra in ({}, {"mobile": ""}, {"mobile": "   "}):
+        r = client.post("/api/v1/employees", headers=h, json={**base, **extra})
+        assert r.status_code in (400, 422) and "mobile" in r.json()["details"], r.text
 
 
 # ---------------------------------------------------------------- create and directory
