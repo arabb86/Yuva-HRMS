@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, ClipboardCheck, DoorOpen, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CalendarPlus, ClipboardCheck, ClipboardList, Receipt, DoorOpen, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import * as adminApi from '@/api/admin'
 import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
-import { Avatar, Button, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
+import { Avatar, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
 import { Typewriter } from '@/components/ui/motion-typewriter'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
@@ -18,7 +18,7 @@ import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
 import { HrDashboard } from '@/features/dashboard/HrDashboard'
-import { LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
+import { LatestPayslipCard, NextHolidayCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
 
 /** The greeting types itself out once per browser session (on the first Home visit after signing in), not on every visit. */
 function firstGreeting(): boolean {
@@ -135,10 +135,9 @@ export function HomePage() {
       {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
+          {/* Today first, then what's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
           {can('me.attendance') && <TodayCard />}
-          <LeaveCard />
           <UnsentTimesheetsCard />
-          <LatestPayslipCard />
           <HomeTrainingCard />
           <HrRequestsCard />
           {canOnboard && (
@@ -243,22 +242,18 @@ export function HomePage() {
             </Card>
           )}
 
-          {!canUsers && !canAudit && !hasDash && (
-            <Card className="p-6">
-              <h2 className="text-[17px] font-bold tracking-[-0.01em]">Keep your profile up to date</h2>
-              <p className="mt-2 text-ink-2">
-                Check your contact details, address and emergency contacts. Your attendance, leave and
-                training show on this page.
-              </p>
-              <Link to="/me/profile" className="mt-4 inline-flex"><Button variant="secondary">Open my profile</Button></Link>
-            </Card>
-          )}
         </div>
 
         <div className="flex flex-col gap-6">
+          <LeaveCard />
+          <NextHolidayCard />
+          <LatestPayslipCard />
           <Card className="p-6">
             <h2 className="mb-4 text-[17px] font-bold tracking-[-0.01em]">Quick actions</h2>
             <div className="flex flex-col gap-2">
+              {can('me.leave') && <QuickAction to="/me/leave?apply=1" icon={CalendarPlus} label="Apply for leave" />}
+              {can('me.timesheets') && <QuickAction to="/me/timesheets" icon={ClipboardList} label="Fill in my timesheet" />}
+              {can('me.payslips') && <QuickAction to="/me/payslips" icon={Receipt} label="My payslips" />}
               {can('users.write') && <QuickAction to="/admin/users?new=1" icon={UserPlus} label="Add a user" />}
               {canUsers && <QuickAction to="/admin/users" icon={Users} label="View all users" />}
               {can('roles.read') && <QuickAction to="/admin/roles" icon={ShieldCheck} label="Review roles" />}

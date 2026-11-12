@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, ClipboardList, Receipt } from 'lucide-react'
+import { CalendarHeart, ChevronRight, ClipboardList, Receipt } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import * as attApi from '@/api/attendance'
 import * as dashApi from '@/api/dashboard'
 import * as payApi from '@/api/payroll'
 import { Card } from '@/components/ui'
@@ -50,6 +51,45 @@ export function UnsentTimesheetsCard() {
         </span>
         <span className="flex-none text-[14px] font-semibold text-brand">Fill in</span>
       </Link>
+    </Card>
+  )
+}
+
+const dayName = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long' })
+
+/** Home: the next company holidays (this year, and next year's once December comes). Hidden when none are set. */
+export function NextHolidayCard() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const today = `${y}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const thisYear = useQuery({ queryKey: ['holidays', y], queryFn: () => attApi.holidays(y), staleTime: 3_600_000 })
+  const nextYear = useQuery({ queryKey: ['holidays', y + 1], queryFn: () => attApi.holidays(y + 1), staleTime: 3_600_000, enabled: now.getMonth() === 11 })
+  const upcoming = [...(thisYear.data ?? []), ...(nextYear.data ?? [])].filter((h) => h.date >= today).sort((a, b) => a.date.localeCompare(b.date))
+  if (!upcoming.length) return null
+  const [next, ...rest] = upcoming
+  const inDays = Math.round((new Date(`${next.date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000)
+  return (
+    <Card className="p-6">
+      <h2 className="mb-3 text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2>
+      <div className="flex items-center gap-3">
+        <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><CalendarHeart aria-hidden className="size-5" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">{next.name}</span>
+          <span className="block text-[13px] text-ink-2">{dayName(next.date)}, {formatDate(next.date)}</span>
+        </span>
+        <span className="flex-none rounded-full bg-surface-2 px-2.5 py-1 text-[12.5px] font-semibold text-ink-2">
+          {inDays === 0 ? 'Today' : inDays === 1 ? 'Tomorrow' : `In ${inDays} days`}
+        </span>
+      </div>
+      {rest.length > 0 && (
+        <ul className="mt-3 border-t border-line pt-2">
+          {rest.slice(0, 2).map((h) => (
+            <li key={h.id} className="flex justify-between gap-3 py-1.5 text-[13.5px]">
+              <span className="truncate">{h.name}</span><span className="tabular flex-none text-ink-3">{formatDate(h.date)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }

@@ -28,7 +28,8 @@ export function MyLeavePage() {
   const q = useQuery({ queryKey: ['leave', 'mine'], queryFn: leaveApi.mine })
   const reqs = useQuery({ queryKey: ['leave', 'my-requests'], queryFn: leaveApi.myRequests })
   const ledger = useQuery({ queryKey: ['leave', 'my-ledger'], queryFn: leaveApi.myLedger })
-  const [applying, setApplying] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [applying, setApplying] = useState(params.get('apply') === '1') // Home's “Apply for leave” opens the form
   const [tab, setTab] = useState<'requests' | 'history'>('requests')
   const d = q.data
   return (
@@ -51,7 +52,7 @@ export function MyLeavePage() {
           </Card>
         </div>
       )}
-      {d && <ApplyDrawer open={applying} onClose={() => setApplying(false)} balances={d.balances} />}
+      {d && <ApplyDrawer open={applying} onClose={() => { setApplying(false); if (params.has('apply')) setParams({}, { replace: true }) }} balances={d.balances} />}
     </>
   )
 }
