@@ -431,6 +431,17 @@ export type LeaveRequest = {
   can_cancel: boolean
   cancel_needs_date: boolean
   can_attach: boolean
+  review_context: ReviewContext | null
+}
+
+/** Beside a waiting request, for the person who can approve it. */
+export type ReviewContext = {
+  available_before: string
+  available_after: string
+  allow_negative: boolean
+  others_off: { employee: EmployeeListItem; start_date: string; end_date: string; half_day: HalfDay | null; type_name: string; color: string; status: 'pending' | 'approved' }[]
+  holidays: { date: string; name: string }[]
+  not_counted: number
 }
 
 export type LedgerLine = { id: string; leave_type: string; leave_year: number; kind: 'credit' | 'carry_forward' | 'lapse' | 'adjustment' | 'leave' | 'refund'; days: string; note: string | null; by: string | null; created_at: string }

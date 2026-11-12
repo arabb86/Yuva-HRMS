@@ -197,6 +197,32 @@ def test_apply_count_approve_and_attendance(client):
     assert client.get("/api/v1/leave/calendar", headers=s["admin"]).status_code == 403
 
 
+def test_approver_sees_balance_colleagues_and_days_off(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"], annual_days=10)
+    mon = _weekday(TODAY + timedelta(days=6), 0)
+    sun = mon + timedelta(days=6)
+    client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": (mon + timedelta(days=2)).isoformat(), "name": "Festival"})
+    # Omar is already off on Tuesday (approved); Sam asked for Thursday (waiting); nothing overlaps for the System Admin.
+    omar = _apply(client, s["other"], cl["id"], mon + timedelta(days=1)).json()
+    client.post(f"/api/v1/leave/requests/{omar['id']}/approve", headers=s["hr"], json={})
+    _apply(client, s["solo"], cl["id"], mon + timedelta(days=3))
+    _apply(client, s["solo"], cl["id"], sun + timedelta(days=8))  # a later week: not shown
+    req = _apply(client, s["emp"], cl["id"], mon, sun).json()
+    assert req["review_context"] is None  # the person asking doesn't get it
+
+    q = client.get("/api/v1/leave/requests", headers=s["hr"]).json()
+    ctx = next(x for x in q if x["id"] == req["id"])["review_context"]
+    assert ctx["available_before"] == "10.00" and ctx["available_after"] == "5.00" and ctx["allow_negative"] is False
+    assert [(o["employee"]["full_name"], o["status"]) for o in ctx["others_off"]] == [("Omar Khan", "approved"), ("Sam Iyer", "pending")]
+    assert ctx["holidays"] == [{"date": (mon + timedelta(days=2)).isoformat(), "name": "Festival"}]
+    assert ctx["not_counted"] == 2  # the holiday and Sunday
+
+    # Once decided, there's nothing to weigh up.
+    r = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["hr"], json={}).json()
+    assert r["review_context"] is None
+
+
 def test_hr_requests_go_to_the_named_person(client):
     s = _setup(client)
     cl = _type(client, s["hr"])

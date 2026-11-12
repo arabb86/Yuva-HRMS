@@ -48,6 +48,7 @@ from app.schemas.leave import (
     BalanceOut,
     CalendarLeave,
     CalendarRow,
+    DayOff,
     EmployeeLeaveOut,
     LeaveRequestOut,
     LeaveSettingsOut,
@@ -57,8 +58,10 @@ from app.schemas.leave import (
     LeaveTypePatch,
     LedgerOut,
     MyLeaveOut,
+    OffColleague,
     PreviewOut,
     ReportRow,
+    ReviewContext,
 )
 from app.services import approvals, audit
 from app.services import attendance as att
@@ -619,8 +622,32 @@ def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = No
         cancelled_by=names.get(r.cancelled_by_id), cancelled_at=r.cancelled_at,
         cancel_note=r.cancel_note, original_end_date=r.original_end_date, document_name=r.document_name,
         document_required=_document_required(r.leave_type, _d(r.days)) and not r.document_key,
-        can_review=can_review(db, viewer, r), can_cancel=can_cancel, cancel_needs_date=remaining,
+        can_review=(reviewable := can_review(db, viewer, r)), can_cancel=can_cancel, cancel_needs_date=remaining,
         can_attach=rel == "self" and r.status in OPEN and r.end_date >= att.org_today() - timedelta(days=30),
+        review_context=review_context(db, r) if reviewable else None,
+    )
+
+
+def review_context(db: Session, r: LeaveRequest) -> ReviewContext:
+    """Balance before and after, who else is off, and the holidays and weekly offs inside the dates."""
+    lt, emp = r.leave_type, r.employee
+    b = balance_for(db, emp, lt, r.leave_year)
+    others = db.scalars(
+        select(LeaveRequest).join(LeaveRequest.employee)
+        .where(staff(), LeaveRequest.employee_id != emp.id, LeaveRequest.status.in_(OPEN),
+               LeaveRequest.start_date <= r.end_date, LeaveRequest.end_date >= r.start_date)
+        .order_by(LeaveRequest.start_date, Employee.full_name)).unique().all()
+    holidays = db.scalars(select(Holiday).where(Holiday.date.between(r.start_date, r.end_date)).order_by(Holiday.date)).all()
+    span = (r.end_date - r.start_date).days + 1
+    not_counted = 0 if lt.count_non_working_days else span - int(count_days(db, emp, lt, r.start_date, r.end_date, None))
+    return ReviewContext(
+        available_before=b.available + _d(r.days),  # `available` already holds this waiting request back
+        available_after=b.available, allow_negative=lt.allow_negative,
+        others_off=[OffColleague(employee=emp_service.to_list_item(o.employee), start_date=o.start_date, end_date=o.end_date,
+                                 half_day=o.half_day, type_name=o.leave_type.name, color=o.leave_type.color, status=o.status.value)
+                    for o in others],
+        holidays=[DayOff(date=h.date, name=h.name) for h in holidays],
+        not_counted=not_counted,
     )
 
 

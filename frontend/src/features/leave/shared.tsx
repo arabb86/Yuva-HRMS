@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileUp, Paperclip } from 'lucide-react'
+import { CalendarX2, FileUp, Paperclip, Scale, Users } from 'lucide-react'
 
 import * as leaveApi from '@/api/leave'
 import { ApiError, downloadFile } from '@/api/client'
-import type { CalendarRow, HalfDay, LeaveBalance, LeaveRequest, LeaveStatus, LedgerLine } from '@/api/types'
+import type { CalendarRow, HalfDay, LeaveBalance, LeaveRequest, LeaveStatus, LedgerLine, ReviewContext } from '@/api/types'
 import { Avatar, Banner, Button, Dialog, Drawer, StatusPill, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
@@ -131,6 +131,7 @@ export function RequestList({ items, showPerson, emptyText, mine = false }: { it
                     {r.cancelled_by && ` · ${r.original_end_date ? `Shortened from ${formatDate(r.original_end_date)}` : 'Cancelled'} by ${r.cancelled_by}`}
                     {r.cancel_note && `: ${r.cancel_note}`}
                   </p>
+                  {r.review_context && <ReviewFacts ctx={r.review_context} />}
                   {(r.document_name || r.document_required) && (
                     <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px]">
                       {r.document_name ? (
@@ -166,6 +167,59 @@ export function RequestList({ items, showPerson, emptyText, mine = false }: { it
       {deciding && <DecideDialog {...deciding} onClose={() => setDeciding(null)} onDone={(m) => { setDeciding(null); done(m) }} />}
       {cancelling && <CancelDialog r={cancelling} mine={mine} onClose={() => setCancelling(null)} onDone={(m) => { setCancelling(null); done(m) }} />}
     </>
+  )
+}
+
+const shortDay = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+const span = (o: { start_date: string; end_date: string; half_day: HalfDay | null }) =>
+  o.start_date === o.end_date ? shortDay(o.start_date) + (o.half_day ? ' (half)' : '') : `${shortDay(o.start_date)} – ${shortDay(o.end_date)}`
+
+/** What the approver should weigh up: the balance, who else is away, and the days that aren't counted. */
+function ReviewFacts({ ctx }: { ctx: ReviewContext }) {
+  const after = Number(ctx.available_after)
+  const short = after < 0
+  const shown = ctx.others_off.slice(0, 3)
+  const more = ctx.others_off.length - shown.length
+  const notCounted = [
+    ctx.not_counted - ctx.holidays.length > 0 && `${ctx.not_counted - ctx.holidays.length} weekly off${ctx.not_counted - ctx.holidays.length === 1 ? '' : 's'}`,
+    ...ctx.holidays.map((h) => `${h.name} (${shortDay(h.date)})`),
+  ].filter(Boolean)
+  return (
+    <dl className="mt-3 grid gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px]">
+      <div className="flex gap-2.5">
+        <dt className="shrink-0"><Scale aria-hidden className="mt-0.5 size-4 text-ink-3" /><span className="sr-only">Balance</span></dt>
+        <dd className={cx(short && !ctx.allow_negative && 'font-semibold text-attention')}>
+          <span className="tabular">{days(ctx.available_before)}</span> free now
+          {' → '}<span className="tabular font-semibold">{days(ctx.available_after)}</span> left if approved
+          {short && (ctx.allow_negative ? ' (this leave type can go below zero)' : '. Not enough balance.')}
+        </dd>
+      </div>
+      <div className="flex gap-2.5">
+        <dt className="shrink-0"><Users aria-hidden className="mt-0.5 size-4 text-ink-3" /><span className="sr-only">Also away</span></dt>
+        <dd>
+          {shown.length === 0 ? 'No one else is away on these days.' : (
+            <>
+              Also away:{' '}
+              {shown.map((o, i) => (
+                <span key={`${o.employee.id}-${o.start_date}`}>
+                  {i > 0 && ', '}
+                  <span className="font-semibold">{o.employee.full_name}</span>{' '}
+                  <span className="text-ink-2">({span(o)}{o.status === 'pending' ? ', waiting' : ''})</span>
+                </span>
+              ))}
+              {more > 0 && ` and ${more} more`}
+            </>
+          )}
+        </dd>
+      </div>
+      {notCounted.length > 0 && (
+        <div className="flex gap-2.5">
+          <dt className="shrink-0"><CalendarX2 aria-hidden className="mt-0.5 size-4 text-ink-3" /><span className="sr-only">Not counted</span></dt>
+          <dd>Not counted: {notCounted.join(', ')}</dd>
+        </div>
+      )}
+    </dl>
   )
 }
 

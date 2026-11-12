@@ -207,6 +207,31 @@ class ReviewIn(BaseModel):
     clean = field_validator("note")(classmethod(_strip))
 
 
+class OffColleague(BaseModel):
+    employee: EmployeeListItem
+    start_date: date
+    end_date: date
+    half_day: HalfDay | None
+    type_name: str
+    color: str
+    status: Literal["pending", "approved"]
+
+
+class DayOff(BaseModel):
+    date: date
+    name: str
+
+
+class ReviewContext(BaseModel):
+    """What the approver needs beside a waiting request (12 Nov 2026)."""
+    available_before: Decimal  # free to book before this request (other waiting requests already held)
+    available_after: Decimal  # what's left if this is approved
+    allow_negative: bool  # the leave type may go below zero (unpaid leave, for example)
+    others_off: list[OffColleague]  # other staff on approved or waiting leave on any of these days
+    holidays: list[DayOff]  # holidays inside the dates
+    not_counted: int  # days inside the dates that aren't counted (weekly offs and holidays)
+
+
 class LeaveRequestOut(BaseModel):
     id: uuid.UUID
     employee: EmployeeListItem
@@ -233,6 +258,7 @@ class LeaveRequestOut(BaseModel):
     can_cancel: bool
     cancel_needs_date: bool  # the leave has started: only the remaining days can be cancelled
     can_attach: bool
+    review_context: ReviewContext | None = None  # only for someone who can approve it, while it waits
 
 
 class CalendarLeave(BaseModel):
