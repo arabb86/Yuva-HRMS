@@ -1,6 +1,12 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { CheckCircle2, X, XCircle } from 'lucide-react'
 
+import { cx } from '@/lib/cx'
+
+/** Soft, light shadows; confirmations carry a faint YUVA-orange glow (#FF9E01 at 25%), errors a faint red one. */
+const GOOD = 'bg-[#fffcf6] ring-[#ff9e01]/25 shadow-[0_10px_28px_-6px_rgb(255_158_1/0.25),0_2px_6px_rgb(26_28_46/0.05)]'
+const BAD = 'bg-surface ring-bad/20 shadow-[0_10px_28px_-6px_rgb(196_43_43/0.18),0_2px_6px_rgb(26_28_46/0.05)]'
+
 type Toast = { id: number; kind: 'good' | 'bad'; text: string }
 const ToastContext = createContext<((kind: Toast['kind'], text: string) => void) | null>(null)
 
@@ -22,14 +28,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(420px,calc(100%-32px))] flex-col gap-2">
         {toasts.map((t) => (
-          <div key={t.id} className="animate-pop pointer-events-auto flex items-start gap-3 rounded-xl bg-surface px-4 py-3 text-[14px] shadow-pop">
-            {t.kind === 'good' ? (
-              <CheckCircle2 aria-hidden className="mt-0.5 size-[18px] shrink-0 text-good" />
-            ) : (
-              <XCircle aria-hidden className="mt-0.5 size-[18px] shrink-0 text-bad" />
-            )}
-            <p className="flex-1 text-ink">{t.text}</p>
-            <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 rounded p-0.5 text-ink-3 hover:text-ink">
+          <div key={t.id} className={cx('animate-pop pointer-events-auto flex items-start gap-3 rounded-2xl px-4 py-3 text-[14px] ring-1',
+            t.kind === 'good' ? GOOD : BAD)}>
+            <span aria-hidden className={cx('grid size-7 shrink-0 place-items-center rounded-full', t.kind === 'good' ? 'bg-good-soft text-good' : 'bg-bad-soft text-bad')}>
+              {t.kind === 'good' ? <CheckCircle2 className="size-[17px]" /> : <XCircle className="size-[17px]" />}
+            </span>
+            <p className="flex-1 self-center text-ink">{t.text}</p>
+            <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 self-center rounded p-0.5 text-ink-3 hover:text-ink">
               <X aria-hidden className="size-4" />
             </button>
           </div>
