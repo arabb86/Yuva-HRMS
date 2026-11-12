@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, ClipboardCheck, DoorOpen, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -6,6 +7,7 @@ import * as adminApi from '@/api/admin'
 import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
 import { Avatar, Button, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
+import { Typewriter } from '@/components/ui/motion-typewriter'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
 import { actionLabel, timeAgo, todayLong } from '@/lib/format'
@@ -17,6 +19,15 @@ import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
 import { HrDashboard } from '@/features/dashboard/HrDashboard'
 import { LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
+
+/** The greeting types itself out once per browser session (on the first Home visit after signing in), not on every visit. */
+function firstGreeting(): boolean {
+  try {
+    if (sessionStorage.getItem('yuva.greeted')) return false
+    sessionStorage.setItem('yuva.greeted', '1')
+  } catch { /* storage blocked: just type it */ }
+  return true
+}
 
 function greeting() {
   const hour = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -77,6 +88,7 @@ export function HomePage() {
   const canOffboard = can('offboarding.manage') && !hasDash
   const off = useQuery({ queryKey: ['exits', 'summary'], queryFn: offApi.summary, enabled: canOffboard })
   const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
+  const [typeGreeting] = useState(firstGreeting)
   if (!me) return null
 
   const myRoles = me.role_names?.length ? me.role_names : roleNames(me.roles)
@@ -107,7 +119,7 @@ export function HomePage() {
           <div className="min-w-0 flex-1">
             <p className="text-[13.5px] font-medium text-ink-2">{todayLong()}</p>
             <h1 className="mt-0.5 text-[26px] leading-tight font-semibold tracking-[-0.015em]">
-              {greeting()}, <span className="text-brand-ink">{me.full_name.split(' ')[0]}</span>
+              <Typewriter animate={typeGreeting} parts={[{ text: `${greeting()}, ` }, { text: me.full_name.split(' ')[0], className: 'text-brand-ink' }]} />
             </h1>
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               {myRoles.map((r) => <Tag key={r}>{r}</Tag>)}

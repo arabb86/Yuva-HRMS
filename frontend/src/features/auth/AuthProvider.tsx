@@ -85,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await authApi.logout()
     } finally {
       setSessionExpired(false)
+      try { sessionStorage.removeItem('yuva.greeted') } catch { /* ignore */ } // the next sign-in types the greeting again
       clear()
     }
   }, [clear])
