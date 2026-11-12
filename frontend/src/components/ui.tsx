@@ -238,12 +238,12 @@ export function Skeleton({ className }: { className?: string }) {
 
 /* ---------------- People ---------------- */
 
-const AVATAR_HUES = ['#2d5bff', '#0f9488', '#d9480f', '#7c3aed', '#c2255c', '#0b7bb5', '#4f8a10', '#b7791f']
+const AVATAR_COUNT = 6 // brand-family colour pairs --av-1 … --av-6 in styles.css
 
 function hueFor(seed: string) {
   let h = 0
   for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return AVATAR_HUES[h % AVATAR_HUES.length]
+  return (h % AVATAR_COUNT) + 1
 }
 
 export function initials(name: string) {
@@ -253,7 +253,7 @@ export function initials(name: string) {
 }
 
 export function Avatar({ name, seed, size = 36 }: { name: string; seed?: string; size?: number }) {
-  const hue = hueFor(seed ?? name)
+  const n = hueFor(seed ?? name)
   return (
     <span
       aria-hidden
@@ -262,8 +262,8 @@ export function Avatar({ name, seed, size = 36 }: { name: string; seed?: string;
         width: size,
         height: size,
         fontSize: Math.round(size * 0.38),
-        background: `color-mix(in oklab, ${hue} 16%, var(--surface))`,
-        color: `color-mix(in oklab, ${hue} 82%, var(--ink))`,
+        background: `var(--av-${n}-bg)`,
+        color: `var(--av-${n}-fg)`,
       }}
     >
       {initials(name)}
@@ -483,4 +483,15 @@ export function Figure({ value, children }: { value: number; children?: ReactNod
   // "relative" keeps the screen-reader text inside its table cell, so it can't widen the page on a phone.
   if (!value) return <span className="relative"><span aria-hidden className="text-ink-3/60">–</span><span className="sr-only">0</span></span>
   return <>{children ?? value}</>
+}
+
+/** The Employee ID, shown like an ID badge: indigo tint, an orange strap line, the ID in large type. */
+export function EmployeeIdBadge({ id, className }: { id: string; className?: string }) {
+  return (
+    <div className={cx('relative overflow-hidden rounded-xl border border-brand/15 bg-brand-soft px-5 pt-3.5 pb-3 sm:text-right', className)}>
+      <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-accent" />
+      <p className="text-[11.5px] font-semibold tracking-[0.08em] text-brand-ink/85 uppercase">Employee ID</p>
+      <p className="tabular text-[22px] font-bold tracking-[0.05em] text-brand-ink">{id}</p>
+    </div>
+  )
 }

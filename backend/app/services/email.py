@@ -54,7 +54,7 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             f"<p>An account has been created for you at {escape(org)}.</p>"
             f"<p><strong>Employee ID (username):</strong> {escape(ctx['employee_code'])}<br>"
             f"<strong>Temporary password:</strong> <code>{escape(ctx['temp_password'])}</code></p>"
-            f"<p><a href=\"{escape(ctx['login_url'])}\">Sign in to {escape(s.app_name)}</a></p>"
+            f"{_button(ctx['login_url'], f'Sign in to {s.app_name}')}"
             f"<p>The temporary password works once and expires in {ctx['expires_hours']} hours. "
             "You will be asked to choose your own password when you sign in.</p>"
             "<p>If you were not expecting this email, please contact HR.</p>"
@@ -69,8 +69,8 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
         )
         html = (
             f"<p>Hello {escape(ctx['full_name'])},</p>"
-            f"<p><a href=\"{escape(ctx['reset_url'])}\">Set a new password</a>. "
-            f"The link expires in {ctx['expires_minutes']} minutes and works once.</p>"
+            f"<p>The link below expires in {ctx['expires_minutes']} minutes and works once.</p>"
+            f"{_button(ctx['reset_url'], 'Set a new password')}"
             "<p>If you did not ask for this, you can ignore this email.</p>"
         )
     elif template in ONBOARDING_EMAILS or template in LEAVE_EMAILS or template in PAYROLL_EMAILS or template in TRAINING_EMAILS:
@@ -78,12 +78,40 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
                                or TRAINING_EMAILS[template])(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
-        html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + (
-            f"<p><a href=\"{escape(link)}\">Sign in to {escape(s.app_name)}</a></p>"
-        )
+        html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + _button(
+            link, f"Sign in to {s.app_name}")
     else:
         raise ValueError(f"unknown email template {template}")
-    return subject, text, html
+    return subject, text, _layout(html, s)
+
+
+# YUVA's look in email: Indigo #454E87 header and button, an orange #FF9E01 strap line, as on yuva-ai.com.
+# Tables and inline styles only, so it renders the same in Gmail, Outlook and phone mail apps.
+INDIGO, ORANGE, INK, MUTED = "#454e87", "#ff9e01", "#1a1c2e", "#4a4f68"
+
+
+def _button(href: str, label: str) -> str:
+    return (f'<p style="margin:24px 0"><a href="{escape(href)}" style="display:inline-block;background:{INDIGO};color:#ffffff;'
+            f'text-decoration:none;font-weight:600;padding:12px 22px;border-radius:10px">{escape(label)}</a></p>')
+
+
+def _layout(body: str, s) -> str:
+    return (
+        '<!doctype html><html><body style="margin:0;padding:0;background:#f6f7fb">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f7fb;padding:24px 12px">'
+        '<tr><td align="center">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;'
+        'border-radius:16px;overflow:hidden;border:1px solid #e4e6ef">'
+        f'<tr><td style="background:{INDIGO};padding:18px 28px">'
+        f'<span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;border-radius:8px;'
+        f'background:#ffffff;color:{INDIGO};font:700 17px/30px Arial,sans-serif;vertical-align:middle">Y</span>'
+        f'<span style="color:#ffffff;font:700 17px Arial,sans-serif;vertical-align:middle;margin-left:10px">{escape(s.app_name)}</span>'
+        f'</td></tr><tr><td style="height:4px;background:{ORANGE};font-size:0;line-height:0">&nbsp;</td></tr>'
+        f'<tr><td style="padding:24px 28px;font:15px/1.55 Arial,sans-serif;color:{INK}">{body}</td></tr>'
+        f'<tr><td style="padding:16px 28px 22px;border-top:1px solid #e4e6ef;font:12.5px/1.5 Arial,sans-serif;color:{MUTED}">'
+        f'{escape(s.organization_name)} · This message was sent automatically by {escape(s.app_name)}. Please don’t reply to it.'
+        '</td></tr></table></td></tr></table></body></html>'
+    )
 
 
 ONBOARDING_EMAILS = {

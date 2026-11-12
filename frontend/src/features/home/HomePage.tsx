@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import * as adminApi from '@/api/admin'
 import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
-import { Avatar, Button, Card, Skeleton, Tag } from '@/components/ui'
+import { Avatar, Button, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
 import { actionLabel, timeAgo, todayLong } from '@/lib/format'
@@ -94,22 +94,27 @@ export function HomePage() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Greeting and identity */}
-      <Card className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:p-7">
-        <Avatar name={me.full_name} seed={me.employee_id} size={72} />
-        <div className="flex-1">
-          <p className="text-[14px] font-medium text-ink-3">{todayLong()}</p>
-          <h1 className="mt-0.5 text-[28px] leading-tight font-bold tracking-[-0.02em]">
-            {greeting()}, {me.full_name.split(' ')[0]}
-          </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {myRoles.map((r) => <Tag key={r}>{r}</Tag>)}
-            <span className="text-[14px] text-ink-3">{me.email}</span>
+      {/* Greeting and identity: a slim banner in YUVA's colours, echoing the website's hero. */}
+      <Card className="relative overflow-hidden p-0">
+        <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: 'linear-gradient(105deg, var(--brand-soft) 0%, var(--surface) 64%)' }} />
+        <svg aria-hidden viewBox="0 0 24 24" fill="none" strokeLinecap="round"
+          className="pointer-events-none absolute top-1/2 -right-12 hidden size-[190px] -translate-y-1/2 md:block">
+          <path d="M6 4.5 12.2 12" stroke="var(--brand)" strokeOpacity="0.08" strokeWidth="2.6" />
+          <path d="M18.5 4 8.5 20" stroke="var(--accent)" strokeOpacity="0.28" strokeWidth="3.2" />
+        </svg>
+        <div className="relative flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:px-7 sm:py-6">
+          <Avatar name={me.full_name} seed={me.employee_id} size={60} />
+          <div className="min-w-0 flex-1">
+            <p className="text-[13.5px] font-medium text-ink-2">{todayLong()}</p>
+            <h1 className="mt-0.5 text-[26px] leading-tight font-semibold tracking-[-0.015em]">
+              {greeting()}, <span className="text-brand-ink">{me.full_name.split(' ')[0]}</span>
+            </h1>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {myRoles.map((r) => <Tag key={r}>{r}</Tag>)}
+              <span className="text-[14px] text-ink-2">{me.email}</span>
+            </div>
           </div>
-        </div>
-        <div className="rounded-xl bg-surface-2 px-5 py-3 sm:text-right">
-          <p className="text-[12.5px] font-semibold text-ink-3">Employee ID</p>
-          <p className="tabular text-[22px] font-bold tracking-[0.05em]">{me.employee_id}</p>
+          <EmployeeIdBadge id={me.employee_id} className="md:mr-36" />
         </div>
       </Card>
 

@@ -10,7 +10,7 @@ import * as empApi from '@/api/employees'
 import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
 import { ExitPanel, useExitActions } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
@@ -70,10 +70,7 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
             </div>
           </div>
           <div className="flex items-center gap-3 sm:flex-col sm:items-end">
-            <div className="rounded-xl bg-surface-2 px-5 py-3 sm:text-right">
-              <p className="text-[12.5px] font-semibold text-ink-3">Employee ID</p>
-              <p className="tabular text-[22px] font-bold tracking-[0.05em]">{emp.employee_id}</p>
-            </div>
+            <EmployeeIdBadge id={emp.employee_id} />
             {actions.length > 0 && (
               <Menu label="Actions" items={actions} trigger={(props) => (
                 <Button {...props} variant="secondary" size="sm">Actions <ChevronDown aria-hidden className="size-4" /></Button>

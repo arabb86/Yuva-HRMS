@@ -7,14 +7,15 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
+from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table
 
 from app.schemas.payroll import PayslipOut
 
 INK = colors.HexColor("#111827")
 MUTED = colors.HexColor("#6b7280")
 LINE = colors.HexColor("#e5e7eb")
-BRAND = colors.HexColor("#454e87")
+BRAND = colors.HexColor("#454e87")  # YUVA Indigo
+ACCENT = colors.HexColor("#ff9e01")  # YUVA Orange
 SOFT = colors.HexColor("#f3f4f6")
 
 
@@ -45,9 +46,44 @@ def _date(iso: str | None) -> str:
     return date.fromisoformat(iso).strftime("%d %b %Y") if iso else "-"
 
 
+class Mark(Flowable):
+    """The YUVA mark: an indigo tile with the Y's long stroke in orange, as in the company logo."""
+
+    def __init__(self, size=11 * mm):
+        super().__init__()
+        self.size = size
+
+    def wrap(self, *_):
+        return self.size, self.size
+
+    def draw(self):
+        c, s = self.canv, self.size
+        c.setFillColor(BRAND)
+        c.roundRect(0, 0, s, s, s * 0.22, stroke=0, fill=1)
+        c.setLineCap(1)
+        u = s / 24  # the mark's 24-unit grid, y flipped
+        c.setStrokeColor(colors.white)
+        c.setLineWidth(2.6 * u * 0.62)
+        c.line(s * 0.19 + 6 * u * 0.62, s - (s * 0.19 + 4.5 * u * 0.62), s * 0.19 + 12.2 * u * 0.62, s - (s * 0.19 + 12 * u * 0.62))
+        c.setStrokeColor(ACCENT)
+        c.setLineWidth(3.2 * u * 0.62)
+        c.line(s * 0.19 + 18.5 * u * 0.62, s - (s * 0.19 + 4 * u * 0.62), s * 0.19 + 8.5 * u * 0.62, s - (s * 0.19 + 20 * u * 0.62))
+
+
+def _band(canvas, doc):
+    """An indigo band with an orange strap across the top of the page, as in YUVA's emails."""
+    w, h = A4
+    canvas.saveState()
+    canvas.setFillColor(BRAND)
+    canvas.rect(0, h - 5 * mm, w, 5 * mm, stroke=0, fill=1)
+    canvas.setFillColor(ACCENT)
+    canvas.rect(0, h - 6.2 * mm, w, 1.2 * mm, stroke=0, fill=1)
+    canvas.restoreState()
+
+
 def render(p: PayslipOut) -> bytes:
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=16 * mm,
                             title=f"Payslip {p.month.strftime('%B %Y')}", author=p.company)
     h1 = ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=16, textColor=INK, leading=20)
     small = ParagraphStyle("small", fontName="Helvetica", fontSize=8.5, textColor=MUTED, leading=11)
@@ -57,7 +93,8 @@ def render(p: PayslipOut) -> bytes:
     width = doc.width
 
     story = [
-        Table([[Paragraph(p.company, h1), Paragraph(f"<b>Payslip</b><br/>{p.month.strftime('%B %Y')}", ParagraphStyle(
+        Table([[Table([[Mark(), Paragraph(p.company, h1)]], colWidths=[14 * mm, width * 0.6 - 14 * mm],
+                      style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]), Paragraph(f"<b>Payslip</b><br/>{p.month.strftime('%B %Y')}", ParagraphStyle(
             "r", parent=body, alignment=2, fontSize=11, leading=15))]], colWidths=[width * 0.6, width * 0.4],
             style=[("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, 0), 1.5, BRAND),
                    ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]),
@@ -111,5 +148,5 @@ def render(p: PayslipOut) -> bytes:
               Spacer(1, 14),
               Paragraph(f"Released {p.released_at.strftime('%d %b %Y')}{f' (corrected, version {p.version})' if p.version > 1 else ''}. "
                         "This is a computer-generated payslip and needs no signature.", small)]
-    doc.build(story)
+    doc.build(story, onFirstPage=_band, onLaterPages=_band)
     return buf.getvalue()
