@@ -69,7 +69,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                 <span className={cx('flex-1 truncate', here && 'font-semibold')}>{m.label}</span>
                 <ChevronDown aria-hidden className={cx('size-4 shrink-0 text-ink-3 transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-180')} />
               </button>
-              <div className={cx('grid transition-[grid-template-rows,visibility] duration-200 ease-out motion-reduce:transition-none', open ? 'visible grid-rows-[1fr]' : 'invisible grid-rows-[0fr]')}
+              <div className={cx('grid duration-200 ease-out motion-reduce:transition-none',
+                // Opening shows the pages at once (so Tab can reach them straight away); closing keeps them until folded.
+                open ? 'visible grid-rows-[1fr] transition-[grid-template-rows]' : 'invisible grid-rows-[0fr] transition-[grid-template-rows,visibility]')}
                 inert={!open}>
                 <ul id={listId} className="ml-[21px] flex min-h-0 flex-col gap-0.5 overflow-hidden border-l border-line py-0.5 pl-2">
                   {m.items.map((item) => {

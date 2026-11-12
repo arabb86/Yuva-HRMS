@@ -7,8 +7,9 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { CommandPalette } from './CommandPalette'
 import { roleNames } from './nav'
 import { Sidebar } from './Sidebar'
+import { TabBar, useTabs } from './TabBar'
+import { cx } from '@/lib/cx'
 
-/** The YUVA mark: an indigo tile with the Y's long stroke in YUVA orange, as in the company logo. Fixed colours in both themes. */
 /** The Y from the YUVA logo on a white circle, as in the browser tab and on yuva-ai.com. A hairline ring keeps the circle visible on white. */
 export function LogoMark({ size = 36 }: { size?: number }) {
   return (
@@ -35,6 +36,7 @@ export function AppShell() {
   const navigate = useNavigate()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const hasTabs = useTabs().length > 0
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -87,7 +89,7 @@ export function AppShell() {
         <div aria-hidden className="wash-glow pointer-events-none absolute inset-x-0 top-0 -z-10 h-[560px]" />
         {home && <div aria-hidden className="wash-stripes pointer-events-none absolute inset-x-0 top-0 -z-10 h-[560px]" />}
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-canvas/70 px-4 backdrop-blur-md sm:px-8">
-          <button className="-ml-1 rounded-lg p-2 text-ink hover:bg-surface-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label="Open menu">
+          <button className={cx('-ml-1 rounded-lg p-2 text-ink hover:bg-surface-2 lg:hidden', hasTabs && 'hidden')} onClick={() => setDrawerOpen(true)} aria-label="Open menu">
             <MenuIcon className="size-5" aria-hidden />
           </button>
           <button
@@ -127,10 +129,11 @@ export function AppShell() {
             )}
           </div>
         </header>
-        <main id="main" className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-8 sm:px-8">
+        <main id="main" className={cx('mx-auto w-full max-w-[1280px] flex-1 px-4 py-8 sm:px-8', hasTabs && 'pb-28 lg:pb-8')}>
           <Outlet />
         </main>
       </div>
+      <TabBar onMore={() => setDrawerOpen(true)} moreOpen={drawerOpen} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   )

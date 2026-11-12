@@ -26,7 +26,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(420px,calc(100%-32px))] flex-col gap-2">
+      <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-20 z-[60] lg:bottom-4 flex w-[min(420px,calc(100%-32px))] flex-col gap-2">
         {toasts.map((t) => (
           <div key={t.id} className={cx('animate-pop pointer-events-auto flex items-start gap-3 rounded-2xl px-4 py-3 text-[14px] ring-1',
             t.kind === 'good' ? GOOD : BAD)}>
