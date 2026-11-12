@@ -231,3 +231,22 @@ dialog::backdrop {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The YUVA logo has a light-mode and a dark-mode file; show the one that matches the theme. */
+.logo-dark {
+  display: none;
+}
+:root[data-theme='dark'] .logo-light {
+  display: none;
+}
+:root[data-theme='dark'] .logo-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .logo-light {
+    display: none;
+  }
+  :root:not([data-theme='light']) .logo-dark {
+    display: block;
+  }
+}

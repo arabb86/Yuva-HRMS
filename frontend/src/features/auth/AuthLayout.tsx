@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 
 import { ThemeSwitch } from '@/components/ThemeSwitch'
-import { LogoMark } from '@/features/shell/AppShell'
 
 /** The badge every YUVA employee carries, drawn large as the sign-in hero. */
 function IdCard() {
@@ -12,13 +11,7 @@ function IdCard() {
       <div className="absolute -top-2 left-1/2 h-6 w-14 -translate-x-1/2 rounded-md bg-white/30 ring-1 ring-white/30" />
       <div className="overflow-hidden rounded-[22px] bg-white text-[#1a1c2e] shadow-[0_40px_80px_-24px_rgb(0_0_0/0.55)]">
         <div className="flex items-center gap-2.5 bg-[#454e87] px-5 pt-7 pb-4 text-white">
-          <span className="inline-flex size-7 items-center justify-center rounded-lg bg-white/15">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" strokeLinecap="round">
-              <path d="M6 4.5 12.2 12" stroke="#ffffff" strokeWidth="2.6" />
-              <path d="M18.5 4 8.5 20" stroke="#ff9e01" strokeWidth="3.2" />
-            </svg>
-          </span>
-          <span className="text-[13px] leading-tight font-semibold">YUVA Intelli Solutions</span>
+          <img src="/brand/yuva-logo-white.png" alt="" className="h-8 w-auto" />
         </div>
         <div className="flex flex-col items-center px-6 pt-6 pb-7">
           <div className="flex size-24 items-center justify-center rounded-2xl bg-[#eef0f8] text-[34px] font-bold text-[#454e87]">YS</div>
@@ -39,8 +32,11 @@ export function AuthCard({ heading, subheading, children, footer }: { heading: s
     <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
       <main className="flex flex-col px-6 py-8 sm:px-12">
         <div className="flex items-center gap-3">
-          <LogoMark />
-          <span className="text-[15.5px] font-bold tracking-[-0.01em]">YUVA HRMS</span>
+          {/* The real YUVA logo, in its light- or dark-mode colours. */}
+          <img src="/brand/yuva-logo.png" alt="YUVA Intelli AI Solutions" className="logo-light h-12 w-auto" />
+          <img src="/brand/yuva-logo-dark.png" alt="YUVA Intelli AI Solutions" className="logo-dark h-12 w-auto" />
+          <span aria-hidden className="h-7 w-px bg-line-2" />
+          <span className="text-[15.5px] font-semibold tracking-[-0.01em] text-ink-2">HRMS</span>
           <ThemeSwitch className="ml-auto" />
         </div>
         <div className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-10">
