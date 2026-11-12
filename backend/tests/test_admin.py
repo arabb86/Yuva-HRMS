@@ -38,6 +38,10 @@ def test_super_admin_creates_hr_admin_end_to_end(client):
     assert msg["To"] == "priya.sharma@example.com"
     assert "YIS0002" in body and "/login" in body
     temp = _temp_password_from(msg)
+    # The YUVA logo travels inside the email (no outside image to load) and the HTML points at it.
+    logo = [p for p in msg.walk() if p.get_content_type() == "image/png"]
+    assert len(logo) == 1 and logo[0]["Content-ID"] == "<yuva-logo>"
+    assert 'src="cid:yuva-logo"' in msg.get_body(("html",)).get_content()
 
     with SessionLocal() as db:
         assert db.scalar(select(EmailLog.status)) == "sent"

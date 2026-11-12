@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from html import escape
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -88,6 +89,10 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
 # YUVA's look in email: Indigo #454E87 header and button, an orange #FF9E01 strap line, as on yuva-ai.com.
 # Tables and inline styles only, so it renders the same in Gmail, Outlook and phone mail apps.
 INDIGO, ORANGE, INK, MUTED = "#454e87", "#ff9e01", "#1a1c2e", "#4a4f68"
+# The Y from the YUVA logo on a white circle, as in the browser tab and the app's menu (12 Nov 2026).
+# Sent inside the email (a CID attachment), so it shows without loading anything from the web.
+LOGO_CID = "yuva-logo"
+LOGO_PNG = (Path(__file__).resolve().parent.parent / "assets" / "yuva-y-circle-96.png").read_bytes()
 
 
 def _button(href: str, label: str) -> str:
@@ -103,8 +108,8 @@ def _layout(body: str, s) -> str:
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;'
         'border-radius:16px;overflow:hidden;border:1px solid #e4e6ef">'
         f'<tr><td style="background:{INDIGO};padding:18px 28px">'
-        f'<span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;border-radius:8px;'
-        f'background:#ffffff;color:{INDIGO};font:700 17px/30px Arial,sans-serif;vertical-align:middle">Y</span>'
+        f'<img src="cid:{LOGO_CID}" width="32" height="32" alt="YUVA" style="display:inline-block;width:32px;height:32px;'
+        f'border:0;vertical-align:middle;border-radius:16px;background:#ffffff">'
         f'<span style="color:#ffffff;font:700 17px Arial,sans-serif;vertical-align:middle;margin-left:10px">{escape(s.app_name)}</span>'
         f'</td></tr><tr><td style="height:4px;background:{ORANGE};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:24px 28px;font:15px/1.55 Arial,sans-serif;color:{INK}">{body}</td></tr>'
@@ -198,6 +203,7 @@ def queue_email(
     msg["Subject"] = subject
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
+    msg.get_payload()[1].add_related(LOGO_PNG, maintype="image", subtype="png", cid=f"<{LOGO_CID}>", filename="yuva.png")
     return OutgoingEmail(log_id=entry.id, message=msg)
 
 

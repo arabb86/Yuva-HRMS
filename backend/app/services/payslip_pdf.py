@@ -1,12 +1,14 @@
 """A payslip as a PDF: CTC, then employer costs, gross, deductions and net pay."""
 
 import io
+from pathlib import Path
 from decimal import Decimal
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table
 
 from app.schemas.payroll import PayslipOut
@@ -47,7 +49,9 @@ def _date(iso: str | None) -> str:
 
 
 class Mark(Flowable):
-    """The YUVA mark: an indigo tile with the Y's long stroke in orange, as in the company logo."""
+    """The Y from the YUVA logo on a white circle with a hairline ring, as in the browser tab and the app's menu."""
+
+    LOGO = ImageReader(str(Path(__file__).resolve().parent.parent / "assets" / "yuva-y.png"))
 
     def __init__(self, size=11 * mm):
         super().__init__()
@@ -58,16 +62,12 @@ class Mark(Flowable):
 
     def draw(self):
         c, s = self.canv, self.size
-        c.setFillColor(BRAND)
-        c.roundRect(0, 0, s, s, s * 0.22, stroke=0, fill=1)
-        c.setLineCap(1)
-        u = s / 24  # the mark's 24-unit grid, y flipped
-        c.setStrokeColor(colors.white)
-        c.setLineWidth(2.6 * u * 0.62)
-        c.line(s * 0.19 + 6 * u * 0.62, s - (s * 0.19 + 4.5 * u * 0.62), s * 0.19 + 12.2 * u * 0.62, s - (s * 0.19 + 12 * u * 0.62))
-        c.setStrokeColor(ACCENT)
-        c.setLineWidth(3.2 * u * 0.62)
-        c.line(s * 0.19 + 18.5 * u * 0.62, s - (s * 0.19 + 4 * u * 0.62), s * 0.19 + 8.5 * u * 0.62, s - (s * 0.19 + 20 * u * 0.62))
+        c.setFillColor(colors.white)
+        c.setStrokeColor(colors.HexColor("#e4e6ef"))
+        c.setLineWidth(0.6)
+        c.circle(s / 2, s / 2, s / 2 - 0.3, stroke=1, fill=1)
+        y = s * 0.66
+        c.drawImage(self.LOGO, (s - y) / 2, (s - y) / 2, y, y, mask="auto")
 
 
 def _band(canvas, doc):
