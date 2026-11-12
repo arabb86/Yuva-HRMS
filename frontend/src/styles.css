@@ -155,3 +155,14 @@ dialog::backdrop {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Background wash from yuva-ai.com's homepage: a warm orange glow from the top-right and,
+   on the sign-in page and Home, faint diagonal bands from the left. Decorative only, behind the content. */
+.wash-glow {
+  background: radial-gradient(ellipse 75% 100% at 100% 0%, rgb(255 158 1 / 0.11), rgb(255 158 1 / 0.035) 45%, transparent 78%);
+}
+.wash-stripes {
+  background: repeating-linear-gradient(-58deg, rgb(69 78 135 / 0.04) 0 48px, transparent 48px 96px);
+  mask-image: linear-gradient(to right, #000 0%, transparent 62%), linear-gradient(to bottom, #000 35%, transparent 100%);
+  mask-composite: intersect;
+}

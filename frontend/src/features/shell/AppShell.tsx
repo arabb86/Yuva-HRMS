@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { KeyRound, LogOut, Menu as MenuIcon, Search, X } from 'lucide-react'
-import { Link, Outlet, useNavigate } from 'react-router-dom'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Avatar, Menu } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -53,6 +53,7 @@ export function AppShell() {
   }
 
   const roleLabel = me ? (me.role_names?.length ? me.role_names : roleNames(me.roles)).join(', ') : ''
+  const home = useLocation().pathname === '/'
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   return (
@@ -81,8 +82,11 @@ export function AppShell() {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-canvas/85 px-4 backdrop-blur-md sm:px-8">
+      <div className="relative isolate flex min-w-0 flex-col">
+        {/* The website's warm glow at the top of every page; Home also gets its diagonal bands. */}
+        <div aria-hidden className="wash-glow pointer-events-none absolute inset-x-0 top-0 -z-10 h-[560px]" />
+        {home && <div aria-hidden className="wash-stripes pointer-events-none absolute inset-x-0 top-0 -z-10 h-[560px]" />}
+        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-canvas/70 px-4 backdrop-blur-md sm:px-8">
           <button className="-ml-1 rounded-lg p-2 text-ink hover:bg-surface-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label="Open menu">
             <MenuIcon className="size-5" aria-hidden />
           </button>

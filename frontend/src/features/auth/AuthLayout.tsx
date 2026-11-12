@@ -12,7 +12,9 @@ const HELP: { icon: LucideIcon; title: string; text: string }[] = [
 export function AuthCard({ heading, subheading, children, footer }: { heading: string; subheading?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
     <div className="grid min-h-dvh lg:h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-      <main className="flex flex-col px-6 py-8 sm:px-12 lg:overflow-y-auto">
+      <main className="relative isolate flex flex-col px-6 py-8 sm:px-12 lg:overflow-y-auto">
+        <div aria-hidden className="wash-glow pointer-events-none absolute inset-0 -z-10" />
+        <div aria-hidden className="wash-stripes pointer-events-none absolute inset-0 -z-10" />
         <div className="flex items-center gap-3">
           <img src="/brand/yuva-logo.png" alt="YUVA Intelli AI Solutions" className="h-12 w-auto" />
           <span aria-hidden className="h-7 w-px bg-line-2" />
