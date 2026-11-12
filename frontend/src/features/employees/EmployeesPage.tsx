@@ -19,15 +19,14 @@ import { cx } from '@/lib/cx'
 const PAGE_SIZE = 25
 
 export function useOrgLists(activeOnly = false) {
-  const opts = (kind: 'departments' | 'designations' | 'locations') => ({
+  const opts = (kind: 'departments' | 'designations') => ({
     queryKey: ['org', kind, activeOnly],
     queryFn: () => empApi.listOrg(kind, !activeOnly),
     staleTime: 60_000,
   })
   const departments = useQuery(opts('departments'))
   const designations = useQuery(opts('designations'))
-  const locations = useQuery(opts('locations'))
-  return { departments: departments.data ?? [], designations: designations.data ?? [], locations: locations.data ?? [] }
+  return { departments: departments.data ?? [], designations: designations.data ?? [] }
 }
 
 /** People-first row content shared by the directory and My team. */
@@ -56,7 +55,6 @@ export function EmployeesPage() {
   const filters = {
     q: params.get('q') ?? '',
     department_id: params.get('department') ?? '',
-    location_id: params.get('location') ?? '',
     employment_type: params.get('type') ?? '',
     status: (params.get('status') ?? 'active') as 'active' | 'exited' | 'all',
     sort: (params.get('sort') ?? 'name') as 'id' | 'name' | 'joining',
@@ -75,7 +73,7 @@ export function EmployeesPage() {
     queryFn: () => empApi.listEmployees({ ...filters, page_size: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   })
-  const anyFilter = !!(filters.q || filters.department_id || filters.location_id || filters.employment_type || filters.status !== 'active')
+  const anyFilter = !!(filters.q || filters.department_id || filters.employment_type || filters.status !== 'active')
   const totalPages = employees.data ? Math.max(1, Math.ceil(employees.data.total / PAGE_SIZE)) : 1
   const noOrgYet = org.departments.length === 0 && org.designations.length === 0
 
@@ -83,14 +81,14 @@ export function EmployeesPage() {
     <>
       <PageHeader
         title="Employees"
-        description="Everyone at YUVA Intelli Solutions: their job, department and where they work."
+        description="Everyone at YUVA Intelli AI Solutions: their job, department and how to reach them."
         actions={canWrite && <Button onClick={() => setCreating(true)}><UserPlus aria-hidden className="size-[18px]" /> Add employee</Button>}
       />
 
       {canWrite && can('settings.manage') && noOrgYet && (
         <div className="mb-5">
           <Banner kind="info" title="Set up your organisation first">
-            Add departments, designations and work locations so you can place people in them.{' '}
+            Add departments and designations so you can place people in them.{' '}
             <Link to="/hr/organisation" className="font-semibold text-brand underline">Open Organisation</Link>
           </Banner>
         </div>
@@ -114,10 +112,6 @@ export function EmployeesPage() {
             <Select label="Department" value={filters.department_id} onChange={(e) => setFilter('department', e.target.value)} className="sm:w-44">
               <option value="">All departments</option>
               {org.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </Select>
-            <Select label="Location" value={filters.location_id} onChange={(e) => setFilter('location', e.target.value)} className="sm:w-40">
-              <option value="">All locations</option>
-              {org.locations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
             <Select label="Employment type" value={filters.employment_type} onChange={(e) => setFilter('type', e.target.value)} className="sm:w-36">
               <option value="">All types</option>

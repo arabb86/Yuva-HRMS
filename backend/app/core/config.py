@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     # --- General -----------------------------------------------------------
     app_name: str = "YUVA HRMS"
     environment: Literal["development", "test", "production"] = "development"
-    organization_name: str = "YUVA Intelli Solutions"
+    organization_name: str = "YUVA Intelli AI Solutions Pvt Ltd"  # legal name: payslips and emails (12 Nov 2026)
     frontend_url: str = "http://localhost:5173"
     # Comma-separated in the environment: CORS_ORIGINS=http://localhost:5173,https://hrms.example.com
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:5173"])

@@ -81,7 +81,7 @@ function Wizard({ view }: { view: OnboardingView }) {
         <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
           <div className="flex-1">
             <p className="text-[14px] font-medium text-ink-3">
-              {emp.date_of_joining ? `Joining on ${formatDate(emp.date_of_joining)}` : 'Welcome to YUVA Intelli Solutions'}
+              {emp.date_of_joining ? `Joining on ${formatDate(emp.date_of_joining)}` : 'Welcome to YUVA Intelli AI Solutions'}
               {emp.designation && ` as ${emp.designation.name}`}
             </p>
             <h1 className="mt-1 text-[28px] leading-tight font-bold tracking-[-0.02em]">

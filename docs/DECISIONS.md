@@ -12,7 +12,9 @@ the code does not assume an answer.
 | Roles | System Admin, HR Admin, Employee. **Replaced 11 Nov 2026:** there is no Manager role (see below) |
 | Username | The Employee ID, format `YIS0001`, sequential, never reused |
 | Invite | Email with Employee ID, a temporary password and the portal link |
-| Adding someone (12 Nov 2026) | The mobile number is required when HR adds an employee or new hire. The add form has no work-location field; HR can still set a location later on the profile |
+| Adding someone (12 Nov 2026) | The mobile number is required when HR adds an employee or new hire |
+| Work locations (12 Nov 2026) | YUVA has one office, so work location is removed everywhere: the add form, profiles, the directory filter and the Organisation page. Existing data stays in the database, unused |
+| Company name (12 Nov 2026) | Legal name "YUVA Intelli AI Solutions Pvt Ltd" on payslips, emails and the sign-in page; "YUVA Intelli AI Solutions" in the app’s tight spaces (menu, page text) |
 | First sign-in | Temporary password must be replaced before anything else |
 | Email | Sent through SMTP |
 | Documents | Configurable document types; which are mandatory and who verifies them is decided later |

@@ -26,7 +26,7 @@ function Brand() {
       <LogoMark />
       <span className="flex flex-col leading-tight">
         <span className="text-[15.5px] font-bold tracking-[-0.01em] text-ink">YUVA HRMS</span>
-        <span className="text-[12.5px] text-ink-3">YUVA Intelli Solutions</span>
+        <span className="text-[12.5px] text-ink-3">YUVA Intelli AI Solutions</span>
       </span>
     </Link>
   )

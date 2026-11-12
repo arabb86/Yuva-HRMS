@@ -1,6 +1,6 @@
 # YUVA HRMS
 
-Internal Human Resource Management System for YUVA Intelli Solutions.
+Internal Human Resource Management System for YUVA Intelli AI Solutions Pvt Ltd.
 
 **Status: Phase 10 (Dashboards) complete; UI review fixes and YUVA brand look in progress.**
 

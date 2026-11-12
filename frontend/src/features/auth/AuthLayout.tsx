@@ -24,7 +24,7 @@ export function AuthCard({ heading, subheading, children, footer }: { heading: s
           <div className="mt-8">{children}</div>
           {footer && <div className="mt-8 text-[14px] text-ink-3">{footer}</div>}
         </div>
-        <p className="text-[13px] text-ink-3">For YUVA Intelli Solutions employees only.</p>
+        <p className="text-[13px] text-ink-3">For YUVA Intelli AI Solutions Pvt Ltd employees only.</p>
       </main>
 
       <aside aria-label="Help with signing in" className="relative m-3 hidden overflow-hidden rounded-[28px] bg-[#454e87] lg:flex lg:flex-col">

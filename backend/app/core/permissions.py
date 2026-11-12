@@ -24,7 +24,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     "audit.read": "View the audit log",
     # HR
     "dashboard.hr": "View the HR dashboard",
-    "settings.manage": "Company HR setup: departments, designations, locations, office network, shifts, holidays",
+    "settings.manage": "Company HR setup: departments, designations, office network, shifts, holidays",
     "employees.read": "View all employee records",
     "employees.write": "Create and edit employee records",
     "onboarding.manage": "Run onboarding and verify documents",

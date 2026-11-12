@@ -66,7 +66,6 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[14px] text-ink-2">
               <span className="flex items-center gap-1.5"><Mail aria-hidden className="size-4 text-ink-3" />{emp.work_email ?? emp.personal_email}</span>
               {emp.mobile && <span className="tabular flex items-center gap-1.5"><Phone aria-hidden className="size-4 text-ink-3" />{emp.mobile}</span>}
-              {emp.location && <span className="flex items-center gap-1.5"><MapPin aria-hidden className="size-4 text-ink-3" />{emp.location.name}</span>}
             </div>
           </div>
           <div className="flex items-center gap-3 sm:flex-col sm:items-end">
@@ -169,7 +168,6 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
         <Fields rows={[
           ['Designation', emp.designation?.name],
           ['Department', emp.department?.name],
-          ['Work location', emp.location?.name],
           ['Employment type', emp.employment_type ? EMPLOYMENT_TYPES[emp.employment_type] : null],
           ['Joined', emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
@@ -274,7 +272,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   const [busy, setBusy] = useState(false)
 
   const initial: Record<string, string> = {
-    department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '', location_id: emp.location?.id ?? '',
+    department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '',
     shift_id: emp.shift?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
     full_name: emp.full_name, personal_email: emp.personal_email, work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
     date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
@@ -290,7 +288,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   )
 
   const FIELDS: Record<Exclude<Section, 'emergency'>, string[]> = {
-    employment: ['designation_id', 'department_id', 'location_id', 'shift_id', 'employment_type', 'date_of_joining'],
+    employment: ['designation_id', 'department_id', 'shift_id', 'employment_type', 'date_of_joining'],
     contact: isSelf && !hrEdit ? ['mobile'] : ['work_email', 'personal_email', 'mobile'],
     personal: ['full_name', 'date_of_birth', 'gender', 'pan'],
     address: ['address_line1', 'address_line2', 'city', 'state', 'postal_code', 'country'],
@@ -346,7 +344,6 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
           <>
             <OrgSelect label="Designation" items={org.designations} value={values.designation_id} onChange={set('designation_id')} error={errors.designation_id} />
             <OrgSelect label="Department" items={org.departments} value={values.department_id} onChange={set('department_id')} error={errors.department_id} />
-            <OrgSelect label="Work location" items={org.locations} value={values.location_id} onChange={set('location_id')} error={errors.location_id} />
             <ShiftSelect value={values.shift_id} onChange={set('shift_id')} error={errors.shift_id} />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">

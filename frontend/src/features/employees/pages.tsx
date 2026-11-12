@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Building2, MapPin, MoreHorizontal, Pencil, Plus, Power, PowerOff, Tags, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Building2, MoreHorizontal, Pencil, Plus, Power, PowerOff, Tags, type LucideIcon } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 
 import * as empApi from '@/api/employees'
@@ -47,17 +47,17 @@ export function MyProfilePage() {
 
 /* ---------------- HR: /hr/organisation ---------------- */
 
+/** YUVA has one office, so there's no work-location list (12 Nov 2026). */
 const ORG_META: Record<OrgKind, { title: string; singular: string; icon: LucideIcon; example: string; blurb: string }> = {
   departments: { title: 'Departments', singular: 'department', icon: Building2, example: 'e.g. Engineering', blurb: 'The teams people belong to.' },
   designations: { title: 'Designations', singular: 'designation', icon: Tags, example: 'e.g. Software Engineer', blurb: 'Job titles shown on profiles.' },
-  locations: { title: 'Work locations', singular: 'location', icon: MapPin, example: 'e.g. Hyderabad office', blurb: 'Offices and other places people work from.' },
 }
 
 export function OrganisationPage() {
   return (
     <>
       <PageHeader title="Organisation" description="The lists used across employee records. Items in use can’t be deleted, only switched off so they stop appearing in new choices." />
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-2">
         {(Object.keys(ORG_META) as OrgKind[]).map((k) => <OrgList key={k} kind={k} />)}
       </div>
     </>
@@ -139,11 +139,10 @@ function OrgDialogOpen({ kind, value, onClose }: { kind: OrgKind; value: OrgItem
   const toast = useToast()
   const isNew = value === 'new'
   const [name, setName] = useState(isNew ? '' : value.name)
-  const [address, setAddress] = useState(isNew ? '' : value.address ?? '')
   const [error, setError] = useState<string | null>(null)
   const save = useMutation({
     mutationFn: () => {
-      const body = { name, ...(kind === 'locations' ? { address: address || null } : {}) }
+      const body = { name }
       return isNew ? empApi.createOrg(kind, body) : empApi.updateOrg(kind, value.id, body)
     },
     onSuccess: async (i) => {
@@ -159,7 +158,6 @@ function OrgDialogOpen({ kind, value, onClose }: { kind: OrgKind; value: OrgItem
       description={!isNew && value.employee_count > 0 ? `The new name shows on all ${value.employee_count} profiles that use it.` : undefined}>
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save.mutate(); else setError('Enter a name.') }}>
         <TextField label="Name" value={name} onChange={(e) => { setName(e.target.value); setError(null) }} placeholder={meta.example} error={error ?? undefined} autoFocus />
-        {kind === 'locations' && <TextField label="Address (optional)" value={address} onChange={(e) => setAddress(e.target.value)} />}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" busy={save.isPending}>{isNew ? 'Add' : 'Save'}</Button>
