@@ -45,7 +45,7 @@ export function LoginPage() {
   })
 
   return (
-    <AuthCard heading="Welcome back" subheading="Sign in with the Employee ID on your YUVA badge." footer="Trouble signing in? Contact HR.">
+    <AuthCard heading="Welcome back" subheading="Sign in with your Employee ID, for example YIS0001." footer="Trouble signing in? Contact HR.">
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         {sessionExpired && !formError && (
           <Banner kind="info" title="You were signed out">

@@ -1,30 +1,13 @@
 import type { ReactNode } from 'react'
+import { KeyRound, LifeBuoy, Mail, type LucideIcon } from 'lucide-react'
 
 
-/** The badge every YUVA employee carries, drawn large as the sign-in hero. */
-function IdCard() {
-  return (
-    <div aria-hidden className="relative w-[300px] rotate-[-5deg] select-none">
-      {/* lanyard */}
-      <div className="absolute -top-28 left-1/2 h-32 w-9 -translate-x-1/2 rounded-b-md bg-[#ff9e01]/85" />
-      <div className="absolute -top-2 left-1/2 h-6 w-14 -translate-x-1/2 rounded-md bg-white/30 ring-1 ring-white/30" />
-      <div className="overflow-hidden rounded-[22px] bg-white text-[#1a1c2e] shadow-[0_40px_80px_-24px_rgb(0_0_0/0.55)]">
-        <div className="flex items-center gap-2.5 bg-[#454e87] px-5 pt-7 pb-4 text-white">
-          <img src="/brand/yuva-logo-white.png" alt="" className="h-8 w-auto" />
-        </div>
-        <div className="flex flex-col items-center px-6 pt-6 pb-7">
-          <div className="flex size-24 items-center justify-center rounded-2xl bg-[#eef0f8] text-[34px] font-bold text-[#454e87]">YS</div>
-          <p className="mt-4 text-[19px] font-bold tracking-[-0.01em]">Your name here</p>
-          <p className="text-[13.5px] text-[#4a4f68]">Your role at YUVA</p>
-          <div className="mt-5 w-full rounded-xl bg-[#f1f2f8] px-4 py-3 text-center">
-            <p className="text-[11.5px] font-semibold text-[#686d85]">Employee ID</p>
-            <p className="tabular text-[24px] font-bold tracking-[0.06em]">YIS0001</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
+/** Help for people signing in, shown beside the form on wide screens. (YUVA has no physical ID badges, 12 Nov 2026.) */
+const HELP: { icon: LucideIcon; title: string; text: string }[] = [
+  { icon: Mail, title: 'First time here?', text: 'Your Employee ID (like YIS0001) and a temporary password are in the invite email you received. You’ll choose your own password when you first sign in.' },
+  { icon: KeyRound, title: 'Forgot your password?', text: 'Use “Forgot password?” below the form and we’ll email you a link to set a new one.' },
+  { icon: LifeBuoy, title: 'Need help?', text: 'Contact HR if your invite has expired or your account is locked.' },
+]
 
 export function AuthCard({ heading, subheading, children, footer }: { heading: string; subheading?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
@@ -44,21 +27,31 @@ export function AuthCard({ heading, subheading, children, footer }: { heading: s
         <p className="text-[13px] text-ink-3">For YUVA Intelli Solutions employees only.</p>
       </main>
 
-      <aside aria-hidden className="relative m-3 hidden overflow-hidden rounded-[28px] bg-[#454e87] lg:flex lg:flex-col">
-        <div className="pointer-events-none absolute inset-0 opacity-[0.14]" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '22px 22px' }} />
-        <div className="relative px-12 pt-12 [@media(max-height:760px)]:pt-8">
-          <p className="max-w-[420px] font-[family-name:var(--font-display)] text-[34px] leading-[1.1] font-semibold [@media(max-height:760px)]:text-[28px] tracking-[-0.02em] text-white">
+      <aside aria-label="Help with signing in" className="relative m-3 hidden overflow-hidden rounded-[28px] bg-[#454e87] lg:flex lg:flex-col">
+        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.14]" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '22px 22px' }} />
+        {/* The Y's long orange stroke from the YUVA logo, large and faint in the corner. */}
+        <svg aria-hidden viewBox="0 0 24 24" fill="none" strokeLinecap="round" className="pointer-events-none absolute -right-16 -bottom-20 size-[420px]">
+          <path d="M6 4.5 12.2 12" stroke="#ffffff" strokeOpacity="0.07" strokeWidth="2.6" />
+          <path d="M18.5 4 8.5 20" stroke="#ff9e01" strokeOpacity="0.35" strokeWidth="3.2" />
+        </svg>
+        <div className="relative flex flex-1 flex-col justify-center px-12 py-10 xl:px-16">
+          <p className="max-w-[460px] font-[family-name:var(--font-display)] text-[34px] leading-[1.1] font-semibold tracking-[-0.02em] text-white [@media(max-height:760px)]:text-[28px]">
             Everything about your work at YUVA, <span className="text-[#ffb23f]">in one place.</span>
           </p>
-          <p className="mt-3 max-w-[380px] text-[15px] text-white/75">
+          <p className="mt-3 max-w-[420px] text-[15px] text-white/85">
             Your profile, attendance, leave, timesheets, payslips and training. One sign-in with your Employee ID.
           </p>
-        </div>
-        {/* The badge fills the space left and shrinks on shorter screens, so the page never scrolls. */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center pt-16 pb-6">
-          <div className="origin-center [@media(max-height:900px)]:scale-[0.86] [@media(max-height:800px)]:scale-[0.74] [@media(max-height:700px)]:scale-[0.62]">
-            <IdCard />
-          </div>
+          <ul className="mt-10 flex max-w-[460px] flex-col gap-3 [@media(max-height:760px)]:mt-6 [@media(max-height:760px)]:gap-2">
+            {HELP.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex gap-4 rounded-2xl bg-white/[0.08] p-4 ring-1 ring-white/10 backdrop-blur-[2px]">
+                <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#ff9e01]/15 text-[#ffb23f]"><Icon className="size-5" /></span>
+                <span>
+                  <span className="block text-[15px] font-semibold text-white">{title}</span>
+                  <span className="mt-0.5 block text-[14px] leading-snug text-white/85">{text}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       </aside>
     </div>
