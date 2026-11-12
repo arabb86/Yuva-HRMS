@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CornerDownLeft, KeyRound, LogOut, Monitor, Moon, Search, Sun, UserPlus, type LucideIcon } from 'lucide-react'
+import { CornerDownLeft, KeyRound, LogOut, Search, UserPlus, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 import { cx } from '@/lib/cx'
-import { applyTheme } from '@/lib/theme'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS } from './nav'
 
@@ -44,9 +43,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const actions: Command[] = [
       ...(can('users.write') ? [{ id: 'add-user', label: 'Add a user', icon: UserPlus, run: go('/admin/users?new=1'), group: 'Actions' }] : []),
       { id: 'pw', label: 'Change my password', icon: KeyRound, run: go('/change-password'), group: 'Actions' },
-      { id: 'light', label: 'Use light theme', icon: Sun, run: () => applyTheme('light'), group: 'Actions' },
-      { id: 'dark', label: 'Use dark theme', icon: Moon, run: () => applyTheme('dark'), group: 'Actions' },
-      { id: 'system', label: 'Match system theme', icon: Monitor, run: () => applyTheme('system'), group: 'Actions' },
       { id: 'out', label: 'Sign out', icon: LogOut, run: () => { signOut().then(() => navigate('/login')) }, group: 'Actions' },
     ]
     return [...actions, ...pages]

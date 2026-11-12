@@ -408,7 +408,7 @@ story += [bullets([
 # ---------------------------------------------------------------- 10
 story += section("10. Technology stack")
 story += table(["Layer", "Technology (in use)"], [
-    ["Frontend", "React, TypeScript, Vite, Tailwind CSS, TanStack Query; responsive down to phone width; light and dark themes"],
+    ["Frontend", "React, TypeScript, Vite, Tailwind CSS, TanStack Query; responsive down to phone width; light theme only, in YUVA’s brand colours"],
     ["Backend", "Python, FastAPI, REST APIs, Pydantic validation"],
     ["Database", "PostgreSQL 16, SQLAlchemy 2, Alembic migrations"],
     ["Files and email", "Stored files checked by content; email through SMTP (a mail catcher in development)"],
@@ -544,7 +544,7 @@ story += table(["Date", "Change"], [
               "progress; decision register and open items updated. Later the same day: Phase 10 dashboards (HR’s Home is the "
               "HR dashboard; payroll overview; employee Home additions). Then a UI review: a menu of modules with their pages, "
               "YUVA’s own look from yuva-ai.com (Indigo #454E87 with an orange accent, Outfit and Inter fonts), one date "
-              "picker showing dates as “11 Nov 2026”, and the System Admin left out of HR’s lists unless also an employee."],
+              "picker showing dates as “11 Nov 2026”, and the System Admin left out of HR’s lists unless also an employee. 12 Nov: dark mode removed (light only); the real YUVA logo on the sign-in page."],
 ], [0.2, 0.8])
 story += [Spacer(1, 6), P("End of project context. This is a living baseline: update it, with docs/DECISIONS.md, whenever YUVA "
                           "Intelli Solutions approves new rules, workflows, architecture decisions or scope changes.", small)]

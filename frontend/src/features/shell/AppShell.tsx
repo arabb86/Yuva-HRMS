@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { KeyRound, LogOut, Menu as MenuIcon, Search, X } from 'lucide-react'
 import { Link, Outlet, useNavigate } from 'react-router-dom'
 
-import { ThemeSwitch } from '@/components/ThemeSwitch'
 import { Avatar, Menu } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { CommandPalette } from './CommandPalette'
@@ -99,7 +98,6 @@ export function AppShell() {
           </button>
 
           <div className="ml-auto flex items-center gap-1">
-            <ThemeSwitch className="mr-2 hidden sm:inline-flex" />
             {me && (
               <Menu
                 label="Account"

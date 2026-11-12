@@ -8,7 +8,6 @@ import {
 import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentRequirement, EmergencyContact, Gender, OnboardingView } from '@/api/types'
-import { ThemeSwitch } from '@/components/ThemeSwitch'
 import { Banner, Button, Card, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -36,7 +35,6 @@ function Frame({ children }: { children: ReactNode }) {
           <LogoMark />
           <span className="text-[15.5px] font-bold tracking-[-0.01em]">YUVA HRMS</span>
           <div className="ml-auto flex items-center gap-2">
-            <ThemeSwitch className="hidden sm:inline-flex" />
             <Button variant="ghost" size="sm" onClick={() => signOut()}><LogOut aria-hidden className="size-4" /> Sign out</Button>
           </div>
         </div>

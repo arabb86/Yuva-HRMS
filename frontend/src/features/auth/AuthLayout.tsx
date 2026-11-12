@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 
-import { ThemeSwitch } from '@/components/ThemeSwitch'
 
 /** The badge every YUVA employee carries, drawn large as the sign-in hero. */
 function IdCard() {
@@ -32,12 +31,9 @@ export function AuthCard({ heading, subheading, children, footer }: { heading: s
     <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
       <main className="flex flex-col px-6 py-8 sm:px-12">
         <div className="flex items-center gap-3">
-          {/* The real YUVA logo, in its light- or dark-mode colours. */}
-          <img src="/brand/yuva-logo.png" alt="YUVA Intelli AI Solutions" className="logo-light h-12 w-auto" />
-          <img src="/brand/yuva-logo-dark.png" alt="YUVA Intelli AI Solutions" className="logo-dark h-12 w-auto" />
+          <img src="/brand/yuva-logo.png" alt="YUVA Intelli AI Solutions" className="h-12 w-auto" />
           <span aria-hidden className="h-7 w-px bg-line-2" />
           <span className="text-[15.5px] font-semibold tracking-[-0.01em] text-ink-2">HRMS</span>
-          <ThemeSwitch className="ml-auto" />
         </div>
         <div className="mx-auto flex w-full max-w-[400px] flex-1 flex-col justify-center py-10">
           <h1 className="text-[30px] leading-tight font-bold tracking-[-0.025em]">{heading}</h1>

@@ -2,7 +2,7 @@
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/outfit';
 
-/* Theme: light by default, dark from the system or the user's choice (data-theme on <html>). */
+/* Theme: light only (12 Nov 2026: dark mode removed at YUVA's request). */
 :root {
   --canvas: #f6f7fb;
   --surface: #ffffff;
@@ -42,82 +42,6 @@
   --av-5-bg: #f7e9dc; --av-5-fg: #7a3e0a;
   --av-6-bg: #efe8f6; --av-6-fg: #5b3a78;
   color-scheme: light;
-}
-
-:root[data-theme='dark'] {
-  --canvas: #0e0f17;
-  --surface: #161827;
-  --surface-2: #1c1f30;
-  --surface-3: #252839;
-  --ink: #eceef6;
-  --ink-2: #b4b8cc;
-  --ink-3: #8b90a8;
-  --line: #262a3b;
-  --line-2: #343950;
-  --brand: #9aa3ec;
-  --brand-hover: #b0b7f2;
-  --brand-soft: #22264a;
-  --brand-ink: #bcc2f5;
-  --on-brand: #0e0f17;
-  --accent: #ffad33;
-  --accent-soft: #33240c;
-  --accent-ink: #ffc061;
-  --attention: #e3c35a;
-  --attention-soft: #2b250f;
-  --good: #5cd394;
-  --viz-1: #6f7bd6;
-  --viz-2: #d6780a;
-  --good-soft: #10291c;
-  --bad: #f2867f;
-  --bad-soft: #351616;
-  --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.06);
-  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
-  --av-1-bg: #262b52; --av-1-fg: #bcc2f5;
-  --av-2-bg: #3a2a10; --av-2-fg: #ffc061;
-  --av-3-bg: #262b36; --av-3-fg: #c3cad6;
-  --av-4-bg: #282d5e; --av-4-fg: #aab3ff;
-  --av-5-bg: #3a2614; --av-5-fg: #f0b27a;
-  --av-6-bg: #33264a; --av-6-fg: #d6b8f0;
-  color-scheme: dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --canvas: #0e0f17;
-    --surface: #161827;
-    --surface-2: #1c1f30;
-    --surface-3: #252839;
-    --ink: #eceef6;
-    --ink-2: #b4b8cc;
-    --ink-3: #8b90a8;
-    --line: #262a3b;
-    --line-2: #343950;
-    --brand: #9aa3ec;
-    --brand-hover: #b0b7f2;
-    --brand-soft: #22264a;
-    --brand-ink: #bcc2f5;
-    --on-brand: #0e0f17;
-    --accent: #ffad33;
-    --accent-soft: #33240c;
-    --accent-ink: #ffc061;
-    --attention: #e3c35a;
-    --attention-soft: #2b250f;
-    --good: #5cd394;
-    --viz-1: #6f7bd6;
-    --viz-2: #d6780a;
-    --good-soft: #10291c;
-    --bad: #f2867f;
-    --bad-soft: #351616;
-    --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.06);
-    --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
-    --av-1-bg: #262b52; --av-1-fg: #bcc2f5;
-    --av-2-bg: #3a2a10; --av-2-fg: #ffc061;
-    --av-3-bg: #262b36; --av-3-fg: #c3cad6;
-    --av-4-bg: #282d5e; --av-4-fg: #aab3ff;
-    --av-5-bg: #3a2614; --av-5-fg: #f0b27a;
-    --av-6-bg: #33264a; --av-6-fg: #d6b8f0;
-    color-scheme: dark;
-  }
 }
 
 @theme inline {
@@ -229,24 +153,5 @@ dialog::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-}
-
-/* The YUVA logo has a light-mode and a dark-mode file; show the one that matches the theme. */
-.logo-dark {
-  display: none;
-}
-:root[data-theme='dark'] .logo-light {
-  display: none;
-}
-:root[data-theme='dark'] .logo-dark {
-  display: block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .logo-light {
-    display: none;
-  }
-  :root:not([data-theme='light']) .logo-dark {
-    display: block;
   }
 }
