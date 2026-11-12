@@ -37,7 +37,11 @@ import {
  * value so the menu can tell which one is open. `details` marks the item that owns the
  * page's detail screens (/hr/leave/<id> belongs to Balances), otherwise the page's first item does.
  */
-export type NavItem = { to: string; label: string; icon: LucideIcon; permission?: string; phase?: number; details?: boolean }
+export type NavItem = {
+  to: string; label: string; icon: LucideIcon; permission?: string; phase?: number; details?: boolean
+  /** The menu label when this is the only page of its module the person sees (an employee's "Leave", not "My leave"). */
+  alone?: string
+}
 export type NavModule = { id: string; label: string; icon: LucideIcon; items: NavItem[] }
 
 export const MODULES: NavModule[] = [
@@ -63,7 +67,7 @@ export const MODULES: NavModule[] = [
   },
   {
     id: 'attendance', label: 'Attendance', icon: Clock, items: [
-      { to: '/me/attendance', label: 'My attendance', icon: Clock, permission: 'me.attendance' },
+      { to: '/me/attendance', label: 'My attendance', alone: 'Attendance', icon: Clock, permission: 'me.attendance' },
       { to: '/hr/attendance', label: 'Day', icon: CalendarCheck, permission: 'attendance.manage' },
       { to: '/hr/attendance?view=month', label: 'Monthly report', icon: Table2, permission: 'attendance.manage' },
       { to: '/hr/attendance?view=requests', label: 'Requests', icon: Inbox, permission: 'attendance.manage' },
@@ -72,7 +76,7 @@ export const MODULES: NavModule[] = [
   },
   {
     id: 'leave', label: 'Leave', icon: CalendarDays, items: [
-      { to: '/me/leave', label: 'My leave', icon: CalendarDays, permission: 'me.leave' },
+      { to: '/me/leave', label: 'My leave', alone: 'Leave', icon: CalendarDays, permission: 'me.leave' },
       { to: '/hr/leave', label: 'Requests', icon: Inbox, permission: 'leave.manage' },
       { to: '/hr/leave?view=calendar', label: 'Calendar', icon: CalendarRange, permission: 'leave.manage' },
       { to: '/hr/leave?view=balances', label: 'Balances', icon: Scale, permission: 'leave.manage', details: true },
@@ -81,7 +85,7 @@ export const MODULES: NavModule[] = [
   },
   {
     id: 'timesheets', label: 'Timesheets', icon: ClipboardList, items: [
-      { to: '/me/timesheets', label: 'My timesheets', icon: ClipboardList, permission: 'me.timesheets' },
+      { to: '/me/timesheets', label: 'My timesheets', alone: 'Timesheets', icon: ClipboardList, permission: 'me.timesheets' },
       { to: '/hr/timesheets', label: 'Review', icon: Inbox, permission: 'timesheets.manage' },
       { to: '/hr/timesheets?view=report', label: 'Report', icon: Table2, permission: 'timesheets.manage', details: true },
       { to: '/hr/timesheets?view=setup', label: 'Projects and categories', icon: FolderKanban, permission: 'timesheets.manage' },
@@ -89,7 +93,7 @@ export const MODULES: NavModule[] = [
   },
   {
     id: 'payroll', label: 'Payroll', icon: Wallet, items: [
-      { to: '/me/payslips', label: 'My payslips', icon: FileText, permission: 'me.payslips' },
+      { to: '/me/payslips', label: 'My payslips', alone: 'Payslips', icon: FileText, permission: 'me.payslips' },
       { to: '/hr/payroll', label: 'Months', icon: CalendarRange, permission: 'payroll.read' },
       { to: '/hr/payroll?view=salaries', label: 'Salaries', icon: Wallet, permission: 'payroll.read' },
       { to: '/hr/payroll?view=components', label: 'Salary components', icon: Layers, permission: 'payroll.read' },
@@ -98,7 +102,7 @@ export const MODULES: NavModule[] = [
   },
   {
     id: 'training', label: 'Training', icon: BookOpen, items: [
-      { to: '/me/training', label: 'My training', icon: BookOpen, permission: 'me.training' },
+      { to: '/me/training', label: 'My training', alone: 'Training', icon: BookOpen, permission: 'me.training' },
       { to: '/hr/training', label: 'Trainings', icon: Library, permission: 'training.manage' },
       { to: '/hr/training?view=progress', label: 'Progress', icon: BarChart3, permission: 'training.manage' },
     ],

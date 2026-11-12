@@ -17,7 +17,7 @@ const CLOSE_DELAY = 300 // ms grace after the pointer leaves the menu, so brushi
  *   mark every view of /hr/leave as current.
  * - A click (or Enter/Space) opens or closes it and keeps it that way, for touch and keyboard.
  * - The module holding the page you're on stays open, with that page highlighted.
- * A module with a single page for this person (an employee's "My leave") is a plain link.
+ * A module with a single page for this person is a plain link, named without "My" (an employee sees "Leave").
  */
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { can } = useAuth()
@@ -50,7 +50,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   className={cx('flex h-9 items-center gap-3 rounded-[10px] px-3 text-[14.5px] font-medium transition-colors',
                     here ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink')}>
                   <item.icon aria-hidden className="size-[18px] shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">{item.alone ?? item.label}</span>
                 </Link>
               </li>
             )
