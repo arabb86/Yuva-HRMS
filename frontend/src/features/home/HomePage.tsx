@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, CalendarPlus, ClipboardCheck, ClipboardList, Receipt, DoorOpen, IdCard, KeyRound, Lock, MailWarning, ScrollText, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ClipboardCheck, DoorOpen, Lock, MailWarning, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import * as adminApi from '@/api/admin'
@@ -67,15 +67,6 @@ function AttentionRow({ icon: Icon, text, to, count }: { icon: LucideIcon; text:
   )
 }
 
-function QuickAction({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
-  return (
-    <Link to={to} className="flex items-center gap-3 rounded-xl bg-surface-2 px-3.5 py-3 font-semibold hover:bg-surface-3">
-      <Icon aria-hidden className="size-[18px] text-brand" />
-      {label}
-    </Link>
-  )
-}
-
 export function HomePage() {
   const { me, can } = useAuth()
   const canUsers = can('users.read')
@@ -136,7 +127,7 @@ export function HomePage() {
 
       {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
       {/* When nothing is waiting on you, the left column is empty: it hides and the cards on the right spread across. */}
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:has-[>div:first-child:empty]:grid-cols-[minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:has-[>div:empty]:grid-cols-[minmax(0,1fr)]">
         <div className="peer flex flex-col gap-6 empty:hidden">
           {/* What's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
           <UnsentTimesheetsCard />
@@ -246,26 +237,11 @@ export function HomePage() {
 
         </div>
 
-        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 md:peer-empty:grid-cols-2 xl:peer-empty:grid-cols-3">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 empty:hidden md:peer-empty:grid-cols-2 xl:peer-empty:grid-cols-3">
           <LeaveCard />
           <NextHolidayCard />
           <LatestPayslipCard />
-          {/* HR's dashboard links straight to everything, so Quick actions are for everyone else (13 Nov 2026). */}
-          {!hasDash && <Card className="p-6">
-            <h2 className="mb-4 text-[17px] font-bold tracking-[-0.01em]">Quick actions</h2>
-            <div className="flex flex-col gap-2">
-              {can('me.leave') && <QuickAction to="/me/leave?apply=1" icon={CalendarPlus} label="Apply for leave" />}
-              {can('me.timesheets') && <QuickAction to="/me/timesheets" icon={ClipboardList} label="Fill in my timesheet" />}
-              {can('me.payslips') && <QuickAction to="/me/payslips" icon={Receipt} label="My payslips" />}
-              {can('users.write') && <QuickAction to="/admin/users?new=1" icon={UserPlus} label="Add a user" />}
-              {canUsers && <QuickAction to="/admin/users" icon={Users} label="View all users" />}
-              {can('roles.read') && <QuickAction to="/admin/roles" icon={ShieldCheck} label="Review roles" />}
-              {canAudit && <QuickAction to="/admin/audit" icon={ScrollText} label="Open the audit log" />}
-              {can('employees.write') && <QuickAction to="/hr/employees" icon={Users} label="Open the employee directory" />}
-              {can('me.profile') && <QuickAction to="/me/profile" icon={IdCard} label="View my profile" />}
-              <QuickAction to="/change-password" icon={KeyRound} label="Change my password" />
-            </div>
-          </Card>}
+          {/* No quick actions on Home for anyone: the menu and the cards already link everywhere (13 Nov 2026). */}
 
           {coming.length > 0 && (
             <Card className="p-6">

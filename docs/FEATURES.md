@@ -23,12 +23,11 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Home
 
+- **Everyone:** a greeting with the Employee ID badge, then their own check-in card at the top.
 - **HR:** a dashboard showing what's waiting (leave, timesheets, attendance requests, onboardings, resignations), today's attendance, payroll status, joiners and leavers.
 - **Employee:**
-  - Today's check-in card, then anything to do: timesheets not sent, training to finish
+  - Anything to do: timesheets not sent, training to finish
   - Leave balances, the next holiday and the latest payslip
-  - Quick actions: apply for leave, fill in a timesheet, open payslips
-- Greeting with the Employee ID shown as a badge.
 
 ## Employees
 
