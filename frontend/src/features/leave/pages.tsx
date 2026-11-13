@@ -124,7 +124,7 @@ function Balances({ base }: { base: string }) {
             <thead>
               <tr className="text-[12.5px] font-semibold text-ink-3">
                 <th scope="col" className="px-5 pt-4 pb-2 font-semibold">Person</th>
-                {cols.map(([id, t]) => <th key={id} scope="col" className="px-3 pt-4 pb-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><TypeDot color={t.color} />{t.code}</span></th>)}
+                {cols.map(([id, t]) => <th key={id} scope="col" className="px-3 pt-4 pb-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><TypeDot color={t.color} />{t.name}</span></th>)}
               </tr>
             </thead>
             <tbody>

@@ -25,7 +25,7 @@ def _halves(v: Decimal | None) -> Decimal | None:
 
 class LeaveTypeIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
-    code: str = Field(min_length=1, max_length=10)
+    code: str | None = Field(default=None, max_length=10)  # internal only, not shown to HR (13 Nov 2026); made from the name when empty
     color: str | None = None  # empty: a new type gets the next unused colour; an edit keeps its colour
     description: str | None = Field(default=None, max_length=300)
     is_paid: bool = True
@@ -46,8 +46,10 @@ class LeaveTypeIn(BaseModel):
 
     @field_validator("code")
     @classmethod
-    def clean_code(cls, v: str) -> str:
-        v = v.strip().upper()
+    def clean_code(cls, v: str | None) -> str | None:
+        v = (v or "").strip().upper()
+        if not v:
+            return None
         if not re.fullmatch(r"[A-Z0-9]{1,10}", v):
             raise ValueError("Use letters and numbers only, like CL or EL.")
         return v

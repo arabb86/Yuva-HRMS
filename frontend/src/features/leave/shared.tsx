@@ -63,7 +63,6 @@ export function BalanceCards({ balances }: { balances: LeaveBalance[] }) {
             <div className="flex items-center gap-2">
               <TypeDot color={t.color} />
               <span className="min-w-0 truncate text-[14px] font-semibold">{t.name}</span>
-              <span className="ml-auto text-[12px] font-semibold text-ink-3">{t.code}</span>
             </div>
             <p className="mt-2 flex items-baseline gap-1.5">
               <span className={cx('tabular text-[30px] leading-none font-bold', Number(b.available) < 0 && 'text-bad')}>{num(b.available)}</span>
@@ -369,7 +368,7 @@ export function LeaveCalendar({ month, rows, onOpen }: { month: string; rows: Ca
   const dates = Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
   const today = localDate()
   const typesSeen = new Map<string, { name: string; color: string }>()
-  rows.forEach((r) => r.leaves.forEach((l) => typesSeen.set(l.code, { name: l.type_name, color: l.color })))
+  rows.forEach((r) => r.leaves.forEach((l) => typesSeen.set(l.type_name, { name: l.type_name, color: l.color })))
   return (
     <div>
       <div className="overflow-x-auto">
@@ -404,7 +403,7 @@ export function LeaveCalendar({ month, rows, onOpen }: { month: string; rows: Ca
                         <span title={`${l.type_name}${l.half_day ? ' (half day)' : ''}${l.status === 'pending' ? ', waiting for approval' : ''}`}
                           className={cx('flex h-6 items-center justify-center rounded-md text-[10px] font-bold text-white', l.status === 'pending' && 'opacity-45')}
                           style={{ background: l.color, ...(l.half_day ? { width: '60%', margin: l.half_day === 'first' ? '0 auto 0 0' : '0 0 0 auto' } : {}) }}>
-                          {l.half_day ? '½' : l.code.slice(0, 2)}
+                          {l.half_day ? '½' : ''}
                         </span>
                       )}
                     </td>

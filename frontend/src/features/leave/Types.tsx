@@ -56,7 +56,7 @@ export function LeaveTypesSettings() {
               <li key={t.id} className={cx('flex items-start gap-3 px-6 py-4', !t.is_active && 'opacity-60')}>
                 <TypeDot color={t.color} className="mt-1.5" />
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 font-semibold">{t.name} <Tag>{t.code}</Tag>{!t.is_active && <Tag>Off</Tag>}</p>
+                  <p className="flex flex-wrap items-center gap-2 font-semibold">{t.name}{!t.is_active && <Tag>Off</Tag>}</p>
                   <p className="text-[13.5px] text-ink-2">{describeType(t).join(' · ')}</p>
                 </div>
                 <Button variant="ghost" size="icon" aria-label={`Edit ${t.name}`} onClick={() => setEditing(t)}><Pencil aria-hidden className="size-4" /></Button>
@@ -106,7 +106,7 @@ function LeaveYear() {
 /* ---------------------------------------------------------------- the form */
 
 type Draft = {
-  name: string; code: string; color: string; description: string; is_paid: boolean
+  name: string; color: string; description: string; is_paid: boolean
   credit_method: CreditMethod; annual_days: string; prorate_on_joining: boolean
   carry_forward: CarryForward; carry_forward_cap: string
   allow_half_day: boolean; count_non_working_days: boolean; allow_negative: boolean
@@ -116,7 +116,7 @@ type Draft = {
 
 function toDraft(t: LeaveType | null, used: string[] = []): Draft {
   return {
-    name: t?.name ?? '', code: t?.code ?? '', color: t?.color ?? (COLORS.find((c) => !used.includes(c.hex)) ?? COLORS[used.length % COLORS.length]).hex, description: t?.description ?? '', is_paid: t?.is_paid ?? true,
+    name: t?.name ?? '', color: t?.color ?? (COLORS.find((c) => !used.includes(c.hex)) ?? COLORS[used.length % COLORS.length]).hex, description: t?.description ?? '', is_paid: t?.is_paid ?? true,
     credit_method: t?.credit_method ?? 'yearly', annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
     carry_forward: t?.carry_forward ?? 'none', carry_forward_cap: t?.carry_forward_cap ? num(t.carry_forward_cap) : '',
     allow_half_day: t?.allow_half_day ?? true, count_non_working_days: t?.count_non_working_days ?? false, allow_negative: t?.allow_negative ?? false,
@@ -167,7 +167,7 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
   const m = useMutation({
     mutationFn: () => {
       const body = {
-        name: d.name.trim(), code: d.code.trim(), color: d.color, description: d.description.trim() || null, is_paid: d.is_paid,
+        name: d.name.trim(), color: d.color, description: d.description.trim() || null, is_paid: d.is_paid,
         credit_method: d.credit_method, annual_days: d.credit_method === 'none' ? null : Number(d.annual_days),
         prorate_on_joining: d.prorate_on_joining, carry_forward: d.carry_forward,
         carry_forward_cap: d.carry_forward === 'capped' ? Number(d.carry_forward_cap) : null,
@@ -182,7 +182,6 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
   })
   const submit = () => {
     if (d.name.trim().length < 2) return setError('Give the leave type a name.')
-    if (!d.code.trim()) return setError('Give it a short code, like CL.')
     if (d.credit_method !== 'none' && !(Number(d.annual_days) >= 0 && d.annual_days !== '')) return setError('Enter the days per year.')
     if (d.carry_forward === 'capped' && d.carry_forward_cap === '') return setError('Enter the most days that can be carried forward.')
     setError(null)
@@ -195,10 +194,7 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
       <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); submit() }}>
         {error && <Banner kind="bad">{error}</Banner>}
         <Group title="Basics">
-          <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
-            <TextField label="Name" value={d.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Casual Leave" autoFocus />
-            <TextField label="Short code" value={d.code} maxLength={10} onChange={(e) => set('code', e.target.value.toUpperCase())} placeholder="CL" />
-          </div>
+          <TextField label="Name" value={d.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Casual Leave" autoFocus />
           <TextField label="Description (optional)" value={d.description} onChange={(e) => set('description', e.target.value)} placeholder="Shown to employees when they apply" />
           <div>
             <p className="mb-1.5 text-[13.5px] font-semibold">Colour</p>

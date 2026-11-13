@@ -223,6 +223,17 @@ def test_approver_sees_balance_colleagues_and_days_off(client):
     assert r["review_context"] is None
 
 
+def test_leave_types_need_no_short_code(client):
+    s = _setup(client)
+    body = {"credit_method": "yearly", "annual_days": 7}
+    a = client.post("/api/v1/leave/types", headers=s["hr"], json={"name": "Sick leave", **body}).json()
+    b = client.post("/api/v1/leave/types", headers=s["hr"], json={"name": "Special leave", **body}).json()
+    assert (a["code"], b["code"]) == ("SL", "SL2")  # made from the name, kept unique; HR never types one
+    # Saving again without a code keeps the one it has.
+    r = client.put(f"/api/v1/leave/types/{a['id']}", headers=s["hr"], json={"name": "Sick leave", **body, "is_active": True})
+    assert r.status_code == 200 and r.json()["code"] == "SL"
+
+
 def test_hr_requests_go_to_the_named_person(client):
     s = _setup(client)
     cl = _type(client, s["hr"])

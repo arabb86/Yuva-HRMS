@@ -17,6 +17,7 @@ Every balance change takes a per-person-and-type lock so two approvals can't ove
 
 import csv
 import io
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
@@ -161,6 +162,8 @@ def list_types(db: Session) -> list[LeaveTypeOut]:
 
 def _check_unique(db: Session, data: LeaveTypeIn, exclude: uuid.UUID | None = None) -> None:
     for field, label in (("name", "name"), ("code", "short code")):
+        if getattr(data, field) is None:
+            continue
         q = select(LeaveType.id).where(func.lower(getattr(LeaveType, field)) == getattr(data, field).lower())
         if exclude:
             q = q.where(LeaveType.id != exclude)
@@ -171,6 +174,21 @@ def _check_unique(db: Session, data: LeaveTypeIn, exclude: uuid.UUID | None = No
 _POLICY_FIELDS = ("name", "code", "color", "description", "is_paid", "credit_method", "annual_days", "prorate_on_joining",
                   "carry_forward", "carry_forward_cap", "allow_half_day", "count_non_working_days", "allow_negative",
                   "backdate_days", "document_after_days", "employment_types")
+
+
+def _code_for(db: Session, name: str, exclude: uuid.UUID | None = None) -> str:
+    """An internal code made from the name ("Sick leave" → SL), kept unique (SL2, SL3…). HR never sees it."""
+    words = re.findall(r"[A-Za-z0-9]+", name)
+    base = ("".join(w[0] for w in words) or "LT").upper()[:6]
+    q = select(func.lower(LeaveType.code))
+    if exclude:
+        q = q.where(LeaveType.id != exclude)
+    taken = set(db.scalars(q).all())
+    code, n = base, 1
+    while code.lower() in taken:
+        n += 1
+        code = f"{base}{n}"
+    return code
 
 
 def _plain(v):
@@ -196,6 +214,8 @@ def create_type(db: Session, data: LeaveTypeIn, actor: User, meta: RequestMeta) 
     _check_unique(db, data)
     if data.color is None:
         data = data.model_copy(update={"color": _next_color(db)})
+    if data.code is None:
+        data = data.model_copy(update={"code": _code_for(db, data.name)})
     lt = LeaveType(position=(db.scalar(select(func.max(LeaveType.position))) or 0) + 1)
     for f in _POLICY_FIELDS:
         setattr(lt, f, getattr(data, f) if f != "employment_types" else _plain(data.employment_types))
@@ -216,7 +236,7 @@ def update_type(db: Session, type_id: uuid.UUID, data: LeaveTypePatch, actor: Us
     changes = {}
     for f in (*_POLICY_FIELDS, "is_active"):
         new = getattr(data, f)
-        if f == "color" and new is None:
+        if f in ("color", "code") and new is None:
             continue
         new = _plain(new) if f == "employment_types" else new
         if _plain(getattr(lt, f)) != _plain(new):
