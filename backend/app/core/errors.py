@@ -42,6 +42,33 @@ def _body(code: str, message: str, details: dict | None = None) -> dict:
     return body
 
 
+_LABELS = {"code": "Short code", "dob": "Date of birth", "pan": "PAN", "ifsc": "IFSC", "ctc": "CTC", "url": "Link"}
+
+
+def _label(loc: list[str]) -> str:
+    """A readable name for a field: "annual_days" → "Annual days", "days.2.end_time" → "End time (row 3)"."""
+    words = [p for p in loc if not p.isdigit()]
+    rows = [int(p) + 1 for p in loc if p.isdigit()]
+    if not words:
+        return "This value"
+    last = words[-1]
+    name = _LABELS.get(last, last.replace("_", " ").strip().capitalize())
+    return f"{name} (row {rows[-1]})" if rows else name
+
+
+def _plain_message(msg: str) -> str:
+    msg = msg.removeprefix("Value error, ")
+    plain = {"Field required": "This is required.", "Input should be a valid number": "Enter a number.",
+             "Input should be a valid date": "Enter a date.", "Input should be a valid integer": "Enter a whole number."}
+    if msg in plain:
+        return plain[msg]
+    if msg.startswith("String should have at least"):
+        return "This is too short."
+    if msg.startswith("String should have at most"):
+        return "This is too long."
+    return msg if msg.endswith((".", "?", "!")) else msg + "."
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError):
@@ -50,14 +77,20 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError):
         details: dict[str, str] = {}
+        labels: dict[str, str] = {}
         for err in exc.errors():
             loc = [str(p) for p in err.get("loc", []) if p not in ("body", "query", "path")]
             field = ".".join(loc) or "request"
-            msg = err.get("msg", "Invalid value")
-            details.setdefault(field, msg.removeprefix("Value error, "))
+            msg = _plain_message(err.get("msg", "Invalid value"))
+            if field not in details:
+                details[field] = msg
+                labels[field] = _label(loc)
+        # Name the fields in the message itself, so every form says what to fix (13 Nov 2026).
+        named = [f"{labels[f]}: {m}" for f, m in details.items()]
+        message = named[0] if len(named) == 1 else "Check these: " + " ".join(named[:3]) + (" …" if len(named) > 3 else "")
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content=_body("validation_error", "Some fields need attention.", details),
+            content=_body("validation_error", message, details),
         )
 
     @app.exception_handler(StarletteHTTPException)

@@ -30,7 +30,7 @@ export const days = (v: string | number) => `${num(v)} ${Number(v) === 1 ? 'day'
 export function errText(e: unknown, fallback = 'That didn’t work.') {
   if (!(e instanceof ApiError)) return fallback
   const first = Object.values(e.details ?? {})[0]
-  return first && first !== e.message ? `${e.message} ${first}` : e.message
+  return first && !e.message.includes(first) ? `${e.message} ${first}` : e.message
 }
 
 export const localDate = (d = new Date()) =>

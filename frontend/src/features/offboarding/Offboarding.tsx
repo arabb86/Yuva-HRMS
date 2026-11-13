@@ -23,7 +23,7 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 const errText = (e: unknown, fallback = 'That didn’t work.') =>
-  e instanceof ApiError ? (Object.values(e.details ?? {})[0] ?? e.message) : fallback
+  e instanceof ApiError ? (e.code === 'validation_error' ? e.message : Object.values(e.details ?? {})[0] ?? e.message) : fallback
 
 const selectCls = 'h-11 w-full cursor-pointer rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none hover:border-ink-3 focus:border-brand focus:ring-4 focus:ring-brand/15'
 const areaCls = 'min-h-24 w-full rounded-[10px] border border-line-2 bg-surface px-3.5 py-2.5 text-[14.5px] outline-none hover:border-ink-3 focus:border-brand focus:ring-4 focus:ring-brand/15'

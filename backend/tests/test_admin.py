@@ -201,6 +201,15 @@ def test_validation_errors_have_field_details(client):
     assert r.status_code == 422
     details = r.json()["details"]
     assert {"full_name", "personal_email", "mobile", "roles"} <= set(details)
+    assert r.json()["message"].startswith("Check these: Full name: ")  # the message names the fields
+
+
+def test_a_missing_field_is_named(client):
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    t = login(client, admin)["access_token"]
+    body = {k: v for k, v in NEW_HIRE.items() if k != "personal_email"}
+    r = client.post("/api/v1/users", headers=auth(t), json=body)
+    assert r.status_code == 422 and r.json()["message"] == "Personal email: This is required."
 
 
 def test_resend_invite_replaces_the_temporary_password(client):

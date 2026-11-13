@@ -58,7 +58,7 @@ export function hours(min: number | null | undefined): string {
 export function errText(e: unknown, fallback = 'That didn’t work.') {
   if (!(e instanceof ApiError)) return fallback
   const first = Object.values(e.details ?? {})[0]
-  return first && first !== e.message ? `${e.message} ${first}` : e.message
+  return first && !e.message.includes(first) ? `${e.message} ${first}` : e.message
 }
 
 export function localDate(d = new Date()) {
