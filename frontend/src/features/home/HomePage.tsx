@@ -130,13 +130,15 @@ export function HomePage() {
         </div>
       </Card>
 
+      {/* HR: their own check-in sits at the top, beside the day's work, not at the bottom (13 Nov 2026). */}
+      {hasDash && can('me.attendance') && <TodayCard />}
       {hasDash && <HrDashboard />}
 
       {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           {/* Today first, then what's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
-          {can('me.attendance') && <TodayCard />}
+          {!hasDash && can('me.attendance') && <TodayCard />}
           <UnsentTimesheetsCard />
           <HomeTrainingCard />
           <HrRequestsCard />
@@ -248,7 +250,8 @@ export function HomePage() {
           <LeaveCard />
           <NextHolidayCard />
           <LatestPayslipCard />
-          <Card className="p-6">
+          {/* HR's dashboard links straight to everything, so Quick actions are for everyone else (13 Nov 2026). */}
+          {!hasDash && <Card className="p-6">
             <h2 className="mb-4 text-[17px] font-bold tracking-[-0.01em]">Quick actions</h2>
             <div className="flex flex-col gap-2">
               {can('me.leave') && <QuickAction to="/me/leave?apply=1" icon={CalendarPlus} label="Apply for leave" />}
@@ -262,7 +265,7 @@ export function HomePage() {
               {can('me.profile') && <QuickAction to="/me/profile" icon={IdCard} label="View my profile" />}
               <QuickAction to="/change-password" icon={KeyRound} label="Change my password" />
             </div>
-          </Card>
+          </Card>}
 
           {coming.length > 0 && (
             <Card className="p-6">
