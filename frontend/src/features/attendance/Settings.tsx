@@ -238,6 +238,23 @@ function Shifts() {
 
 type DayDraft = { on: boolean; start: string; end: string; full: string; half: string }
 
+/** Hours between two "HH:MM" times as a short string ("9", "8.5"); "" when the end isn't after the start. */
+function span(start: string, end: string): string {
+  const [sh, sm] = start.split(':').map(Number), [eh, em] = end.split(':').map(Number)
+  const mins = eh * 60 + em - (sh * 60 + sm)
+  return mins > 0 ? String(Math.round((mins / 60) * 100) / 100) : ''
+}
+const halfOf = (h: string) => (h ? String(Math.round((Number(h) / 2) * 100) / 100) : '')
+
+/** New times for a day. Full and half day follow the new times unless HR had set them to something else. */
+function retime(d: DayDraft, start: string, end: string): DayDraft {
+  const was = span(d.start, d.end)
+  const now = span(start, end)
+  const fullFollows = d.full === was || d.full === ''
+  const halfFollows = d.half === halfOf(was) || d.half === ''
+  return { ...d, start, end, full: fullFollows && now ? now : d.full, half: halfFollows && now ? halfOf(now) : d.half }
+}
+
 function ShiftDialog({ value, onClose }: { value: Shift | 'new'; onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
@@ -254,6 +271,13 @@ function ShiftDialog({ value, onClose }: { value: Shift | 'new'; onClose: () => 
   const [days, setDays] = useState(base)
   const [error, setError] = useState<string | null>(null)
   const setDay = (i: number, patch: Partial<DayDraft>) => setDays((all) => all.map((d, j) => (j === i ? { ...d, ...patch } : d)))
+  const setTimes = (i: number, start: string, end: string) => setDays((all) => all.map((d, j) => (j === i ? retime(d, start, end) : d)))
+  // Quick fill: one set of hours copied to every ticked day, so a shift needs typing once (13 Nov 2026).
+  const first = base.find((d) => d.on) ?? base[0]
+  const [quick, setQuick] = useState<DayDraft>(first)
+  const qSpan = span(quick.start, quick.end)
+  const qOk = !!qSpan && Number(quick.full) > 0 && Number(quick.half) > 0 && Number(quick.half) <= Number(quick.full)
+  const applyAll = () => setDays((all) => all.map((d) => (d.on ? { ...quick, on: true } : d)))
   const m = useMutation({
     mutationFn: () => {
       const body = {
@@ -280,10 +304,31 @@ function ShiftDialog({ value, onClose }: { value: Shift | 'new'; onClose: () => 
       description="Hours are office time. A full day and a half day are measured as time between check-in and check-out, so they include breaks.">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); submit() }}>
         {error && <Banner kind="bad">{error}</Banner>}
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-3 sm:items-end">
           <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="e.g. Early" />
-          <TextField label="Late after (minutes)" type="number" min={0} max={240} value={grace} onChange={(e) => setGrace(e.target.value)} />
-          <TextField label="Early leave allowance (minutes)" type="number" min={0} max={240} value={early} onChange={(e) => setEarly(e.target.value)} />
+          <TextField label="Late after (min)" type="number" min={0} max={240} value={grace} onChange={(e) => setGrace(e.target.value)} />
+          <TextField label="Early leave allowed (min)" type="number" min={0} max={240} value={early} onChange={(e) => setEarly(e.target.value)} />
+        </div>
+        <div className="rounded-xl bg-surface-2 p-3.5">
+          <p className="text-[13.5px] font-semibold">Same hours for every working day</p>
+          <div className="mt-2 grid grid-cols-2 items-end gap-2.5 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            {([['Start', 'start', 'time'], ['End', 'end', 'time'], ['Full day (h)', 'full', 'number'], ['Half day (h)', 'half', 'number']] as const).map(([label, key, type]) => (
+              <label key={key} className="flex flex-col gap-1 text-[12.5px] font-semibold text-ink-3">{label}
+                <input type={type} step={type === 'number' ? '0.25' : undefined} min={type === 'number' ? '0.25' : undefined}
+                  aria-label={`${label} for every working day`} className={cx(num, key === 'end' && !qSpan && 'border-bad')} value={quick[key]}
+                  onChange={(e) => setQuick((q) => (key === 'start' || key === 'end'
+                    ? retime(q, key === 'start' ? e.target.value : q.start, key === 'end' ? e.target.value : q.end)
+                    : { ...q, [key]: e.target.value }))} />
+              </label>
+            ))}
+          </div>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <p className={cx('text-[12.5px]', qSpan ? 'text-ink-3' : 'font-semibold text-bad')}>
+              {qSpan ? `Office hours ${qSpan} h. Then change any day that differs below, such as a shorter Saturday.`
+                : 'The end must be after the start. Check the afternoon times: 3:30 in the afternoon is 15:30 (3:30 PM).'}
+            </p>
+            <Button size="sm" disabled={!qOk} onClick={applyAll}>Apply to ticked days</Button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-[13.5px]">
@@ -304,8 +349,8 @@ function ShiftDialog({ value, onClose }: { value: Shift | 'new'; onClose: () => 
                   </td>
                   {d.on ? (
                     <>
-                      <td className="py-1 pr-2"><input aria-label={`${WEEKDAYS[i]} start`} type="time" className={num} value={d.start} onChange={(e) => setDay(i, { start: e.target.value })} /></td>
-                      <td className="py-1 pr-2"><input aria-label={`${WEEKDAYS[i]} end`} type="time" className={num} value={d.end} onChange={(e) => setDay(i, { end: e.target.value })} /></td>
+                      <td className="py-1 pr-2"><input aria-label={`${WEEKDAYS[i]} start`} type="time" className={num} value={d.start} onChange={(e) => setTimes(i, e.target.value, d.end)} /></td>
+                      <td className="py-1 pr-2"><input aria-label={`${WEEKDAYS[i]} end`} type="time" className={cx(num, d.end <= d.start && 'border-bad')} value={d.end} onChange={(e) => setTimes(i, d.start, e.target.value)} /></td>
                       <td className="py-1 pr-2"><input aria-label={`${WEEKDAYS[i]} full day hours`} type="number" step="0.25" min="0.5" className={num} value={d.full} onChange={(e) => setDay(i, { full: e.target.value })} /></td>
                       <td className="py-1"><input aria-label={`${WEEKDAYS[i]} half day hours`} type="number" step="0.25" min="0.25" className={num} value={d.half} onChange={(e) => setDay(i, { half: e.target.value })} /></td>
                     </>

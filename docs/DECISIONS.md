@@ -29,6 +29,7 @@ the code does not assume an answer.
 | Office network | Public IP from ACT Fibernet: 183.83.38.235 and the IPv6 range 2406:b400:d13:4434::/64, entered as starting values; HR can change them. A static IP is being bought from ACT (11 Nov 2026); HR enters it in Attendance → Settings and switches the old address off |
 | General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off |
 | Other shifts | HR can create shifts and assign one to any employee; everyone else follows the default |
+| Shift form (13 Nov 2026) | “Same hours for every working day” fills start, end, full day and half day once and copies them to every ticked day; HR then changes any day that differs (a shorter Saturday). A day’s full and half day follow its new times unless HR had set them differently. An end time before the start is flagged |
 | Holidays | HR adds and removes them; none are preset |
 | Salary basis | The employee record holds the yearly CTC. Payroll: CTC − employer contributions = gross; gross − employee deductions = net pay; the full breakdown is stored and shown on the payslip (tech lead, 10 Nov 2026) |
 | Statutory deductions | PF, ESI, Professional Tax and TDS are all built, switched off until HR or the accountant confirms and enters the rates (10 Nov 2026) |
