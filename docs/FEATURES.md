@@ -1,0 +1,134 @@
+# YUVA HRMS: features at a glance
+
+The HR system built for YUVA Intelli AI Solutions Pvt Ltd. Short summary of what it does today (13 Nov 2026).
+Business rules and their reasons are in the decision log (docs/DECISIONS.md).
+
+## Who uses it
+
+- **System Admin:** user accounts, roles and the audit log. No HR data, no pay.
+- **HR Admin:** everything about employees and their work. Approves everyone's leave, timesheets and attendance requests.
+- **Employee:** self-service for their own profile, attendance, leave, timesheets, payslips and training.
+- **Custom roles:** the System Admin can add roles (for example CEO or CFO) and choose exactly what each can see and do.
+- **No Manager role:** HR approves everything. HR's own requests go to one person the System Admin chooses.
+
+## Signing in and security
+
+- Sign in with the Employee ID (YIS0001, YIS0002…) and a password.
+- New people get an invite email with their Employee ID and a temporary password, and must choose their own password first.
+- Forgot password: a reset link by email, valid for 30 minutes.
+- Account locks for 15 minutes after 5 wrong passwords.
+- Short sessions that renew while you use the app. Everyone sees only what their role allows, checked on the server.
+- Sensitive details (PAN, bank account) are encrypted and shown masked. Every full view is logged.
+- Every important action is recorded in the audit log.
+
+## Home
+
+- **HR:** a dashboard showing what's waiting (leave, timesheets, attendance requests, onboardings, resignations), today's attendance, payroll status, joiners and leavers.
+- **Employee:**
+  - Today's check-in card, then anything to do: timesheets not sent, training to finish
+  - Leave balances, the next holiday and the latest payslip
+  - Quick actions: apply for leave, fill in a timesheet, open payslips
+- Greeting with the Employee ID shown as a badge.
+
+## Employees
+
+- Employee directory with search, filters (department, employment type, status) and sorting.
+- Full profile: personal, contact, address, emergency contacts, job, bank details and documents.
+- Employees edit their own mobile, address and emergency contacts. Everything else is HR-only.
+- Departments and designations set up by HR on the Organisation page.
+- Documents (PDF, JPG, PNG up to 10 MB) are stored securely, and every download is permission-checked.
+
+## Onboarding
+
+- HR adds a new hire, and the system creates their Employee ID and emails the invite.
+- The new hire fills in their details and uploads documents online, then sends it to HR.
+- HR verifies or rejects each document, sends it back with a note if anything needs fixing, then activates the account.
+- One reminder email before the joining date, if onboarding isn't finished (the timing can be changed).
+- HR decides which document types are required.
+- Trainings marked for new joiners are assigned automatically when onboarding is completed.
+
+## Offboarding
+
+- Employees can submit a resignation, and HR accepts or declines it. HR can also start an exit.
+- Records the notice date, asked-for and agreed last working day.
+- Exit checklist (handover, laptop, ID card, system access, exit interview, final settlement), ticked by HR.
+- Sign-in switches off automatically after the last working day.
+- Records are never deleted. A rehire gets a new Employee ID.
+
+## Attendance
+
+- Check-in and check-out only from the office network (the office's public IP, set by HR).
+- Shifts: General shift by default (Mon–Fri 10:00–19:00, Sat 10:00–14:00). HR can create other shifts.
+- Late marks, hours worked, and a day view of who's in, late, on leave or remote.
+- **Employee requests:** correct a missed check-in or out, work from home, or on duty (client site or travel). HR approves.
+- Holidays added by HR.
+- Monthly attendance report.
+
+## Leave
+
+- HR creates leave types and sets each one's rules:
+  - Paid or unpaid; yearly or monthly credit; prorated for new joiners
+  - Carry forward with a cap
+  - Half days; weekends and holidays counted or not
+  - Below-zero balance allowed or not; how far back people can apply
+  - Proof document needed after a number of days
+  - Which employment types a leave type applies to
+- Employees apply, attach documents, see balances and history, and can cancel.
+- HR approves or rejects, seeing:
+  - the balance before and after
+  - who else is away on those days
+  - the holidays inside the dates
+- Leave calendar, balances for everyone, HR adjustments, and a full history of every change.
+- Approved unpaid leave flows into payroll automatically.
+
+## Timesheets
+
+- Daily timesheets: hours logged against projects and task categories (both set up by HR).
+- Draft, sent, approved or sent back. Days can be filled in up to 30 days back.
+- Days where the logged hours differ from time in the office by more than 1 hour are flagged.
+- HR reviews and approves, with a timesheet report by person and project.
+
+## Payroll
+
+- Each employee's yearly CTC is the basis.
+- Salary components set up by HR (earnings, employer contributions, deductions), with fixed, percentage or slab rules.
+- PF, ESI, Professional Tax and TDS are built in, switched off until HR enters the confirmed rates.
+- Monthly run:
+  - Prorates joiners and leavers, and takes unpaid leave into account
+  - Allows manual additions or deductions and holding someone's pay
+  - Flags problems before finalising
+- HR finalises, and payslips are released to employees at once.
+- Payslip PDF with the company name and logo. Corrections create a new payslip version.
+- Payroll is visible only to people with pay access. The System Admin sees no amounts.
+
+## Training
+
+- HR builds trainings from any mix of documents, links and text steps.
+- Assigns them to people or departments, with an optional due date. Overdue items are highlighted.
+- Employees tick off each step. HR tracks progress and can mark complete.
+- Email when a training is assigned.
+
+## HR's requests and administration
+
+- **HR's requests:** the chosen approver sees and decides HR staff's own leave, timesheets and attendance requests.
+- **Users:** add, deactivate and reset accounts, and assign roles.
+- **Roles:** built-in roles plus custom roles with fine-grained permissions.
+- **Audit log:** who did what and when, filtered by area. Pay amounts are hidden from people without pay access.
+
+## Emails sent by the system
+
+- Invites, password resets and onboarding emails (reminder, sent back, asked to redo, completed).
+- Leave requested, approved, rejected or cancelled; payslip ready; training assigned.
+- Branded with the YUVA logo, colours and the company's legal name.
+
+## Look and ease of use
+
+- YUVA brand colours (indigo and orange), YUVA logo, and fonts from yuva-ai.com. Light mode only.
+- Menu grouped by module. Each person sees only their pages. Search or jump to any page with Ctrl K.
+- Works on phones, with a bottom tab bar (Home, Attendance, Leave, Payslips, More).
+- Dates shown as "11 Nov 2026". Keyboard and screen-reader friendly, with colours checked for contrast.
+
+## Not yet done
+
+- **Production readiness (Phase 11):** hosting, real email sending, backups, monitoring and a security review. Waiting on the hosting decision.
+- **Check-in from the new office static IP:** HR adds it once ACT provides it.
