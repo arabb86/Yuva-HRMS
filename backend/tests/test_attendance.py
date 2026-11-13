@@ -288,7 +288,8 @@ def test_shifts_holidays_networks_and_report(client):
     # Holidays.
     h = client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": "2026-12-25", "name": "Christmas"})
     assert h.status_code == 201
-    assert client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": "2026-12-25", "name": "X-mas"}).status_code == 409
+    dup = client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": "2026-12-25", "name": "X-mas"})
+    assert dup.status_code == 409 and dup.json()["message"] == "25 Dec 2026 is already a holiday: Christmas."
     assert [x["name"] for x in client.get("/api/v1/attendance/holidays?year=2026", headers=s["emp"]).json()] == ["Christmas"]
     assert client.delete(f"/api/v1/attendance/holidays/{h.json()['id']}", headers=s["hr"]).status_code == 204
 

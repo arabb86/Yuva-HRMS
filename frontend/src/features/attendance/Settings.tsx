@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarPlus, MoreHorizontal, Pencil, Plus, Power, PowerOff, Star, Trash2, Wifi } from 'lucide-react'
 
 import * as attApi from '@/api/attendance'
+import { ApiError } from '@/api/client'
 import type { OfficeNetwork, Shift, ShiftDay } from '@/api/types'
 import { Banner, Button, Card, Dialog, Menu, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
@@ -383,7 +384,11 @@ function Holidays() {
   const add = useMutation({
     mutationFn: () => attApi.addHoliday({ date, name: name.trim() }),
     onSuccess: async (h) => { setDate(''); setName(''); setError(null); if (Number(h.date.slice(0, 4)) !== year) setYear(Number(h.date.slice(0, 4))); await done(); toast('good', 'Holiday added.') },
-    onError: (e) => setError(errText(e)),
+    onError: (e) => {
+      setError(errText(e))
+      // Show the year of the clash, so the existing holiday is in view below.
+      if (e instanceof ApiError && e.code === 'holiday_exists' && date && Number(date.slice(0, 4)) !== year) setYear(Number(date.slice(0, 4)))
+    },
   })
   const remove = useMutation({ mutationFn: (id: string) => attApi.removeHoliday(id), onSuccess: done, onError: (e) => toast('bad', errText(e)) })
   return (

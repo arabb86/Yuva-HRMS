@@ -375,8 +375,9 @@ def list_holidays(db: Session, year: int) -> list[HolidayOut]:
 
 
 def add_holiday(db: Session, data: HolidayIn, actor: User, meta: RequestMeta) -> HolidayOut:
-    if db.scalar(select(Holiday).where(Holiday.date == data.date)):
-        raise conflict("holiday_exists", "There is already a holiday on that date.", {"date": "Already a holiday."})
+    if existing := db.scalar(select(Holiday).where(Holiday.date == data.date)):
+        msg = f"{existing.date.day} {existing.date:%b %Y} is already a holiday: {existing.name}."
+        raise conflict("holiday_exists", msg, {"date": msg})
     h = Holiday(date=data.date, name=data.name)
     db.add(h)
     db.flush()
