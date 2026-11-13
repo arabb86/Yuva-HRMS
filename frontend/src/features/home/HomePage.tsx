@@ -130,15 +130,15 @@ export function HomePage() {
         </div>
       </Card>
 
-      {/* HR: their own check-in sits at the top, beside the day's work, not at the bottom (13 Nov 2026). */}
-      {hasDash && can('me.attendance') && <TodayCard />}
+      {/* Everyone's own check-in sits at the top, full width, right under the greeting (13 Nov 2026). */}
+      {can('me.attendance') && <TodayCard />}
       {hasDash && <HrDashboard />}
 
       {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-6">
-          {/* Today first, then what's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
-          {!hasDash && can('me.attendance') && <TodayCard />}
+      {/* When nothing is waiting on you, the left column is empty: it hides and the cards on the right spread across. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:has-[>div:first-child:empty]:grid-cols-[minmax(0,1fr)]">
+        <div className="peer flex flex-col gap-6 empty:hidden">
+          {/* What's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
           <UnsentTimesheetsCard />
           <HomeTrainingCard />
           <HrRequestsCard />
@@ -246,7 +246,7 @@ export function HomePage() {
 
         </div>
 
-        <div className="flex flex-col gap-6">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 md:peer-empty:grid-cols-2 xl:peer-empty:grid-cols-3">
           <LeaveCard />
           <NextHolidayCard />
           <LatestPayslipCard />
