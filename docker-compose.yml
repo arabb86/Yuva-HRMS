@@ -24,12 +24,14 @@ services:
 
   api:
     build: ./backend
-    env_file: ./backend/.env.example
+    # Later files override earlier ones. backend/.env is optional and private (git-ignored):
+    # put real SMTP settings there to send real email instead of catching it in Mailpit.
+    env_file:
+      - ./backend/.env.example
+      - ./backend/docker.env
+      - { path: ./backend/.env, required: false }
     environment:
       DATABASE_URL: postgresql+psycopg://yuva:yuva-dev-only@db:5432/yuva_hrms
-      EMAIL_BACKEND: smtp
-      SMTP_HOST: mail
-      SMTP_PORT: 1025
       FILE_STORAGE_DIR: /data/files
     depends_on:
       db: { condition: service_healthy }

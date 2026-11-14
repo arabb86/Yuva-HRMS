@@ -111,6 +111,31 @@ npm run dev                     # http://localhost:5173, proxies /api to :8000
 
 With `EMAIL_BACKEND=console` (the default), emails are printed to the API log instead of sent.
 
+## Sending real email (optional, works on localhost)
+
+By default every email lands in Mailpit (http://localhost:8025) and nothing is really sent.
+To send real email, create `backend/.env` (private: git-ignored, never committed). It overrides `backend/docker.env`.
+For YUVA's Gmail account:
+
+```
+EMAIL_BACKEND=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_STARTTLS=true
+SMTP_SSL=false
+SMTP_USERNAME=yuvasolutions.info@gmail.com
+SMTP_PASSWORD=<16-letter Google App Password, no spaces>
+EMAIL_FROM=YUVA HRMS <yuvasolutions.info@gmail.com>
+```
+
+1. On the Google account, turn on 2-Step Verification, then create an App Password
+   (Google Account → Security → App passwords). The normal password does not work.
+2. Restart the API so it reads the file: `docker compose up -d api`
+3. Send a test: `docker compose exec api python -m app.mailtest your-own@address.com`
+
+Links in the emails point to `FRONTEND_URL` (http://localhost:5173), which opens only on this computer;
+real new joiners need the hosted address (Phase 11). Delete `backend/.env` to go back to Mailpit.
+
 ## First sign-in
 
 1. Open http://localhost:5173 and sign in as `YIS0001` with the temporary password.
