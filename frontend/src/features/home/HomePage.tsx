@@ -109,7 +109,7 @@ export function HomePage() {
         {/* The logo's network, faint, on the Y's left like in the YUVA logo (16 Nov 2026). */}
         <NetworkMotif className="absolute top-2 right-[84px] hidden h-[84px] md:block" opacity={0.16} />
         <div className="relative flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:px-7 sm:py-6">
-          <Avatar name={me.full_name} seed={me.employee_id} size={60} />
+          <Avatar name={me.full_name} seed={me.employee_id} size={60} self />
           <div className="min-w-0 flex-1">
             <p className="text-[13.5px] font-medium text-ink-2">{todayLong()}</p>
             <h1 className="mt-0.5 text-[26px] leading-tight font-semibold tracking-[-0.015em]">

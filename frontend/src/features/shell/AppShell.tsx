@@ -118,7 +118,7 @@ export function AppShell() {
                 ]}
                 trigger={(props) => (
                   <button {...props} className="flex items-center gap-2.5 rounded-full py-1 pr-1 pl-1 hover:bg-surface-2 sm:pr-3">
-                    <Avatar name={me.full_name} seed={me.employee_id} size={34} />
+                    <Avatar name={me.full_name} seed={me.employee_id} size={34} self />
                     <span className="hidden text-left leading-tight sm:block">
                       <span className="block text-[14px] font-semibold text-ink">{me.full_name.split(' ')[0]}</span>
                       <span className="block text-[12px] text-ink-3">{roleLabel}</span>

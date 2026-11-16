@@ -52,7 +52,7 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
       {back}
       <Card className="p-6 sm:p-7">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          <Avatar name={emp.full_name} seed={emp.employee_id} size={76} />
+          <Avatar name={emp.full_name} seed={emp.employee_id} size={76} self={isSelf} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em]">{emp.full_name}</h1>

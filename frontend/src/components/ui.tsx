@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
 } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, Eye, EyeOff, Info, Loader2, X, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, Eye, EyeOff, Info, Loader2, UserRound, X, XCircle, type LucideIcon } from 'lucide-react'
 
 import { cx } from '@/lib/cx'
 import { NetworkMotif } from './brand'
@@ -253,7 +253,11 @@ export function initials(name: string) {
   return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
 }
 
-export function Avatar({ name, seed, size = 36 }: { name: string; seed?: string; size?: number }) {
+/**
+ * A person's circle in their brand-family colour. Shows initials, so people can be told apart in lists;
+ * `self` shows a profile icon instead, for your own picture (Home greeting, top-right menu, your profile; 16 Nov 2026).
+ */
+export function Avatar({ name, seed, size = 36, self = false }: { name: string; seed?: string; size?: number; self?: boolean }) {
   const n = hueFor(seed ?? name)
   return (
     <span
@@ -267,7 +271,7 @@ export function Avatar({ name, seed, size = 36 }: { name: string; seed?: string;
         color: `var(--av-${n}-fg)`,
       }}
     >
-      {initials(name)}
+      {self ? <UserRound strokeWidth={2} style={{ width: Math.round(size * 0.52), height: Math.round(size * 0.52) }} /> : initials(name)}
     </span>
   )
 }
