@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight } from 'lucide-react'
+import { BookOpen, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { SectionIcon } from '@/components/brand'
 
 import * as trApi from '@/api/training'
 import { Card } from '@/components/ui'
@@ -17,7 +18,7 @@ export function HomeTrainingCard() {
   return (
     <Card className="p-6">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-[17px] font-bold tracking-[-0.01em]">Training to finish</h2>
+        <span className="flex items-center gap-3"><SectionIcon icon={BookOpen} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Training to finish</h2></span>
         <Link to="/me/training" className="text-[14px] font-semibold text-brand hover:underline">My training</Link>
       </div>
       <ul className="divide-y divide-line">

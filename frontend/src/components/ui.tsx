@@ -12,6 +12,7 @@ import {
 import { AlertTriangle, CheckCircle2, ChevronDown, Eye, EyeOff, Info, Loader2, X, XCircle, type LucideIcon } from 'lucide-react'
 
 import { cx } from '@/lib/cx'
+import { NetworkMotif } from './brand'
 import { DateInput } from './DateInput'
 
 /* ---------------- Buttons ---------------- */
@@ -292,8 +293,11 @@ export function PageHeader({ title, description, actions }: { title: string; des
 export function EmptyState({ icon: Icon, title, children, action }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-6 py-14 text-center">
-      <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-ink-3">
-        <Icon aria-hidden className="size-6" />
+      <span className="relative mb-4 flex size-12 items-center justify-center">
+        <NetworkMotif className="absolute -top-7 left-1/2 h-[104px] -translate-x-1/2" opacity={0.1} />
+        <span className="relative flex size-12 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+          <Icon aria-hidden className="size-6" />
+        </span>
       </span>
       <p className="font-semibold">{title}</p>
       {children && <p className="mt-1 max-w-sm text-ink-2">{children}</p>}

@@ -7,16 +7,22 @@ import { Link } from 'react-router-dom'
 import * as dashApi from '@/api/dashboard'
 import type { HrDashboard as Data } from '@/api/types'
 import { Banner, Card, Skeleton, StatusPill } from '@/components/ui'
+import { CountUp } from '@/components/brand'
 import { cx } from '@/lib/cx'
 import { money, monthName } from '@/features/payroll/shared'
 import { BarList, Columns } from './charts'
 
 const shortMonth = (m: string) => new Date(`${m.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })
 
-function Head({ icon: Icon, title, sub, to, link }: { icon: LucideIcon; title: string; sub?: string; to?: string; link?: string }) {
+/** Each section has its own brand tint, so it can be told apart at a glance (16 Nov 2026). */
+const TONES = { indigo: 'bg-brand-soft text-brand', orange: 'bg-accent-soft text-accent-ink', teal: 'bg-teal-soft text-teal' } as const
+
+function Head({ icon: Icon, title, sub, to, link, tone = 'indigo' }: {
+  icon: LucideIcon; title: string; sub?: string; to?: string; link?: string; tone?: keyof typeof TONES
+}) {
   return (
     <div className="mb-4 flex items-start gap-3">
-      <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-brand-soft text-brand"><Icon aria-hidden className="size-[18px]" /></span>
+      <span className={cx('flex size-10 flex-none items-center justify-center rounded-xl', TONES[tone])}><Icon aria-hidden className="size-5" /></span>
       <div className="min-w-0 flex-1">
         <h2 className="text-[17px] font-bold tracking-[-0.01em]">{title}</h2>
         {sub && <p className="text-[13px] text-ink-3">{sub}</p>}
@@ -26,13 +32,23 @@ function Head({ icon: Icon, title, sub, to, link }: { icon: LucideIcon; title: s
   )
 }
 
+/**
+ * A figure tile. Counts that need action (a tone and above zero) get a tint and a coloured edge so the eye goes there;
+ * zeros stay quiet (16 Nov 2026).
+ */
 function Num({ label, value, tone, small }: { label: string; value: number | string; tone?: 'attention' | 'bad' | 'good'; small?: boolean }) {
   const n = typeof value === 'number' ? value : 1
+  const zero = value === 0
+  const flagged = tone && n > 0
   return (
-    <div className="min-w-0 rounded-xl bg-surface-2 px-4 py-3">
+    <div className={cx('relative min-w-0 overflow-hidden rounded-xl px-4 py-3',
+      flagged ? (tone === 'bad' ? 'bg-bad-soft' : tone === 'good' ? 'bg-good-soft' : 'bg-attention-soft') : 'bg-surface-2')}>
+      {flagged && <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px]', tone === 'bad' ? 'bg-bad' : tone === 'good' ? 'bg-good' : 'bg-accent')} />}
       <p className="text-[12.5px] leading-snug font-medium text-ink-2">{label}</p>
       <p className={cx('tabular mt-0.5 truncate leading-tight font-bold tracking-[-0.02em]', small ? 'text-[19px]' : 'text-[24px]',
-        tone === 'attention' && n ? 'text-attention' : tone === 'bad' && n ? 'text-bad' : tone === 'good' && n ? 'text-good' : 'text-ink')}>{value}</p>
+        zero ? 'text-ink-3' : tone === 'attention' && n ? 'text-attention' : tone === 'bad' && n ? 'text-bad' : tone === 'good' && n ? 'text-good' : 'text-ink')}>
+        {typeof value === 'number' ? <CountUp value={value} /> : value}
+      </p>
     </div>
   )
 }
@@ -56,11 +72,14 @@ function Waiting({ w }: { w: Data['waiting'] }) {
       <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {shown.map(([n, one, many, to, Icon]) => (
           <li key={to}>
-            <Link to={to} className={cx('group flex h-full items-center gap-3 rounded-2xl border p-4 transition-colors',
+            <Link to={to} className={cx('group relative flex h-full items-center gap-3 overflow-hidden rounded-2xl border p-4 transition motion-safe:hover:-translate-y-0.5 hover:shadow-card',
               n ? 'border-attention/40 bg-attention-soft/50 hover:bg-attention-soft' : 'border-line bg-surface hover:bg-surface-2')}>
-              <Icon aria-hidden className={cx('size-5 flex-none', n ? 'text-attention' : 'text-ink-3')} />
+              {n > 0 && <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-accent" />}
+              <span className={cx('flex size-9 flex-none items-center justify-center rounded-xl', n ? 'bg-accent-soft text-accent-ink' : 'bg-surface-2 text-ink-3')}>
+                <Icon aria-hidden className="size-[18px]" />
+              </span>
               <span className="min-w-0 flex-1">
-                <span className="tabular block text-[22px] leading-tight font-bold">{n}</span>
+                <span className={cx('tabular block text-[22px] leading-tight font-bold', !n && 'text-ink-3')}><CountUp value={n} /></span>
                 <span className="block text-[13px] text-ink-2">{n === 1 ? one : many}</span>
               </span>
               <ArrowRight aria-hidden className="size-4 flex-none text-ink-3 transition-transform group-hover:translate-x-0.5" />
@@ -109,6 +128,13 @@ function PeopleCard({ p }: { p: NonNullable<Data['people']> }) {
   )
 }
 
+const SEGMENTS: { key: string; label: string; color: string; value: (a: NonNullable<Data['attendance']>) => number }[] = [
+  { key: 'on_time', label: 'On time', color: 'var(--viz-1)', value: (a) => Math.max(0, a.checked_in - a.late) },
+  { key: 'late', label: 'Late', color: 'var(--accent)', value: (a) => a.late },
+  { key: 'on_leave', label: 'On leave', color: 'var(--teal)', value: (a) => a.on_leave },
+  { key: 'not_in', label: 'Not in yet', color: 'var(--line-2)', value: (a) => a.not_checked_in },
+]
+
 function AttendanceCard({ a }: { a: NonNullable<Data['attendance']> }) {
   const notIn = a.not_checked_in
   return (
@@ -117,12 +143,24 @@ function AttendanceCard({ a }: { a: NonNullable<Data['attendance']> }) {
         to="/hr/attendance" link="Register" />
       {a.expected + a.on_leave === 0 ? <p className="text-[14px] text-ink-3">Nobody is due in today.</p> : (
         <>
-          <div className="mb-3 flex h-2.5 overflow-hidden rounded-full bg-surface-2" role="img"
-            aria-label={`${a.checked_in} of ${a.expected} expected people have checked in`}>
-            <span style={{ width: `${a.expected ? (a.checked_in / a.expected) * 100 : 0}%`, background: 'var(--viz-1)' }} />
+          {/* The day at a glance: one split bar, then the figures (16 Nov 2026). Remote check-ins are counted inside "In". */}
+          <div className="mb-4 flex items-end justify-between gap-4">
+            <p className="relative leading-none"><span className="tabular text-[32px] font-bold tracking-[-0.02em]"><CountUp value={a.checked_in} /></span>
+              <span className="ml-1.5 text-[15px] font-semibold text-ink-2">of {a.expected} in</span></p>
+            <ul className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-[12px] text-ink-2">
+              {SEGMENTS.map((g) => <li key={g.key} className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: g.color }} />{g.label}</li>)}
+            </ul>
+          </div>
+          <div className="mb-4 flex h-3 gap-[2px] overflow-hidden rounded-full bg-surface-2" role="img"
+            aria-label={`${a.checked_in - a.late} in on time, ${a.late} late, ${notIn} not in yet, ${a.on_leave} on leave`}>
+            {SEGMENTS.map((g) => {
+              const v = g.value(a)
+              const all = a.expected + a.on_leave
+              return v > 0 ? <span key={g.key} className="h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(v / all) * 100}%`, background: g.color }} /> : null
+            })}
           </div>
           <div className="grid grid-cols-3 gap-3">
-            <Num label="Checked in" value={`${a.checked_in}/${a.expected}`} small />
+            <Num label="Checked in" value={a.checked_in} small />
             <Num label="Not in yet" value={notIn} tone="attention" small />
             <Num label="Late" value={a.late} tone="attention" small />
             <Num label="On leave" value={a.on_leave} small />
@@ -142,8 +180,9 @@ function PayrollCard({ pay }: { pay: NonNullable<Data['payroll']> }) {
   const c = pay.current
   const lf = pay.last_finalized
   return (
-    <Card className="p-6">
-      <Head icon={Wallet} title="Payroll" sub="Visible only to people with pay access" to={`/hr/payroll/${c.month.slice(0, 7)}`} link="Open" />
+    <Card className="relative overflow-hidden p-6">
+      <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-accent" />
+      <Head tone="orange" icon={Wallet} title="Payroll" sub="Visible only to people with pay access" to={`/hr/payroll/${c.month.slice(0, 7)}`} link="Open" />
       <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-line px-4 py-3">
         <span className="font-semibold">{monthName(c.month)}</span>
         <StatusPill tone={RUN[c.status].tone}>{RUN[c.status].label}</StatusPill>
@@ -193,7 +232,7 @@ function lastSix(trend: NonNullable<Data['payroll']>['trend']) {
 function LifecycleCard({ onb, exits }: { onb: Data['onboarding']; exits: Data['exits'] }) {
   return (
     <Card className="p-6">
-      <Head icon={UserPlus} title="Joining and leaving" />
+      <Head tone="teal" icon={UserPlus} title="Joining and leaving" />
       {onb && (
         <>
           <div className="mb-2 flex items-center justify-between"><h3 className="text-[13.5px] font-semibold text-ink-2">Onboarding</h3>
@@ -225,7 +264,7 @@ function LifecycleCard({ onb, exits }: { onb: Data['onboarding']; exits: Data['e
 function TrainingCard({ t }: { t: NonNullable<Data['training']> }) {
   return (
     <Card className="p-6">
-      <Head icon={BookOpen} title="Training" to="/hr/training?view=progress" link="Progress" />
+      <Head tone="orange" icon={BookOpen} title="Training" to="/hr/training?view=progress" link="Progress" />
       <div className="grid grid-cols-3 gap-3">
         <Num label="Not finished" value={t.open} small />
         <Num label="Overdue" value={t.overdue} tone="bad" small />

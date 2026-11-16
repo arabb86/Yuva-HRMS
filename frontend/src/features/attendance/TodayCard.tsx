@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Clock, LogIn, LogOut, Wifi, WifiOff } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { SectionIcon } from '@/components/brand'
 
 import * as attApi from '@/api/attendance'
 import type { AttendanceToday } from '@/api/types'
@@ -48,7 +49,7 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
       <div className="flex flex-col gap-5 md:flex-row md:items-center">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[17px] font-bold tracking-[-0.01em]">Today’s attendance</h2>
+            <SectionIcon icon={Clock} tone="indigo" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Today’s attendance</h2>
             <StatusBadge day={d} />
             <Flags day={d} />
           </div>

@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { CalendarDays } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { SectionIcon } from '@/components/brand'
 
 import * as leaveApi from '@/api/leave'
 import { Card, Skeleton } from '@/components/ui'
@@ -18,7 +20,7 @@ export function LeaveCard() {
   return (
     <Card className="p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[17px] font-bold tracking-[-0.01em]">Leave</h2>
+        <span className="flex items-center gap-3"><SectionIcon icon={CalendarDays} tone="indigo" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Leave</h2></span>
         {can('me.leave') && <Link to="/me/leave" className="text-[14px] font-semibold text-brand hover:underline">My leave</Link>}
       </div>
       {mine.isPending && can('me.leave') ? <Skeleton className="h-16" /> : (

@@ -32,10 +32,17 @@ export function Columns({ data, series, title, format, height = 150 }: {
             <div key={d.label} className="relative flex h-full min-w-0 flex-1 cursor-default items-end justify-center gap-[2px] rounded-t-md"
               onMouseEnter={() => setHover(i)}>
               {hover === i && <div className="absolute inset-0 rounded-t-md bg-surface-2" />}
-              {d.values.map((v, j) => (
-                <div key={j} className="relative w-full max-w-7 rounded-t-[4px]"
-                  style={{ height: v > 0 ? `${Math.max(2, (v / max) * (height - 22))}px` : 0, background: series[j].color }} />
-              ))}
+              {d.values.map((v, j) => {
+                // One series: indigo bars fading upward, the latest month in YUVA orange; empty months keep a small stub (16 Nov 2026).
+                const single = series.length === 1
+                const bg = single
+                  ? i === lastWithData ? 'linear-gradient(to top, var(--accent), color-mix(in oklab, var(--accent) 70%, white))'
+                    : `linear-gradient(to top, ${series[j].color}, color-mix(in oklab, ${series[j].color} 55%, white))`
+                  : series[j].color
+                return v > 0
+                  ? <div key={j} className="relative w-full max-w-7 rounded-t-[4px]" style={{ height: `${Math.max(2, (v / max) * (height - 22))}px`, background: bg }} />
+                  : <div key={j} className="relative h-[3px] w-full max-w-7 rounded-full bg-line" />
+              })}
               {i === lastWithData && hover === null && series.length === 1 && (
                 <span className="tabular absolute text-[11.5px] font-semibold text-ink-2"
                   style={{ bottom: Math.max(2, (d.values[0] / max) * (height - 22)) + 4 }}>{format(d.values[0])}</span>

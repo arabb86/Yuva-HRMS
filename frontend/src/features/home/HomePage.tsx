@@ -8,6 +8,7 @@ import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
 import { Avatar, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
 import { Typewriter } from '@/components/ui/motion-typewriter'
+import { NetworkMotif } from '@/components/brand'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
 import { actionLabel, timeAgo, todayLong } from '@/lib/format'
@@ -105,6 +106,8 @@ export function HomePage() {
           <path d="M6 4.5 12.2 12" stroke="var(--brand)" strokeOpacity="0.08" strokeWidth="2.6" />
           <path d="M18.5 4 8.5 20" stroke="var(--accent)" strokeOpacity="0.28" strokeWidth="3.2" />
         </svg>
+        {/* The logo's network, faint, on the Y's left like in the YUVA logo (16 Nov 2026). */}
+        <NetworkMotif className="absolute top-2 right-[84px] hidden h-[84px] md:block" opacity={0.16} />
         <div className="relative flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:px-7 sm:py-6">
           <Avatar name={me.full_name} seed={me.employee_id} size={60} />
           <div className="min-w-0 flex-1">

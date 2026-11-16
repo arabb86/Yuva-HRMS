@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { CalendarHeart, ChevronRight, ClipboardList, Receipt } from 'lucide-react'
+import { CalendarHeart, ChevronRight, ClipboardList, Receipt, Sun, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { SectionIcon } from '@/components/brand'
 
 import * as attApi from '@/api/attendance'
 import * as dashApi from '@/api/dashboard'
@@ -19,7 +20,7 @@ export function LatestPayslipCard() {
   return (
     <Card className="p-6">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-[17px] font-bold tracking-[-0.01em]">Latest payslip</h2>
+        <span className="flex items-center gap-3"><SectionIcon icon={Wallet} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Latest payslip</h2></span>
         <Link to="/me/payslips" className="text-[14px] font-semibold text-brand hover:underline">All payslips</Link>
       </div>
       <Link to="/me/payslips" className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-surface-2/60" aria-label={`${monthName(p.month)} payslip, net pay ${money(p.net)}`}>
@@ -70,7 +71,7 @@ export function NextHolidayCard() {
   const inDays = Math.round((new Date(`${next.date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000)
   return (
     <Card className="p-6">
-      <h2 className="mb-3 text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2>
+      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Sun} tone="teal" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2></span>
       <div className="flex items-center gap-3">
         <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><CalendarHeart aria-hidden className="size-5" /></span>
         <span className="min-w-0 flex-1">

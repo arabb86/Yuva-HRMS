@@ -23,6 +23,9 @@
   --accent: #ff9e01;
   --accent-soft: #fff3df;
   --accent-ink: #8a4f00;
+  /* Teal: a third, calm section colour for Home's icon tiles (joining and leaving). Not a status colour. */
+  --teal: #0e7c70;
+  --teal-soft: #e1f3f0;
   /* Waiting / late: a yellow-gold kept apart from the orange accent. */
   --attention: #8a6100;
   --attention-soft: #fdf6d8;
@@ -64,6 +67,8 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
+  --color-teal: var(--teal);
+  --color-teal-soft: var(--teal-soft);
   --color-attention: var(--attention);
   --color-attention-soft: var(--attention-soft);
   --color-good: var(--good);
