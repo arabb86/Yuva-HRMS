@@ -9,7 +9,7 @@ from app.models import AuditLog, Employee, User
 from app.seed import ensure_exit_checklist
 from app.services import offboarding as svc
 from app.services.onboarding import org_today
-from tests.conftest import auth, login, make_user
+from tests.conftest import PASSWORD, auth, login, make_user
 
 
 def _setup(client):
@@ -162,3 +162,19 @@ def test_checklist_template(client):
     start = {"employee_id": s["emp_id"], "exit_type": "other", "last_working_day": (org_today() + timedelta(days=3)).isoformat()}
     titles = [i["title"] for i in client.post("/api/v1/exits", headers=s["hr"], json=start).json()["items"]]
     assert "Return parking pass" in titles and items[4]["title"] not in titles and len(titles) == 6
+
+
+def test_leaver_is_switched_off_at_once_without_the_hourly_job(client):
+    """If the job is late (server asleep), a leaver past their last day is still locked out on their next request."""
+    s = _setup(client)
+    start = {"employee_id": s["emp_id"], "exit_type": "resignation", "last_working_day": (org_today() - timedelta(days=2)).isoformat()}
+    assert client.post("/api/v1/exits", headers=s["hr"], json=start).status_code == 201
+    # No job has run. The leaver's next request ends the session and finishes the exit.
+    r = client.get("/api/v1/me", headers=s["emp"])
+    assert r.status_code == 401
+    with SessionLocal() as db:
+        emp = db.scalar(select(Employee).where(Employee.employee_code == s["emp_code"]))
+        assert emp.employment_status.value == "exited" and emp.user.is_active is False
+    # And signing in again is refused.
+    r = client.post("/api/v1/auth/login", json={"employee_id": s["emp_code"], "password": PASSWORD})
+    assert r.status_code == 401

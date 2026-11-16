@@ -105,6 +105,9 @@ def login(db: Session, employee_id: str, password: str, meta: RequestMeta) -> Is
         db.commit()
         raise _locked_error() if just_locked else INVALID_CREDENTIALS
 
+    from app.services.offboarding import close_overdue_exit  # here: offboarding imports this module
+
+    close_overdue_exit(db, user)  # last working day has passed: finish the exit now, then refuse below
     if not _user_can_sign_in(user):
         audit.record(db, "auth.login.failed", actor_id=user.id, meta=meta, entity_type="user", entity_id=user.id,
                      details={"reason": "inactive"})
@@ -162,6 +165,10 @@ def refresh(db: Session, raw_token: str | None, meta: RequestMeta) -> IssuedToke
     if rt.expires_at <= now:
         raise expired
     user = db.get(User, rt.user_id)
+    from app.services.offboarding import close_overdue_exit
+
+    if user is not None and close_overdue_exit(db, user):
+        raise expired
     if user is None or not _user_can_sign_in(user):
         raise expired
     tokens, new_rt = _issue(db, user, meta, family_id=rt.family_id)

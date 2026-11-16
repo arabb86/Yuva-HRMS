@@ -429,6 +429,24 @@ def exit_for_employee(db: Session, employee_id: uuid.UUID) -> ExitCase | None:
 
 # ---------------------------------------------------------------- the daily cut-off
 
+def close_overdue_exit(db: Session, user: User) -> bool:
+    """Called at sign-in, session renewal and on each request: if this person's last working day has passed,
+    finish their exit now instead of waiting for the hourly job (which can be late if the server slept).
+    Returns True if it switched the account off. Cheap: only looks further when a past exit date is set."""
+    emp = user.employee
+    if emp is None or emp.date_of_exit is None or emp.date_of_exit >= org_today():
+        return False
+    case = db.scalar(select(ExitCase).where(ExitCase.employee_id == emp.id, ExitCase.status == ExitStatus.scheduled,
+                                            ExitCase.last_working_day < org_today())
+                     .with_for_update(skip_locked=True, of=ExitCase))
+    if case is None:
+        return False
+    _finish(db, case, None, None)
+    db.commit()
+    db.refresh(user)
+    return True
+
+
 def complete_due_exits(db: Session, today: date | None = None) -> int:
     """Switch off everyone whose last working day has passed. Safe to run often and in parallel."""
     today = today or org_today()

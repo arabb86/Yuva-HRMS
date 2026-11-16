@@ -38,6 +38,10 @@ def _load_user(request: Request, db: Session) -> tuple[User, dict]:
     except (jwt.PyJWTError, ValueError, KeyError):
         raise unauthorized("invalid_token", "Your session has expired. Please sign in again.") from None
     user = db.get(User, user_id)
+    if user is not None:
+        from app.services.offboarding import close_overdue_exit
+
+        close_overdue_exit(db, user)  # a leaver whose last day has passed is switched off now, not at the next hourly run
     if (
         user is None
         or not user.is_active

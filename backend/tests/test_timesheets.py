@@ -152,9 +152,15 @@ def test_bulk_approve_and_hr_own_days(client):
 def test_attendance_comparison_flags(client):
     s = _setup(client)
     emp = s["ids"]["emp"]
-    a, b, c = _workday(1), _workday(3), _workday(6)
-    if len({a, b, c}) < 3:
-        b, c = _workday(8), _workday(10)
+    # Three different weekdays, whatever day the test runs (on a Monday, 1 and 3 days back are both Friday).
+    picked: list[date] = []
+    back = 1
+    while len(picked) < 3:
+        d = _workday(back)
+        if d not in picked:
+            picked.append(d)
+        back += 2
+    a, b, c = picked
     _office(emp, a, "10:00", "19:00")  # 9 hours in the office
     _office(emp, b, "10:00", "19:00")
     put = lambda d, dev, meet: client.put(f"/api/v1/me/timesheets/{d.isoformat()}", headers=s["emp"], json=_entries(s, dev, meet))  # noqa: E731
