@@ -23,6 +23,8 @@
   --accent: #ff9e01;
   --accent-soft: #fff3df;
   --accent-ink: #8a4f00;
+  /* Indigo icon tiles: stronger than brand-soft, which reads as grey beside the orange and teal tiles (17 Nov 2026). */
+  --brand-tint: #e0e4f7;
   /* Teal: a third, calm section colour for Home's icon tiles (joining and leaving). Not a status colour. */
   --teal: #0e7c70;
   --teal-soft: #e1f3f0;
@@ -67,6 +69,7 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
+  --color-brand-tint: var(--brand-tint);
   --color-teal: var(--teal);
   --color-teal-soft: var(--teal-soft);
   --color-attention: var(--attention);

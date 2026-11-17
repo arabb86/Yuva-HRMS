@@ -40,7 +40,7 @@ export function CountUp({ value, ms = 600 }: { value: number; ms?: number }) {
   return <><span aria-hidden>{shown}</span><span className="sr-only">{value}</span></>
 }
 
-const ICON_TONES = { indigo: 'bg-brand-soft text-brand', orange: 'bg-accent-soft text-accent-ink', teal: 'bg-teal-soft text-teal' } as const
+const ICON_TONES = { indigo: 'bg-brand-tint text-[var(--viz-1)]', orange: 'bg-accent-soft text-accent-ink', teal: 'bg-teal-soft text-teal' } as const
 
 /** The tinted icon tile beside a Home card's title, so each section has its own colour. */
 export function SectionIcon({ icon: Icon, tone = 'indigo' }: { icon: import('lucide-react').LucideIcon; tone?: keyof typeof ICON_TONES }) {

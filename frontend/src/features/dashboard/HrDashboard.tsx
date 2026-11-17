@@ -15,7 +15,7 @@ import { BarList, Columns } from './charts'
 const shortMonth = (m: string) => new Date(`${m.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })
 
 /** Each section has its own brand tint, so it can be told apart at a glance (16 Nov 2026). */
-const TONES = { indigo: 'bg-brand-soft text-brand', orange: 'bg-accent-soft text-accent-ink', teal: 'bg-teal-soft text-teal' } as const
+const TONES = { indigo: 'bg-brand-tint text-[var(--viz-1)]', orange: 'bg-accent-soft text-accent-ink', teal: 'bg-teal-soft text-teal' } as const
 
 function Head({ icon: Icon, title, sub, to, link, tone = 'indigo' }: {
   icon: LucideIcon; title: string; sub?: string; to?: string; link?: string; tone?: keyof typeof TONES
