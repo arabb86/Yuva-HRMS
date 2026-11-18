@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { AdminSummary, AuditEntry, HrApprover, Page, PermissionInfo, Role, UserCreate, UserRow } from './types'
+import type { AccessReview, AdminSummary, AuditEntry, HrApprover, Page, PermissionInfo, Role, UserCreate, UserRow } from './types'
 
 export type UserQuery = { q?: string; role?: string; status?: string; page?: number; page_size?: number }
 
@@ -26,3 +26,4 @@ export type AuditQuery = { action?: string; actor?: string; from?: string; to?: 
 export const listAudit = (query: AuditQuery) => api<Page<AuditEntry>>('/audit-logs', { query })
 
 export const getSummary = () => api<AdminSummary>('/admin/summary')
+export const getAccessReview = () => api<AccessReview>('/admin/access-review')

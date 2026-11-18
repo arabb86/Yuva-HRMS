@@ -10,6 +10,7 @@ from app.core.deps import require
 from app.core.permissions import PERMISSIONS
 from app.models import AuditLog, EmailLog, Employee, User
 from app.schemas.admin import (
+    AccessReviewOut,
     AdminSummaryOut,
     ApproverIn,
     ApproverOut,
@@ -22,7 +23,7 @@ from app.schemas.admin import (
     UserOut,
     UserRolesIn,
 )
-from app.services import approvals
+from app.services import access_review, approvals
 from app.services import roles as role_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
@@ -144,6 +145,12 @@ def admin_summary(_: User = Depends(require("users.read")), db: Session = Depend
         sign_ins_24h=audit_count("auth.login.success"),
         failed_sign_ins_24h=audit_count("auth.login.failed"),
     )
+
+
+@router.get("/admin/access-review", response_model=AccessReviewOut)
+def get_access_review(_: User = Depends(require("users.read")), db: Session = Depends(get_db)):
+    """Who can get in, and with what powers. Access data only (18 Nov 2026)."""
+    return access_review.review(db)
 
 
 @router.get("/roles", response_model=list[RoleOut])

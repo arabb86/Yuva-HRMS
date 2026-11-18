@@ -56,8 +56,9 @@ export function UsersPage() {
   const canWrite = can('users.write')
   const [params, setParams] = useSearchParams()
   const status = (params.get('status') ?? '') as StatusFilter
-  const [q, setQ] = useState('')
-  const [search, setSearch] = useState('')
+  // ?q= opens the list already searched, e.g. from the access review on Home (18 Nov 2026).
+  const [q, setQ] = useState(params.get('q') ?? '')
+  const [search, setSearch] = useState(params.get('q') ?? '')
   const [role, setRole] = useState('')
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(params.get('new') === '1' && canWrite)

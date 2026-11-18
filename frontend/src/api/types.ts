@@ -87,6 +87,22 @@ export type AdminSummary = {
   failed_sign_ins_24h: number
 }
 
+export type ReviewPerson = { user_id: string; employee_id: string; name: string; roles: string[]; note: string | null; at: string | null }
+
+/** Who can get in, and with what powers (18 Nov 2026). */
+export type AccessReview = {
+  accounts: number
+  leavers_active: ReviewPerson[]
+  powers: ReviewPerson[]
+  roles: { code: string; name: string; count: number; built_in: boolean }[]
+  never_signed_in: ReviewPerson[]
+  dormant: ReviewPerson[]
+  dormant_days: number
+  failed_by_account: { user_id: string; employee_id: string; name: string; count: number; last_at: string; locked: boolean }[]
+  failed_unknown_ids: number
+  failed_days: number
+}
+
 /* ---------------- Phase 2: employees ---------------- */
 
 export type EmploymentType = 'full_time' | 'intern' | 'contract' | 'consultant'
