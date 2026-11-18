@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, ClipboardCheck, DoorOpen, ScrollText, type LucideIcon } from 'lucide-react'
+import { ArrowRight, ClipboardCheck, DoorOpen, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import * as adminApi from '@/api/admin'
 import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
 import { Avatar, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
@@ -11,15 +10,14 @@ import { Typewriter } from '@/components/ui/motion-typewriter'
 import { NetworkMotif } from '@/components/brand'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
-import { actionLabel, timeAgo, todayLong } from '@/lib/format'
+import { todayLong } from '@/lib/format'
 import { cx } from '@/lib/cx'
-import { eventIcon } from '@/features/admin/auditMeta'
 import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { AdminHome } from '@/features/dashboard/AdminHome'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
-import { HrDashboard, Head } from '@/features/dashboard/HrDashboard'
+import { HrDashboard } from '@/features/dashboard/HrDashboard'
 import { LatestPayslipCard, NextHolidayCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
 
 /** The greeting types itself out once per browser session (on the first Home visit after signing in), not on every visit. */
@@ -72,14 +70,12 @@ function AttentionRow({ icon: Icon, text, to, count }: { icon: LucideIcon; text:
 export function HomePage() {
   const { me, can } = useAuth()
   const canUsers = can('users.read')
-  const canAudit = can('audit.read')
   // HR's Home is the HR dashboard (decided 11 Nov 2026); it includes onboarding and exits.
   const hasDash = can('dashboard.hr')
   const canOnboard = can('onboarding.manage') && !hasDash
   const onb = useQuery({ queryKey: ['onboarding', 'summary'], queryFn: onbApi.summary, enabled: canOnboard })
   const canOffboard = can('offboarding.manage') && !hasDash
   const off = useQuery({ queryKey: ['exits', 'summary'], queryFn: offApi.summary, enabled: canOffboard })
-  const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   const [typeGreeting] = useState(firstGreeting)
   if (!me) return null
 
@@ -172,33 +168,6 @@ export function HomePage() {
                 <ul className="mt-4">
                   <AttentionRow icon={DoorOpen} count={off.data!.requested}
                     text={off.data!.requested === 1 ? 'resignation is waiting for you' : 'resignations are waiting for you'} to="/hr/offboarding" />
-                </ul>
-              )}
-            </Card>
-          )}
-
-          {canAudit && (
-            <Card className="p-6">
-              <Head icon={ScrollText} tone="teal" title="Recent activity" to="/admin/audit" link="Open audit log" />
-              {activity.isPending ? (
-                <div className="flex flex-col gap-3 py-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
-              ) : (
-                <ul className="divide-y divide-line">
-                  {activity.data?.items.map((e) => {
-                    const { icon: Icon, tone } = eventIcon(e.action)
-                    return (
-                      <li key={e.id} className="flex items-center gap-3 py-3">
-                        <span className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg', tone)}>
-                          <Icon aria-hidden className="size-4" />
-                        </span>
-                        <p className="min-w-0 flex-1 truncate text-[14.5px]">
-                          <span className="font-semibold">{actionLabel(e.action)}</span>
-                          <span className="text-ink-2"> by {e.actor_name ?? 'the system'}</span>
-                        </p>
-                        <span className="shrink-0 text-[13px] text-ink-3">{timeAgo(e.occurred_at)}</span>
-                      </li>
-                    )
-                  })}
                 </ul>
               )}
             </Card>

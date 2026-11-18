@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowRight, KeyRound, Lock, LogIn, MailWarning, ShieldAlert, ShieldCheck, UserMinus, UserRoundX, type LucideIcon,
+  ArrowRight, Inbox, KeyRound, Lock, LogIn, MailWarning, ShieldAlert, ShieldCheck, UserMinus, UserRoundX, type LucideIcon,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
@@ -11,6 +11,7 @@ import type { AccessReview, AdminSummary, ReviewPerson } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, Skeleton, StatusPill } from '@/components/ui'
 import { CountUp } from '@/components/brand'
 import { useToast } from '@/components/toast'
+import { useHrRequests } from '@/features/approvals/HrRequestsCard'
 import { timeAgo } from '@/lib/format'
 import { cx } from '@/lib/cx'
 import { BarList } from './charts'
@@ -47,8 +48,11 @@ export function AdminHome() {
 /* ---------------------------------------------------------------- needs attention */
 
 function NeedsAttention({ s, r }: { s: AdminSummary; r: AccessReview }) {
+  // HR's own requests sit here as a tile, not as a card further down (18 Nov 2026).
+  const hr = useHrRequests()
   const items: { n: number; one: string; many: string; to: string; icon: LucideIcon; bad?: boolean }[] = [
     { n: r.leavers_active.length, one: 'leaver can still sign in', many: 'leavers can still sign in', to: '#access-review', icon: UserRoundX, bad: true },
+    ...(hr.on ? [{ n: hr.total, one: 'request from HR to approve', many: 'requests from HR to approve', to: '/approvals', icon: Inbox }] : []),
     { n: s.locked_accounts, one: 'locked account', many: 'locked accounts', to: '/admin/users?status=locked', icon: Lock },
     { n: s.failed_invite_emails, one: 'invite email failed', many: 'invite emails failed', to: '/admin/users?status=pending', icon: MailWarning },
     { n: s.pending_invites, one: 'person not signed in yet', many: 'people not signed in yet', to: '/admin/users?status=pending', icon: LogIn },
@@ -57,7 +61,7 @@ function NeedsAttention({ s, r }: { s: AdminSummary; r: AccessReview }) {
   return (
     <section aria-labelledby="admin-waiting-h">
       <h2 id="admin-waiting-h" className="mb-3 text-[15px] font-bold">{total ? 'Needs your attention' : 'Nothing needs your attention'}</h2>
-      <ul className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <ul className={cx('grid grid-cols-2 gap-3', items.length > 4 ? 'md:grid-cols-3 xl:grid-cols-5' : 'xl:grid-cols-4')}>
         {items.map(({ n, one, many, to, icon: Icon, bad }) => {
           const tile = cx('group relative flex h-full items-center gap-3 overflow-hidden rounded-2xl border p-4 transition motion-safe:hover:-translate-y-0.5 hover:shadow-card',
             !n ? 'border-line bg-surface hover:bg-surface-2' : bad ? 'border-bad/40 bg-bad-soft/60 hover:bg-bad-soft' : 'border-attention/40 bg-attention-soft/50 hover:bg-attention-soft')
