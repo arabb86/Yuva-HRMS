@@ -20,6 +20,7 @@ export const DOCUMENT_CATEGORIES: Record<DocumentCategory, string> = {
   education: 'Education',
   experience: 'Experience',
   photo: 'Photo',
+  offer_letter: 'Offer letter',
   other: 'Other',
 }
 
@@ -41,6 +42,8 @@ export const ONBOARDING_STATUS: Record<OnboardingStatus, { label: string; tone: 
   invited: { label: 'Invited', tone: 'neutral' },
   in_progress: { label: 'In progress', tone: 'brand' },
   submitted: { label: 'Ready for review', tone: 'attention' },
+  offer_released: { label: 'Offer letter sent', tone: 'brand' },
+  offer_signed: { label: 'Signed offer to approve', tone: 'attention' },
   returned: { label: 'Sent back', tone: 'bad' },
   active: { label: 'Complete', tone: 'good' },
 }

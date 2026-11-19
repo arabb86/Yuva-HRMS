@@ -41,7 +41,9 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 - HR adds a new hire, and the system creates their Employee ID and emails the invite.
 - The new hire fills in their details and uploads documents online, then sends it to HR.
-- HR verifies or rejects each document, sends it back with a note if anything needs fixing, then activates the account.
+- HR verifies or rejects each document and sends it back with a note if anything needs fixing.
+- When everything is correct, HR releases the offer letter: emailed to the new hire as a PDF with their name and the date.
+- The new hire signs it digitally and uploads it; HR approves the signed copy and the account becomes active. Until then the account is temporary and locked.
 - One reminder email before the joining date, if onboarding isn't finished (the timing can be changed).
 - HR decides which document types are required.
 - Trainings marked for new joiners are assigned automatically when onboarding is completed.
@@ -116,7 +118,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Emails sent by the system
 
-- Invites, password resets and onboarding emails (reminder, sent back, asked to redo, completed).
+- Invites, password resets and onboarding emails (reminder, sent back, asked to redo, offer letter, signed copy needed again, completed).
 - Leave requested, approved, rejected or cancelled; payslip ready; training assigned.
 - Branded with the YUVA logo, colours and the company's legal name.
 

@@ -34,6 +34,8 @@ class OnboardingStatus(str, enum.Enum):
     invited = "invited"
     in_progress = "in_progress"
     submitted = "submitted"
+    offer_released = "offer_released"  # HR verified everything and sent the offer letter (19 Nov 2026)
+    offer_signed = "offer_signed"  # the new hire uploaded the signed offer letter; HR approves it to finish
     returned = "returned"
     active = "active"
 
@@ -137,6 +139,13 @@ class Employee(UUIDPk, Timestamps, Base):
     onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     onboarding_flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     onboarding_reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The offer letter round (19 Nov 2026): the letter HR released and the copy the new hire signed.
+    offer_letter_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL", name="fk_employees_offer_letter"))
+    signed_offer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL", name="fk_employees_signed_offer"))
+    offer_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    offer_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped["User"] = relationship(back_populates="employee", uselist=False)  # noqa: F821
     department: Mapped[Department | None] = relationship(lazy="joined")
@@ -166,6 +175,7 @@ class DocumentCategory(str, enum.Enum):
     education = "education"
     experience = "experience"
     photo = "photo"
+    offer_letter = "offer_letter"
     other = "other"
 
 

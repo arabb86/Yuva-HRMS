@@ -128,6 +128,12 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
 }
 
 /** Download a protected file (the request carries the access token) and save it with its own name. */
+/** Fetches a file to show inside the page (the in-page viewer, 19 Nov 2026). */
+export async function fetchFile(path: string): Promise<Blob> {
+  const res = await request(path, {})
+  return res.blob()
+}
+
 export async function downloadFile(path: string, fallbackName: string): Promise<void> {
   const res = await request(path, {})
   const disposition = res.headers.get('content-disposition') ?? ''

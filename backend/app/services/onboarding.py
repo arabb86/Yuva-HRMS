@@ -4,6 +4,8 @@ States (Employee.onboarding_status):
   invited      created by HR; temporary password emailed; hasn't signed in yet
   in_progress  set their own password; filling in details (also: HR asked an existing employee to update)
   submitted    sent for review; read-only for the employee
+  offer_released  (new hires) HR verified everything and emailed the offer letter; read-only
+  offer_signed    (new hires) the new hire uploaded the signed offer letter; HR approves it to finish
   returned     HR sent it back with a note; editable again
   active       HR verified everything; full access
 
@@ -19,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.models import (
+    DocumentCategory,
     DocumentType,
     Employee,
     EmployeeDocument,
@@ -33,6 +36,7 @@ from app.schemas.onboarding import (
     DocumentTypeIn,
     DocumentTypeOut,
     DocumentTypePatch,
+    OfferOut,
     OnboardingListItem,
     OnboardingSelfIn,
     OnboardingSummary,
@@ -43,6 +47,7 @@ from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
+from app.services import offer_letter_pdf
 from app.services.email import OutgoingEmail, queue_email
 
 EDITABLE = {OnboardingStatus.in_progress, OnboardingStatus.returned}
@@ -180,15 +185,32 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
     if emp.onboarding_status not in EDITABLE:
         submit_blockers.insert(0, "Onboarding isn’t open for changes right now.")
 
-    activate_blockers: list[str] = []
+    # Details and documents checked: what HR needs before releasing the offer letter (new hires) or completing.
+    review_blockers: list[str] = []
     if emp.onboarding_status != OnboardingStatus.submitted:
-        activate_blockers.append("The employee hasn’t submitted their onboarding yet.")
+        review_blockers.append("The employee hasn’t submitted their onboarding yet.")
     pending = sum(1 for r in reqs for d in r.documents if d.review_status == "pending")
     if pending:
-        activate_blockers.append(f"Review {pending} uploaded document{'s' if pending != 1 else ''} first.")
+        review_blockers.append(f"Review {pending} uploaded document{'s' if pending != 1 else ''} first.")
     for r in reqs:
         if r.type.is_mandatory and r.status != "verified" and r.status != "pending":
-            activate_blockers.append(f"{r.type.name} is required and hasn’t been verified.")
+            review_blockers.append(f"{r.type.name} is required and hasn’t been verified.")
+
+    # New hires go through the offer letter before they're active (19 Nov 2026); existing employees HR asked
+    # to update their details don't.
+    new_hire = is_new_hire(emp)
+    st = emp.onboarding_status
+    if not new_hire:
+        release_blockers = ["Only new hires get an offer letter."]
+        activate_blockers = review_blockers
+    else:
+        release_blockers = review_blockers
+        if st == OnboardingStatus.offer_signed:
+            activate_blockers = []
+        elif st == OnboardingStatus.offer_released:
+            activate_blockers = ["Waiting for the new hire to upload the signed offer letter."]
+        else:
+            activate_blockers = ["Release the offer letter first. The account becomes active once you approve the signed copy."]
     offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
 
     return OnboardingView(
@@ -208,8 +230,27 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
         submit_blockers=submit_blockers,
         can_activate=rel == "hr" and not activate_blockers,
         activate_blockers=activate_blockers,
+        new_hire=new_hire,
+        offer=_offer_out(db, emp),
+        can_release_offer=rel == "hr" and not release_blockers,
+        release_blockers=release_blockers,
+        can_upload_signed=is_self and st == OnboardingStatus.offer_released,
         employee=emp_service.to_detail(db, emp, viewer, rel),
     )
+
+
+def is_new_hire(emp: Employee) -> bool:
+    """Never completed onboarding: someone joining, not an employee HR asked to update their details."""
+    return emp.onboarding_completed_at is None
+
+
+def _offer_out(db: Session, emp: Employee) -> OfferOut | None:
+    if emp.offer_letter_id is None:
+        return None
+    signed = db.get(EmployeeDocument, emp.signed_offer_id) if emp.signed_offer_id else None
+    return OfferOut(letter_id=emp.offer_letter_id, released_at=emp.offer_released_at,
+                    signed_id=signed.id if signed else None, signed_at=emp.offer_signed_at,
+                    signed_filename=signed.original_filename if signed else None)
 
 
 # ---------------------------------------------------------------- the new hire's side
@@ -309,8 +350,80 @@ def return_for_changes(db: Session, emp: Employee, note: str, actor: User, meta:
     return out
 
 
+# ---------------------------------------------------------------- the offer letter (19 Nov 2026)
+
+def _letter_filename(emp: Employee) -> str:
+    return f"Offer letter - {emp.full_name}.pdf"
+
+
+def preview_offer(db: Session, emp: Employee) -> tuple[bytes, str]:
+    """The letter as it would go out today. Nothing is saved or sent."""
+    return offer_letter_pdf.render(name=emp.full_name, released_on=org_today()), _letter_filename(emp)
+
+
+def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """HR has checked the details and documents: create the letter, keep a copy, email it to the new hire."""
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t review your own onboarding.")
+    v = view(db, emp, actor, "hr")
+    if v.release_blockers:
+        raise AppError(400, "cannot_release_offer", "The offer letter can’t be released yet.",
+                       {"onboarding": " ".join(v.release_blockers)})
+    pdf, filename = preview_offer(db, emp)
+    doc = emp_service.upload_document(db, emp, data=pdf, filename=filename, category=DocumentCategory.offer_letter,
+                                      title="Offer letter", actor=actor, meta=meta)
+    emp.offer_letter_id = doc.id
+    emp.offer_released_at = _now()
+    emp.signed_offer_id = None
+    emp.offer_signed_at = None
+    emp.onboarding_status = OnboardingStatus.offer_released
+    emp.onboarding_note = None
+    out = queue_email(db, to=emp.personal_email, template="offer_released",
+                      context={"full_name": emp.full_name, "employee_code": emp.employee_code},
+                      related_user_id=emp.user.id if emp.user else None, attachments=[(filename, pdf)])
+    audit.record(db, "onboarding.offer.released", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code})
+    db.commit()
+    return out
+
+
+def upload_signed_offer(db: Session, emp: Employee, *, data: bytes, filename: str | None, actor: User, meta: RequestMeta) -> None:
+    """The new hire sends back the offer letter, signed. A PDF, since the letter is signed digitally."""
+    if emp.onboarding_status != OnboardingStatus.offer_released:
+        raise conflict("offer_not_open", "There’s no offer letter waiting for your signature.")
+    if not data.startswith(b"%PDF"):
+        raise bad_request("unsupported_file", "Upload the signed offer letter as a PDF.", {"file": "Upload a PDF."})
+    doc = emp_service.upload_document(db, emp, data=data, filename=filename, category=DocumentCategory.offer_letter,
+                                      title="Signed offer letter", actor=actor, meta=meta)
+    emp.signed_offer_id = doc.id
+    emp.offer_signed_at = _now()
+    emp.onboarding_status = OnboardingStatus.offer_signed
+    emp.onboarding_note = None
+    audit.record(db, "onboarding.offer.signed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code})
+    db.commit()
+
+
+def return_signed_offer(db: Session, emp: Employee, note: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """The signed copy isn't right (unsigned, wrong file): the new hire uploads it again."""
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t review your own onboarding.")
+    if emp.onboarding_status != OnboardingStatus.offer_signed:
+        raise conflict("offer_not_signed", "There’s no signed offer letter to send back.")
+    emp.onboarding_status = OnboardingStatus.offer_released
+    emp.onboarding_note = note
+    emp.signed_offer_id = None
+    emp.offer_signed_at = None
+    out = _email(db, emp, "offer_signed_returned", note=note)
+    audit.record(db, "onboarding.offer.returned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "note": note})
+    db.commit()
+    return out
+
+
 def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list[OutgoingEmail]:
-    """Completes onboarding and assigns the trainings meant for new joiners."""
+    """Completes onboarding and assigns the trainings meant for new joiners.
+    For a new hire this is HR approving the signed offer letter (19 Nov 2026)."""
     from app.services import training
     if actor.employee_id == emp.id:
         raise forbidden("self_change_not_allowed", "You can’t approve your own onboarding.")
@@ -400,6 +513,8 @@ def summary(db: Session) -> OnboardingSummary:
         invited=count(Employee.onboarding_status == OnboardingStatus.invited),
         in_progress=count(Employee.onboarding_status == OnboardingStatus.in_progress),
         submitted=count(Employee.onboarding_status == OnboardingStatus.submitted),
+        offer_released=count(Employee.onboarding_status == OnboardingStatus.offer_released),
+        offer_signed=count(Employee.onboarding_status == OnboardingStatus.offer_signed),
         returned=count(Employee.onboarding_status == OnboardingStatus.returned),
         overdue=count(Employee.onboarding_status.in_(UNFINISHED), Employee.date_of_joining < org_today()),
     )

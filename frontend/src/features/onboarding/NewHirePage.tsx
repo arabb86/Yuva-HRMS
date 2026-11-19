@@ -1,8 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Check, CheckCircle2, ChevronLeft, ChevronRight, Download, FileText, IdCard, Landmark, LogOut, MapPin, PartyPopper, Plus,
-  ShieldAlert, Trash2, Upload, type LucideIcon,
+  Check, CheckCircle2, ChevronLeft, ChevronRight, Download, Eye, FileText, IdCard, Landmark, LogOut, MapPin, PartyPopper, Plus,
+  ShieldAlert, Signature, Trash2, Upload, type LucideIcon,
 } from 'lucide-react'
 
 import * as onbApi from '@/api/onboarding'
@@ -52,7 +52,15 @@ export function NewHirePage() {
   if (q.isError) {
     return <Frame><Banner kind="bad" title="Couldn’t load your onboarding">{q.error instanceof ApiError ? q.error.message : 'Refresh to try again.'}</Banner></Frame>
   }
-  return <Frame>{q.data.status === 'submitted' ? <Submitted view={q.data} /> : <Wizard view={q.data} />}</Frame>
+  const st = q.data.status
+  return (
+    <Frame>
+      {st === 'submitted' ? <Submitted view={q.data} />
+        : st === 'offer_released' ? <OfferToSign view={q.data} />
+          : st === 'offer_signed' ? <OfferSent view={q.data} />
+            : <Wizard view={q.data} />}
+    </Frame>
+  )
 }
 
 /* ---------------------------------------------------------------- the stepper */
@@ -324,12 +332,14 @@ const REQ_PILL: Record<DocumentRequirement['status'], ReactNode> = {
   rejected: <StatusPill tone="bad">Needs a new file</StatusPill>,
 }
 
-export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, busy }: {
+export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, onView, busy }: {
   req: DocumentRequirement
   editable: boolean
   onUpload?: (file: File) => void
   onRemove?: (docId: string) => void
   onDownload: (docId: string) => void
+  /** HR's review: open the file inside the page (19 Nov 2026). */
+  onView?: (docId: string) => void
   busy?: boolean
 }) {
   const input = useRef<HTMLInputElement>(null)
@@ -367,6 +377,7 @@ export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, bus
             <li key={d.id} className="flex flex-wrap items-center gap-2 text-[13.5px]">
               <span className={cx('min-w-0 flex-1 truncate', d.review_status === 'rejected' && 'text-ink-3 line-through')}>{d.original_filename}</span>
               <span className="text-ink-3">{formatBytes(d.size_bytes)}</span>
+              {onView && <Button variant="ghost" size="sm" onClick={() => onView(d.id)}><Eye aria-hidden className="size-3.5" /> View</Button>}
               <Button variant="ghost" size="sm" onClick={() => onDownload(d.id)} aria-label={`Download ${d.original_filename}`}><Download aria-hidden className="size-3.5" /></Button>
               {editable && onRemove && d.review_status !== 'verified' && (
                 <Button variant="danger-ghost" size="sm" onClick={() => onRemove(d.id)} aria-label={`Remove ${d.original_filename}`}><Trash2 aria-hidden className="size-3.5" /></Button>
@@ -459,7 +470,7 @@ function Submitted({ view }: { view: OnboardingView }) {
       <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Thanks, it’s with HR now</h1>
       <p className="mx-auto mt-2 max-w-md text-ink-2">
         You sent your onboarding {view.submitted_at ? `on ${formatDateTime(view.submitted_at)}` : ''}. HR will check your details and documents.
-        You’ll get an email when your account is fully active, or if anything needs changing.
+        If everything is in order, HR will email you your offer letter. If anything needs changing, you’ll get an email about that instead.
       </p>
       {view.requirements.some((r) => r.documents.length) && (
         <ul className="mt-6 flex flex-col gap-3 text-left">
@@ -470,6 +481,94 @@ function Submitted({ view }: { view: OnboardingView }) {
             }} />
           ))}
         </ul>
+      )}
+    </Card>
+  )
+}
+
+/* ---------------------------------------------------------------- the offer letter (19 Nov 2026) */
+
+function OfferSteps({ at }: { at: 1 | 2 | 3 | 4 }) {
+  const steps = ['Download your offer letter', 'Sign it digitally', 'Upload the signed copy']
+  return (
+    <ol className="mt-6 grid gap-3 text-left sm:grid-cols-3">
+      {steps.map((label, i) => {
+        const n = i + 1
+        return (
+          <li key={label} className={cx('flex items-center gap-3 rounded-xl border px-4 py-3',
+            n < at ? 'border-good/30 bg-good-soft/50' : n === at ? 'border-brand/30 bg-brand-soft' : 'border-line')}>
+            <span className={cx('flex size-7 flex-none items-center justify-center rounded-full text-[13px] font-bold',
+              n < at ? 'bg-good text-white' : n === at ? 'bg-brand text-white' : 'bg-surface-2 text-ink-3')}>
+              {n < at ? <Check aria-hidden className="size-4" strokeWidth={3} /> : n}
+            </span>
+            <span className="text-[14px] font-semibold">{label}</span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function OfferToSign({ view }: { view: OnboardingView }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const input = useRef<HTMLInputElement>(null)
+  const [downloaded, setDownloaded] = useState(false)
+  const offer = view.offer!
+  const first = view.employee.full_name.split(' ')[0]
+  const upload = useMutation({
+    mutationFn: onbApi.uploadSignedOffer,
+    onSuccess: (v) => { qc.setQueryData(['onboarding', 'me'], v); toast('good', 'Sent to HR. You’ll get an email once they’ve approved it.'); window.scrollTo({ top: 0 }) },
+    onError: (e) => toast('bad', e instanceof ApiError ? (e.details.file ?? e.message) : 'Upload failed.'),
+  })
+  const download = async () => {
+    try { await onbApi.downloadMyFile(offer.letter_id, `Offer letter - ${view.employee.full_name}.pdf`); setDownloaded(true) } catch { toast('bad', 'Download failed.') }
+  }
+  return (
+    <Card className="mx-auto max-w-3xl p-8 text-center sm:p-10">
+      <span className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-accent-soft text-accent-ink"><PartyPopper aria-hidden className="size-8" /></span>
+      <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Congratulations, {first}! Your offer letter is here</h1>
+      <p className="mx-auto mt-2 max-w-lg text-ink-2">
+        HR has checked your details and documents{offer.released_at ? ` and sent your offer letter on ${formatDateTime(offer.released_at)}` : ''}.
+        It’s also in your email. If you accept, sign it digitally and upload the signed copy here.
+      </p>
+      {view.note && <div className="mt-6 text-left"><Banner kind="attention" title="HR asked you to upload it again">{view.note}</Banner></div>}
+      <OfferSteps at={downloaded ? 2 : 1} />
+      <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+        <Button variant={downloaded ? 'secondary' : 'primary'} onClick={download}><Download aria-hidden className="size-4" /> Download offer letter</Button>
+        <input ref={input} type="file" accept="application/pdf,.pdf" className="sr-only" aria-label="Signed offer letter (PDF)"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = '' }} />
+        <Button variant={downloaded ? 'primary' : 'secondary'} busy={upload.isPending} onClick={() => input.current?.click()}>
+          <Upload aria-hidden className="size-4" /> Upload signed copy
+        </Button>
+      </div>
+      <p className="mt-4 text-[13px] text-ink-3">
+        <Signature aria-hidden className="mr-1 inline size-4 align-[-3px]" />
+        Upload the signed letter as a PDF, up to 10 MB. You can sign it in any PDF app, such as Adobe Acrobat Reader (Fill &amp; Sign).
+        Your details can’t be changed at this stage.
+      </p>
+    </Card>
+  )
+}
+
+function OfferSent({ view }: { view: OnboardingView }) {
+  const toast = useToast()
+  const offer = view.offer!
+  return (
+    <Card className="mx-auto max-w-3xl p-8 text-center sm:p-10">
+      <span className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-good-soft text-good"><CheckCircle2 aria-hidden className="size-8" /></span>
+      <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Thanks, HR has your signed offer letter</h1>
+      <p className="mx-auto mt-2 max-w-lg text-ink-2">
+        You sent it {offer.signed_at ? `on ${formatDateTime(offer.signed_at)}` : ''}. Once HR approves it, your account becomes fully active
+        and you’ll get a welcome email.
+      </p>
+      <OfferSteps at={4} />
+      {offer.signed_id && (
+        <div className="mt-6">
+          <Button variant="secondary" onClick={async () => {
+            try { await onbApi.downloadMyFile(offer.signed_id!, offer.signed_filename ?? 'Signed offer letter.pdf') } catch { toast('bad', 'Download failed.') }
+          }}><Download aria-hidden className="size-4" /> Your signed copy</Button>
+        </div>
       )}
     </Card>
   )
