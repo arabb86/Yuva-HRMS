@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { cx } from '@/lib/cx'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { NAV_ITEMS } from './nav'
+import { NAV_ITEMS, visibleModules } from './nav'
 
 type Command = { id: string; label: string; hint?: string; icon: LucideIcon; run: () => void; group: string }
 
@@ -29,12 +29,15 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const commands = useMemo<Command[]>(() => {
     const go = (to: string) => () => navigate(to)
-    const pages: Command[] = NAV_ITEMS
-      .filter((i) => !i.permission || can(i.permission))
+    // The menu as this person sees it, so HR's own pages show under My Space (19 Nov 2026).
+    const shown = visibleModules(can).flatMap((m) => m.items.map((i) => ({ ...i, module: m.label })))
+    const later = NAV_ITEMS.filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
+    const pages: Command[] = [...shown, ...later]
       .map((i) => ({
         id: i.to,
         // "Requests" alone is ambiguous here, so HR's pages carry their module: "Leave · Requests".
-        label: i.label === i.module || i.label.startsWith('My ') ? i.label : `${i.module} · ${i.label}`,
+        label: i.module === 'My Space' ? (i.to === '/me' ? 'My Space' : `My ${i.label.toLowerCase()}`)
+          : i.label === i.module || i.label.startsWith('My ') ? i.label : `${i.module} · ${i.label}`,
         hint: i.phase !== undefined ? `Coming in phase ${i.phase}` : i.module,
         icon: i.icon,
         run: go(i.to),

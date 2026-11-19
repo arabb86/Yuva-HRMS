@@ -9,12 +9,12 @@ BODY (and the signatory lines) with its text, keeping {name} where the name goes
 
 import io
 from datetime import date
+from xml.sax.saxutils import escape
 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
-from xml.sax.saxutils import escape
 
 from app.core.config import get_settings
 from app.services.payslip_pdf import ACCENT, BRAND, INK, MUTED, Mark, _band

@@ -42,12 +42,11 @@ from app.schemas.onboarding import (
     OnboardingSummary,
     OnboardingView,
 )
-from app.services import audit
+from app.services import audit, offer_letter_pdf
 from app.services import employees as emp_service
 from app.services import settings as settings_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
-from app.services import offer_letter_pdf
 from app.services.email import OutgoingEmail, queue_email
 
 EDITABLE = {OnboardingStatus.in_progress, OnboardingStatus.returned}

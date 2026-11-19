@@ -5,6 +5,7 @@ import {
   FolderKanban,
   Inbox,
   Layers,
+  LayoutGrid,
   Library,
   ListChecks,
   Scale,
@@ -130,8 +131,41 @@ export const PLACEHOLDERS: NavItem[] = NAV_ITEMS.filter((i) => i.phase !== undef
 
 /** The modules and pages this person may open (a module with none is left out). */
 export function visibleModules(can: (p: string) => boolean): NavModule[] {
-  return MODULES.map((m) => ({ ...m, items: m.items.filter((i) => i.phase === undefined && (!i.permission || can(i.permission))) }))
+  const modules = MODULES.map((m) => ({ ...m, items: m.items.filter((i) => i.phase === undefined && (!i.permission || can(i.permission))) }))
     .filter((m) => m.items.length > 0)
+  if (!hasMixedModules(modules)) return modules
+  // HR's portal: their own pages move out of the modules into My Space, right after Home (19 Nov 2026).
+  const space = MY_SPACE.filter((i) => !i.permission || can(i.permission))
+  const rest = modules.map((m) => ({ ...m, items: m.items.filter((i) => !isPersonal(i)) })).filter((m) => m.items.length > 0)
+  return [rest[0], { id: 'myspace', label: 'My Space', icon: UserRound, items: space }, ...rest.slice(1)]
+}
+
+/** A person's own page (/me/...), as opposed to a page for managing everyone. */
+const isPersonal = (i: NavItem) => i.to === '/me' || i.to.startsWith('/me/')
+
+/** True when a module would hold both this person's own page and pages for managing everyone (HR's portal). */
+function hasMixedModules(modules: NavModule[]): boolean {
+  return modules.some((m) => m.items.some(isPersonal) && m.items.some((i) => !isPersonal(i)))
+}
+
+/**
+ * My Space (19 Nov 2026): in HR's portal, the person's own pages sit together here instead of next to
+ * HR's pages in each module. Employees, whose menu has only their own pages, keep the usual modules;
+ * the System Admin has no pages of their own. The pages and their addresses don't change.
+ */
+export const MY_SPACE: NavItem[] = [
+  { to: '/me', label: 'Overview', icon: LayoutGrid },
+  { to: '/me/profile', label: 'Profile', icon: IdCard, permission: 'me.profile' },
+  { to: '/me/attendance', label: 'Attendance', icon: Clock, permission: 'me.attendance' },
+  { to: '/me/leave', label: 'Leave', icon: CalendarDays, permission: 'me.leave' },
+  { to: '/me/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'me.timesheets' },
+  { to: '/me/payslips', label: 'Payslips', icon: FileText, permission: 'me.payslips' },
+  { to: '/me/training', label: 'Training', icon: BookOpen, permission: 'me.training' },
+]
+
+/** Whether this person's menu has My Space, and so their own cards live there instead of on Home. */
+export function usesMySpace(can: (p: string) => boolean): boolean {
+  return visibleModules(can).some((m) => m.id === 'myspace')
 }
 
 /**

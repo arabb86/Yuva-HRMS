@@ -1,8 +1,8 @@
 """A payslip as a PDF: CTC, then employer costs, gross, deductions and net pay."""
 
 import io
-from pathlib import Path
 from decimal import Decimal
+from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -94,8 +94,9 @@ def render(p: PayslipOut) -> bytes:
 
     story = [
         Table([[Table([[Mark(), Paragraph(p.company, h1)]], colWidths=[14 * mm, width * 0.6 - 14 * mm],
-                      style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]), Paragraph(f"<b>Payslip</b><br/>{p.month.strftime('%B %Y')}", ParagraphStyle(
-            "r", parent=body, alignment=2, fontSize=11, leading=15))]], colWidths=[width * 0.6, width * 0.4],
+                      style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]),
+                Paragraph(f"<b>Payslip</b><br/>{p.month.strftime('%B %Y')}",
+                          ParagraphStyle("r", parent=body, alignment=2, fontSize=11, leading=15))]], colWidths=[width * 0.6, width * 0.4],
             style=[("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, 0), 1.5, BRAND),
                    ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]),
         Spacer(1, 8),

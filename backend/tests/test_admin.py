@@ -279,7 +279,6 @@ def test_naming_who_approves_hr_requests(client):
 def test_access_review(client):
     from datetime import date, datetime, timedelta, timezone
 
-    from app.models import Employee
     from app.models.employee import EmploymentStatus
 
     admin, _, admin_id = make_user(["super_admin"], "Admin One")
