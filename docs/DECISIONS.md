@@ -64,6 +64,7 @@ the code does not assume an answer.
 | Training | Internal only |
 | Attendance | Check-in only from an approved office network |
 | Stack | React + TypeScript frontend, FastAPI + PostgreSQL backend, modular monolith |
+| My Space in HR's portal (19 Nov 2026, confirmed) | HR's own pages leave the modules and sit together under **My Space**, right after Home: Overview, Profile, Attendance, Leave, Timesheets, Payslips, Training. The modules keep only the pages for managing everyone (Employees: Directory, Organisation; Leave: Requests, Calendar, Balances, Leave policy; and so on). HR's own cards (check-in, leave balance, latest payslip, next holiday, timesheets to send, training) moved from Home to **My Space → Overview**; Home is the HR overview. Applies to anyone whose menu would mix their own pages with pages for managing everyone (HR, or a custom role like CEO); employees and the System Admin keep their menus. Navigation only: pages, data, permissions and rules unchanged. The pages keep their addresses (/me/leave and so on, shared with employees), so nothing needed redirecting; My Space's overview is /me. There is no self-service resignation page today (HR starts exits), so none to move |
 
 ## Proposed (in use as defaults)
 

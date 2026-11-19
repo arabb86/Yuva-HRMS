@@ -10,7 +10,7 @@ import { Avatar, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
 import { Typewriter } from '@/components/ui/motion-typewriter'
 import { NetworkMotif } from '@/components/brand'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
+import { NAV_ITEMS, roleNames, usesMySpace } from '@/features/shell/nav'
 import { actionLabel, timeAgo, todayLong } from '@/lib/format'
 import { cx } from '@/lib/cx'
 import { eventIcon } from '@/features/admin/auditMeta'
@@ -81,6 +81,8 @@ export function HomePage() {
   const off = useQuery({ queryKey: ['exits', 'summary'], queryFn: offApi.summary, enabled: canOffboard })
   const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   const [typeGreeting] = useState(firstGreeting)
+  // HR's own cards live in My Space; Home is only the HR overview (19 Nov 2026). Employees keep them here.
+  const mine = !usesMySpace(can)
   if (!me) return null
 
   const myRoles = me.role_names?.length ? me.role_names : roleNames(me.roles)
@@ -125,16 +127,16 @@ export function HomePage() {
       </Card>
 
       {/* Everyone's own check-in sits at the top, full width, right under the greeting (13 Nov 2026). */}
-      {can('me.attendance') && <TodayCard />}
+      {mine && can('me.attendance') && <TodayCard />}
       {hasDash && <HrDashboard />}
 
-      {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
+      {hasDash && mine && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
       {/* When nothing is waiting on you, the left column is empty: it hides and the cards on the right spread across. */}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:has-[>div:empty]:grid-cols-[minmax(0,1fr)]">
         <div className="peer flex flex-col gap-6 empty:hidden">
           {/* What's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
-          <UnsentTimesheetsCard />
-          <HomeTrainingCard />
+          {mine && <UnsentTimesheetsCard />}
+          {mine && <HomeTrainingCard />}
           <HrRequestsCard />
           {canOnboard && (
             <Card className="p-6">
@@ -241,9 +243,9 @@ export function HomePage() {
         </div>
 
         <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 empty:hidden md:peer-empty:grid-cols-2 xl:peer-empty:grid-cols-3">
-          <LeaveCard />
-          <NextHolidayCard />
-          <LatestPayslipCard />
+          {mine && <LeaveCard />}
+          {mine && <NextHolidayCard />}
+          {mine && <LatestPayslipCard />}
           {/* No quick actions on Home for anyone: the menu and the cards already link everywhere (13 Nov 2026). */}
 
           {coming.length > 0 && (

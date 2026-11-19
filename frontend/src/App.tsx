@@ -11,6 +11,7 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from '@/features/auth/PasswordPages'
 import { EmployeesPage } from '@/features/employees/EmployeesPage'
 import { EmployeeProfilePage, MyProfilePage, OrganisationPage } from '@/features/employees/pages'
+import { MySpacePage } from '@/features/myspace/MySpacePage'
 import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
 import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
@@ -91,6 +92,7 @@ export default function App() {
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/approvals" element={<RequirePermission permission="approvals.hr_requests"><HrRequestsPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
+                <Route path="/me" element={<MySpacePage />} />
                 <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
                 {PLACEHOLDERS.map((item) => (
                   <Route

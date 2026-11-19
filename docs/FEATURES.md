@@ -124,6 +124,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 - YUVA brand colours (indigo and orange), YUVA logo, and fonts from yuva-ai.com. Light mode only.
 - Menu grouped by module. Each person sees only their pages. Search or jump to any page with Ctrl K.
+- **My Space** (HR): HR's own profile, attendance, leave, timesheets, payslips and training in one place, apart from the pages for managing everyone. Its overview holds HR's check-in and own cards.
 - Works on phones, with a bottom tab bar (Home, Attendance, Leave, Payslips, More).
 - Dates shown as "11 Nov 2026". Keyboard and screen-reader friendly, with colours checked for contrast.
 
