@@ -36,12 +36,14 @@ function Progress({ done, total }: { done: number; total: number }) {
 export function OnboardingListPage() {
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'settings' ? 'settings' : 'people'
-  const filter = (params.get('status') ?? 'submitted') as onbApi.OnboardingFilter
   const [q, setQ] = useState('')
   const [adding, setAdding] = useState(false)
   const navigate = useNavigate()
   const toast = useToast()
   const summary = useQuery({ queryKey: ['onboarding', 'summary'], queryFn: onbApi.summary })
+  // Opens on "Ready for review", or on "Signed offer" when signed offer letters are the only thing waiting (19 Nov 2026).
+  const fallback = summary.data && !summary.data.submitted && summary.data.offer_signed ? 'offer_signed' : 'submitted'
+  const filter = (params.get('status') ?? fallback) as onbApi.OnboardingFilter
   const list = useQuery({ queryKey: ['onboarding', 'list', filter], queryFn: () => onbApi.list(filter), enabled: view === 'people' })
   const s = summary.data
   const set = (k: string, v: string) => { const n = new URLSearchParams(params); if (v) n.set(k, v); else n.delete(k); setParams(n, { replace: true }) }

@@ -133,6 +133,10 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
     assert up.status_code == 201 and up.json()["status"] == "offer_signed" and up.json()["can_upload_signed"] is False
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["offer_signed"] == 1
+    # The list filters by the new statuses too (bug found 19 Nov 2026: the filter rejected them).
+    signed = client.get("/api/v1/onboarding", headers=h, params={"status": "offer_signed"})
+    assert signed.status_code == 200 and [i["full_name"] for i in signed.json()] == ["Neha Joshi"]
+    assert client.get("/api/v1/onboarding", headers=h, params={"status": "offer_released"}).json() == []
 
     # HR sends the signed copy back once (say it wasn't signed), the new hire uploads again.
     back = client.post(f"/api/v1/onboarding/{emp['id']}/return-signed-offer", headers=h, json={"note": "The signature is missing."})

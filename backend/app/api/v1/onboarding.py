@@ -118,7 +118,7 @@ async def upload_my_signed_offer(request: Request, file: UploadFile = File(...),
 
 @router.get("/onboarding", response_model=list[OnboardingListItem])
 def onboarding_list(
-    status_filter: str | None = Query(default=None, alias="status", pattern="^(invited|in_progress|submitted|returned|overdue)$"),
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(invited|in_progress|submitted|offer_released|offer_signed|returned|overdue)$"),
     q: str | None = Query(default=None, max_length=100),
     _: User = Depends(require("onboarding.manage")),
     db: Session = Depends(get_db),
