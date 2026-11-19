@@ -1,11 +1,12 @@
 # YUVA HRMS: features at a glance
 
-The HR system built for YUVA Intelli AI Solutions Pvt Ltd. Short summary of what it does today (13 Nov 2026).
+The HR system built for YUVA Intelli AI Solutions Pvt Ltd. Short summary of what it does today (19 Nov 2026).
 Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Who uses it
 
 - **System Admin:** user accounts, roles and the audit log. No HR data, no pay.
+  - Home shows what needs attention (leavers who can still sign in, locked accounts, failed invites, HR's requests), an access review (who holds which role and strong powers) and sign-in health (wrong passwords per account, unused accounts).
 - **HR Admin:** everything about employees and their work. Approves everyone's leave, timesheets and attendance requests.
 - **Employee:** self-service for their own profile, attendance, leave, timesheets, payslips and training.
 - **Custom roles:** the System Admin can add roles (for example CEO or CFO) and choose exactly what each can see and do.
@@ -23,7 +24,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Home
 
-- **Everyone:** a greeting with the Employee ID badge, then their own check-in card at the top.
+- **Everyone:** a greeting with the Employee ID badge. Employees have their own check-in card at the top; HR's is in My Space.
 - **HR:** a dashboard showing what's waiting (leave, timesheets, attendance requests, onboardings, resignations), today's attendance, payroll status, joiners and leavers.
 - **Employee:**
   - Anything to do: timesheets not sent, training to finish
