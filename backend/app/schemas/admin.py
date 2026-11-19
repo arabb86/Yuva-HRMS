@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from typing import Generic, TypeVar
 
@@ -116,3 +117,45 @@ class AdminSummaryOut(BaseModel):
     failed_invite_emails: int
     sign_ins_24h: int
     failed_sign_ins_24h: int
+
+
+class ReviewPerson(BaseModel):
+    """One account in the access review. `note` says why it's listed, in plain words."""
+
+    user_id: uuid.UUID
+    employee_id: str
+    name: str
+    roles: list[str]
+    note: str | None = None
+    at: datetime | None = None
+
+
+class RoleCount(BaseModel):
+    code: str
+    name: str
+    count: int
+    built_in: bool
+
+
+class FailedSignIns(BaseModel):
+    user_id: uuid.UUID
+    employee_id: str
+    name: str
+    count: int
+    last_at: datetime
+    locked: bool
+
+
+class AccessReviewOut(BaseModel):
+    """Who can get in and with what powers (18 Nov 2026). Access data only: nothing about employees' work or pay."""
+
+    accounts: int  # active accounts, including people who haven't signed in yet
+    leavers_active: list[ReviewPerson]
+    powers: list[ReviewPerson]
+    roles: list[RoleCount]
+    never_signed_in: list[ReviewPerson]
+    dormant: list[ReviewPerson]
+    dormant_days: int
+    failed_by_account: list[FailedSignIns]
+    failed_unknown_ids: int
+    failed_days: int

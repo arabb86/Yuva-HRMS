@@ -274,3 +274,42 @@ def test_naming_who_approves_hr_requests(client):
     now = client.get("/api/v1/admin/approvals/hr-requests", headers=t).json()
     assert now["is_default"] and now["problem"]
     assert client.put("/api/v1/admin/approvals/hr-requests", headers=t, json={"user_id": None}).json()["problem"] is None
+
+
+def test_access_review(client):
+    from datetime import date, datetime, timedelta, timezone
+
+    from app.models import Employee
+    from app.models.employee import EmploymentStatus
+
+    admin, _, admin_id = make_user(["super_admin"], "Admin One")
+    _, _, hr_id = make_user(["hr_admin"], "Hema Rao")
+    _, _, new_id = make_user(["employee"], "Nita New", active_password=False)
+    _, _, old_id = make_user(["employee"], "Omar Old")
+    gone, _, gone_id = make_user(["employee"], "Gita Gone")
+    with SessionLocal() as db:
+        db.get(User, old_id).last_login_at = datetime.now(timezone.utc) - timedelta(days=45)
+        db.get(User, hr_id).last_login_at = datetime.now(timezone.utc)
+        emp = db.get(User, gone_id).employee
+        emp.employment_status = EmploymentStatus.exited
+        emp.date_of_exit = date.today() - timedelta(days=3)
+        db.commit()
+    for _ in range(2):
+        client.post("/api/v1/auth/login", json={"employee_id": "YIS0002", "password": "wrong"})
+    client.post("/api/v1/auth/login", json={"employee_id": "NOPE999", "password": "x"})
+    t = auth(login(client, admin)["access_token"])
+    r = client.get("/api/v1/admin/access-review", headers=t).json()
+    names = lambda key: [p["name"] for p in r[key]]  # noqa: E731
+    assert names("leavers_active") == ["Gita Gone"]
+    assert "Omar Old" in names("dormant") and "Hema Rao" not in names("dormant")
+    assert "Nita New" in names("never_signed_in")
+    powers = {p["name"]: p["note"] for p in r["powers"]}
+    assert powers["Admin One"] == "Manages users and roles"
+    assert "Sees pay" in powers["Hema Rao"] and "Omar Old" not in powers
+    assert {x["code"]: x["count"] for x in r["roles"]}["employee"] == 3
+    assert r["failed_by_account"][0]["count"] == 2 and r["failed_unknown_ids"] == 1
+    # Switching the leaver off clears them from the list.
+    client.post(f"/api/v1/users/{gone_id}/deactivate", headers=t)
+    assert client.get("/api/v1/admin/access-review", headers=t).json()["leavers_active"] == []
+    hr = auth(login(client, "YIS0002")["access_token"])
+    assert client.get("/api/v1/admin/access-review", headers=hr).status_code == 403

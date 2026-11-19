@@ -17,7 +17,7 @@ const shortMonth = (m: string) => new Date(`${m.slice(0, 7)}-01T00:00:00`).toLoc
 /** Each section has its own brand tint, so it can be told apart at a glance (16 Nov 2026). */
 const TONES = { indigo: 'bg-brand-tint text-[var(--viz-1)]', orange: 'bg-accent-soft text-accent-ink', teal: 'bg-teal-soft text-teal' } as const
 
-function Head({ icon: Icon, title, sub, to, link, tone = 'indigo' }: {
+export function Head({ icon: Icon, title, sub, to, link, tone = 'indigo' }: {
   icon: LucideIcon; title: string; sub?: string; to?: string; link?: string; tone?: keyof typeof TONES
 }) {
   return (
@@ -36,7 +36,7 @@ function Head({ icon: Icon, title, sub, to, link, tone = 'indigo' }: {
  * A figure tile. Counts that need action (a tone and above zero) get a tint and a coloured edge so the eye goes there;
  * zeros stay quiet (16 Nov 2026).
  */
-function Num({ label, value, tone, small }: { label: string; value: number | string; tone?: 'attention' | 'bad' | 'good'; small?: boolean }) {
+export function Num({ label, value, tone, small }: { label: string; value: number | string; tone?: 'attention' | 'bad' | 'good'; small?: boolean }) {
   const n = typeof value === 'number' ? value : 1
   const zero = value === 0
   const flagged = tone && n > 0

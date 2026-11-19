@@ -7,16 +7,23 @@ import * as tsApi from '@/api/timesheets'
 import { Card } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
 
-/** Home, for the person who approves HR's own requests: what's waiting from HR. */
-export function HrRequestsCard() {
+/** What's waiting from HR for the person who approves HR's own requests. */
+export function useHrRequests() {
   const { can } = useAuth()
   const on = can('approvals.hr_requests')
   const leave = useQuery({ queryKey: ['leave', 'requests', 'pending', '', true], queryFn: () => leaveApi.requests('pending', '', true), enabled: on })
   const ts = useQuery({ queryKey: ['timesheets', 'queue', 'submitted', true], queryFn: () => tsApi.queue('submitted', undefined, true), enabled: on })
   const att = useQuery({ queryKey: ['attendance', 'requests', 'pending', true], queryFn: () => attApi.requests('pending', true), enabled: on })
-  if (!on) return null
   const items = ([['leave', leave.data?.length ?? 0, 'leave request'], ['timesheets', ts.data?.length ?? 0, 'timesheet day'],
     ['attendance', att.data?.length ?? 0, 'attendance request']] as const).filter(([, n]) => n > 0)
+  return { on, items, total: items.reduce((a, [, n]) => a + n, 0) }
+}
+
+/** Home, for an approver of HR's requests who isn't a System Admin (a System Admin sees it as a tile under "Needs your attention"). */
+export function HrRequestsCard() {
+  const { can } = useAuth()
+  const { on, items } = useHrRequests()
+  if (!on || can('users.read')) return null
   return (
     <Card className="p-6">
       <div className="mb-3 flex items-center justify-between">

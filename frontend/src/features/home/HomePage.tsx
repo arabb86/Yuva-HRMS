@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, ClipboardCheck, DoorOpen, Lock, MailWarning, type LucideIcon } from 'lucide-react'
+import { ArrowRight, ClipboardCheck, DoorOpen, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import * as adminApi from '@/api/admin'
 import * as onbApi from '@/api/onboarding'
 import * as offApi from '@/api/offboarding'
 import { Avatar, Card, EmployeeIdBadge, Skeleton, Tag } from '@/components/ui'
@@ -11,12 +10,12 @@ import { Typewriter } from '@/components/ui/motion-typewriter'
 import { NetworkMotif } from '@/components/brand'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NAV_ITEMS, roleNames } from '@/features/shell/nav'
-import { actionLabel, timeAgo, todayLong } from '@/lib/format'
+import { todayLong } from '@/lib/format'
 import { cx } from '@/lib/cx'
-import { eventIcon } from '@/features/admin/auditMeta'
 import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
+import { AdminHome } from '@/features/dashboard/AdminHome'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
 import { HrDashboard } from '@/features/dashboard/HrDashboard'
 import { LatestPayslipCard, NextHolidayCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
@@ -71,15 +70,12 @@ function AttentionRow({ icon: Icon, text, to, count }: { icon: LucideIcon; text:
 export function HomePage() {
   const { me, can } = useAuth()
   const canUsers = can('users.read')
-  const canAudit = can('audit.read')
-  const summary = useQuery({ queryKey: ['summary'], queryFn: adminApi.getSummary, enabled: canUsers })
   // HR's Home is the HR dashboard (decided 11 Nov 2026); it includes onboarding and exits.
   const hasDash = can('dashboard.hr')
   const canOnboard = can('onboarding.manage') && !hasDash
   const onb = useQuery({ queryKey: ['onboarding', 'summary'], queryFn: onbApi.summary, enabled: canOnboard })
   const canOffboard = can('offboarding.manage') && !hasDash
   const off = useQuery({ queryKey: ['exits', 'summary'], queryFn: offApi.summary, enabled: canOffboard })
-  const activity = useQuery({ queryKey: ['audit', 'home'], queryFn: () => adminApi.listAudit({ page_size: 6 }), enabled: canAudit })
   const [typeGreeting] = useState(firstGreeting)
   if (!me) return null
 
@@ -87,15 +83,6 @@ export function HomePage() {
   const coming = NAV_ITEMS
     .filter((i) => i.phase !== undefined && (!i.permission || can(i.permission)))
     .sort((a, b) => (a.phase ?? 0) - (b.phase ?? 0))
-  const s = summary.data
-  const attention = s
-    ? [
-        { icon: MailWarning, count: s.failed_invite_emails, text: s.failed_invite_emails === 1 ? 'invite email failed to send' : 'invite emails failed to send', to: '/admin/users?status=pending' },
-        { icon: Lock, count: s.locked_accounts, text: s.locked_accounts === 1 ? 'account is locked' : 'accounts are locked', to: '/admin/users?status=locked' },
-        { icon: AlertTriangle, count: s.pending_invites, text: s.pending_invites === 1 ? 'person hasn’t signed in yet' : 'people haven’t signed in yet', to: '/admin/users?status=pending' },
-      ].filter((a) => a.count > 0)
-    : []
-
   return (
     <div className="flex flex-col gap-6">
       {/* Greeting and identity: a slim banner in YUVA's colours, echoing the website's hero. */}
@@ -127,6 +114,8 @@ export function HomePage() {
       {/* Everyone's own check-in sits at the top, full width, right under the greeting (13 Nov 2026). */}
       {can('me.attendance') && <TodayCard />}
       {hasDash && <HrDashboard />}
+      {/* The System Admin's Home: access review and sign-ins (18 Nov 2026). */}
+      {canUsers && <AdminHome />}
 
       {hasDash && <h2 className="-mb-2 text-[15px] font-bold">Your own</h2>}
       {/* When nothing is waiting on you, the left column is empty: it hides and the cards on the right spread across. */}
@@ -179,60 +168,6 @@ export function HomePage() {
                 <ul className="mt-4">
                   <AttentionRow icon={DoorOpen} count={off.data!.requested}
                     text={off.data!.requested === 1 ? 'resignation is waiting for you' : 'resignations are waiting for you'} to="/hr/offboarding" />
-                </ul>
-              )}
-            </Card>
-          )}
-
-          {canUsers && (
-            <Card className="p-6">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="text-[17px] font-bold tracking-[-0.01em]">People and access</h2>
-                  <p className="text-[13px] text-ink-3">Sign-ins cover the last 24 hours.</p>
-                </div>
-                <Link to="/admin/users" className="text-[14px] font-semibold text-brand hover:underline">Manage users</Link>
-              </div>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <Stat label="Active users" value={s?.active_users} loading={summary.isPending} />
-                <Stat label="Invites pending" value={s?.pending_invites} loading={summary.isPending} tone="attention" />
-                <Stat label="Sign-ins" value={s?.sign_ins_24h} loading={summary.isPending} />
-                <Stat label="Failed sign-ins" value={s?.failed_sign_ins_24h} loading={summary.isPending} tone="bad" />
-              </div>
-              {attention.length > 0 && (
-                <div className="mt-5">
-                  <h3 className="mb-1 px-3 text-[13.5px] font-semibold text-ink-2">Needs attention</h3>
-                  <ul>{attention.map((a) => <AttentionRow key={a.text} {...a} />)}</ul>
-                </div>
-              )}
-            </Card>
-          )}
-
-          {canAudit && (
-            <Card className="p-6">
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-[17px] font-bold tracking-[-0.01em]">Recent activity</h2>
-                <Link to="/admin/audit" className="text-[14px] font-semibold text-brand hover:underline">Open audit log</Link>
-              </div>
-              {activity.isPending ? (
-                <div className="flex flex-col gap-3 py-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
-              ) : (
-                <ul className="divide-y divide-line">
-                  {activity.data?.items.map((e) => {
-                    const { icon: Icon, tone } = eventIcon(e.action)
-                    return (
-                      <li key={e.id} className="flex items-center gap-3 py-3">
-                        <span className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg', tone)}>
-                          <Icon aria-hidden className="size-4" />
-                        </span>
-                        <p className="min-w-0 flex-1 truncate text-[14.5px]">
-                          <span className="font-semibold">{actionLabel(e.action)}</span>
-                          <span className="text-ink-2"> by {e.actor_name ?? 'the system'}</span>
-                        </p>
-                        <span className="shrink-0 text-[13px] text-ink-3">{timeAgo(e.occurred_at)}</span>
-                      </li>
-                    )
-                  })}
                 </ul>
               )}
             </Card>
