@@ -76,7 +76,6 @@ export function OnboardingListPage() {
                 { value: 'submitted', label: 'Ready for review', count: s?.submitted },
                 { value: 'offer_signed', label: 'Signed offer', count: s?.offer_signed },
                 { value: 'offer_released', label: 'Offer sent', count: s?.offer_released },
-                { value: 'in_progress', label: 'In progress', count: s?.in_progress },
                 { value: 'invited', label: 'Invited', count: s?.invited },
                 { value: 'returned', label: 'Sent back', count: s?.returned },
                 { value: 'overdue', label: 'Past joining date', count: s?.overdue },
