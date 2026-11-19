@@ -1,4 +1,4 @@
-import { api, downloadFile, openFile } from './client'
+import { api, downloadFile } from './client'
 import type { DocumentType, EmergencyContact, EmployeeDocument, OnboardingListItem, OnboardingSummary, OnboardingView } from './types'
 
 /* The new hire */
@@ -24,9 +24,7 @@ export function uploadSignedOffer(file: File) {
 }
 export const downloadMyFile = (docId: string, filename: string) => downloadFile(`/onboarding/me/documents/${docId}/download`, filename)
 export const previewOffer = (id: string, name: string) => downloadFile(`/onboarding/${id}/offer-preview`, `Offer letter - ${name}.pdf`)
-export const downloadEmployeeFile = (empId: string, docId: string, filename: string) =>
-  downloadFile(`/employees/${empId}/documents/${docId}/download`, filename)
-export const openEmployeeFile = (empId: string, docId: string) => openFile(`/employees/${empId}/documents/${docId}/download`)
+export const employeeFilePath = (empId: string, docId: string) => `/employees/${empId}/documents/${docId}/download`
 export const releaseOffer = (id: string) => api<OnboardingView>(`/onboarding/${id}/release-offer`, { method: 'POST' })
 export const returnSignedOffer = (id: string, note: string) =>
   api<OnboardingView>(`/onboarding/${id}/return-signed-offer`, { method: 'POST', body: { note } })

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Download, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
+  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
   Send, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -10,6 +10,7 @@ import * as empApi from '@/api/employees'
 import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentType, EmployeeDocument, OnboardingListItem, OnboardingView } from '@/api/types'
+import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import { Avatar, Banner, Button, Card, Dialog, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { AddEmployeeDrawer } from '@/features/employees/EmployeesPage'
@@ -230,10 +231,9 @@ function Review({ view }: { view: OnboardingView }) {
     onSuccess: async (v) => { await apply(v); setReturningOffer(false); setNote(''); toast('good', `Asked ${e.full_name.split(' ')[0]} to upload it again.`) },
     onError: fail,
   })
-  const offerFile = async (docId: string, name: string) => {
-    try { await onbApi.downloadEmployeeFile(e.id, docId, name) } catch { toast('bad', 'Download failed.') }
-  }
   const letterName = `Offer letter - ${e.full_name}.pdf`
+  const [viewing, setViewing] = useState<ViewedFile | null>(null)
+  const viewDoc = (docId: string, title: string, filename: string) => setViewing({ title, filename, path: onbApi.employeeFilePath(e.id, docId) })
   const resend = useMutation({
     mutationFn: () => onbApi.resendInvite(e.id),
     onSuccess: async (v) => { await apply(v); toast('good', `A new invite is on its way to ${e.personal_email}.`) },
@@ -317,18 +317,11 @@ function Review({ view }: { view: OnboardingView }) {
               {view.status === 'offer_released' && view.note && <p className="mt-1 text-[13.5px] text-ink-2">You asked them to upload it again: “{view.note}”</p>}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => offerFile(view.offer!.letter_id, letterName)}><Download aria-hidden className="size-3.5" /> Offer letter</Button>
+              <Button size="sm" variant="secondary" onClick={() => viewDoc(view.offer!.letter_id, 'Offer letter', letterName)}><Eye aria-hidden className="size-3.5" /> Offer letter</Button>
               {view.offer.signed_id && (
-                <>
-                  <Button size="sm" variant="secondary" aria-label="Download the signed copy" title="Download the signed copy"
-                    onClick={() => offerFile(view.offer!.signed_id!, view.offer!.signed_filename ?? 'Signed offer letter.pdf')}>
-                    <Download aria-hidden className="size-3.5" />
-                  </Button>
-                  {/* Opens in a new tab so HR can read it and check the signature (19 Nov 2026). */}
-                  <Button size="sm" onClick={() => onbApi.openEmployeeFile(e.id, view.offer!.signed_id!).catch(() => toast('bad', 'Couldn’t open the signed copy.'))}>
-                    <Eye aria-hidden className="size-3.5" /> Open signed copy
-                  </Button>
-                </>
+                <Button size="sm" onClick={() => viewDoc(view.offer!.signed_id!, 'Signed offer letter', view.offer!.signed_filename ?? 'Signed offer letter.pdf')}>
+                  <Eye aria-hidden className="size-3.5" /> View signed copy
+                </Button>
               )}
             </div>
           </div>
@@ -382,7 +375,10 @@ function Review({ view }: { view: OnboardingView }) {
             <ul className="flex flex-col gap-3">
               {view.requirements.map((r) => (
                 <div key={r.type.id}>
-                  <DocumentRow req={r} editable={false} onDownload={download} />
+                  <DocumentRow req={r} editable={false} onDownload={download} onView={(id) => {
+                    const d = r.documents.find((x) => x.id === id)
+                    if (d) viewDoc(id, r.type.name, d.original_filename)
+                  }} />
                   {r.documents.filter((d) => d.review_status === 'pending').map((d) => (
                     <div key={d.id} className="-mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border border-t-0 border-line bg-surface-2 px-4 py-2.5">
                       <span className="mr-auto text-[13px] font-medium text-ink-2">Opened it? Verify it or say what’s wrong.</span>
@@ -409,6 +405,7 @@ function Review({ view }: { view: OnboardingView }) {
           </div>
         </form>
       </Dialog>
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
       <Dialog open={releasing} onClose={() => setReleasing(false)} title="Release the offer letter?"
         description={`The letter, with ${e.full_name}’s name and today’s date, is emailed to ${e.personal_email} as a PDF. Their details stay locked, and their account stays temporary until you approve the signed copy.`}>
         <div className="flex flex-col gap-4">

@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Check, CheckCircle2, ChevronLeft, ChevronRight, Download, FileText, IdCard, Landmark, LogOut, MapPin, PartyPopper, Plus,
+  Check, CheckCircle2, ChevronLeft, ChevronRight, Download, Eye, FileText, IdCard, Landmark, LogOut, MapPin, PartyPopper, Plus,
   ShieldAlert, Signature, Trash2, Upload, type LucideIcon,
 } from 'lucide-react'
 
@@ -332,12 +332,14 @@ const REQ_PILL: Record<DocumentRequirement['status'], ReactNode> = {
   rejected: <StatusPill tone="bad">Needs a new file</StatusPill>,
 }
 
-export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, busy }: {
+export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, onView, busy }: {
   req: DocumentRequirement
   editable: boolean
   onUpload?: (file: File) => void
   onRemove?: (docId: string) => void
   onDownload: (docId: string) => void
+  /** HR's review: open the file inside the page (19 Nov 2026). */
+  onView?: (docId: string) => void
   busy?: boolean
 }) {
   const input = useRef<HTMLInputElement>(null)
@@ -375,6 +377,7 @@ export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, bus
             <li key={d.id} className="flex flex-wrap items-center gap-2 text-[13.5px]">
               <span className={cx('min-w-0 flex-1 truncate', d.review_status === 'rejected' && 'text-ink-3 line-through')}>{d.original_filename}</span>
               <span className="text-ink-3">{formatBytes(d.size_bytes)}</span>
+              {onView && <Button variant="ghost" size="sm" onClick={() => onView(d.id)}><Eye aria-hidden className="size-3.5" /> View</Button>}
               <Button variant="ghost" size="sm" onClick={() => onDownload(d.id)} aria-label={`Download ${d.original_filename}`}><Download aria-hidden className="size-3.5" /></Button>
               {editable && onRemove && d.review_status !== 'verified' && (
                 <Button variant="danger-ghost" size="sm" onClick={() => onRemove(d.id)} aria-label={`Remove ${d.original_filename}`}><Trash2 aria-hidden className="size-3.5" /></Button>

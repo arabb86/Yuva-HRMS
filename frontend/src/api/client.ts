@@ -128,22 +128,10 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
 }
 
 /** Download a protected file (the request carries the access token) and save it with its own name. */
-/**
- * Opens a file (e.g. a PDF) in a new browser tab to read, instead of downloading it (19 Nov 2026).
- * The tab is opened straight away, inside the click, so pop-up blockers allow it; the file arrives a moment later.
- */
-export async function openFile(path: string): Promise<void> {
-  const tab = window.open('', '_blank')
-  try {
-    const res = await request(path, {})
-    const url = URL.createObjectURL(await res.blob())
-    if (tab) tab.location.href = url
-    else window.location.assign(url)
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  } catch (e) {
-    tab?.close()
-    throw e
-  }
+/** Fetches a file to show inside the page (the in-page viewer, 19 Nov 2026). */
+export async function fetchFile(path: string): Promise<Blob> {
+  const res = await request(path, {})
+  return res.blob()
 }
 
 export async function downloadFile(path: string, fallbackName: string): Promise<void> {
