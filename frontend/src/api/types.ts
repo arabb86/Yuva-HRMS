@@ -107,7 +107,7 @@ export type AccessReview = {
 
 export type EmploymentType = 'full_time' | 'intern' | 'contract' | 'consultant'
 export type Gender = 'female' | 'male' | 'non_binary' | 'prefer_not_to_say'
-export type DocumentCategory = 'id_proof' | 'address_proof' | 'education' | 'experience' | 'photo' | 'offer_letter' | 'other'
+export type DocumentCategory = 'id_proof' | 'address_proof' | 'education' | 'experience' | 'photo' | 'offer_letter' | 'exit_letter' | 'other'
 export type OrgKind = 'departments' | 'designations' // no work locations: YUVA has one office
 
 export type OrgItem = { id: string; name: string; is_active: boolean; address: string | null; employee_count: number }
@@ -308,13 +308,20 @@ export type ExitCase = {
     can_cancel: boolean
     can_complete: boolean
     can_withdraw: boolean
+    /** The relieving and experience letter (HR only, 19 Nov 2026). Warnings are unticked checklist items. */
+    can_release_letter: boolean
+    letter_blockers: string[]
+    letter_warnings: string[]
   }
+  letter: ExitLetter | null
 }
 
-export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'requested_last_day' | 'last_working_day' | 'days_left'
-  | 'progress_done' | 'progress_total' | 'created_at' | 'employee'>
+export type ExitLetter = { doc_id: string | null; filename: string | null; released_at: string; released_by: string | null; emailed_at: string | null }
 
-export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number }
+export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'requested_last_day' | 'last_working_day' | 'days_left'
+  | 'progress_done' | 'progress_total' | 'created_at' | 'employee'> & { letter_released: boolean }
+
+export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number; letters_to_release: number }
 
 export type ExitTemplateItem = { id: string; title: string; description: string | null; is_active: boolean }
 

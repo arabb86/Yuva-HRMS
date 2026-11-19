@@ -16,9 +16,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import storage
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.models import (
+    DocumentCategory,
     Employee,
+    EmployeeDocument,
     EmploymentStatus,
     ExitCase,
     ExitChecklistItem,
@@ -29,6 +32,7 @@ from app.models import (
 )
 from app.schemas.offboarding import (
     ChecklistItemOut,
+    ExitLetterOut,
     ExitListItem,
     ExitOut,
     ExitStartIn,
@@ -39,10 +43,11 @@ from app.schemas.offboarding import (
     TemplateItemOut,
     TemplateItemPatch,
 )
-from app.services import audit
+from app.services import audit, exit_letter_pdf
 from app.services import employees as emp_service
 from app.services.audit import RequestMeta
 from app.services.auth import revoke_all_refresh_tokens
+from app.services.email import OutgoingEmail, queue_email
 from app.services.onboarding import org_today
 
 OPEN = (ExitStatus.requested, ExitStatus.scheduled)
@@ -144,9 +149,10 @@ def _days_left(case: ExitCase) -> int | None:
 
 
 def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
-    names = _names(db, {case.initiated_by_id, *(i.done_by_id for i in case.items)})
+    names = _names(db, {case.initiated_by_id, case.letter_released_by_id, *(i.done_by_id for i in case.items)})
     today = org_today()
     hr = rel == "hr"
+    blockers = letter_blockers(case, viewer) if hr else []
     return ExitOut(
         id=case.id,
         status=case.status.value,
@@ -180,8 +186,95 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
             can_complete=hr and case.status == ExitStatus.scheduled and case.last_working_day is not None
             and case.last_working_day <= today,
             can_withdraw=rel == "self" and case.status == ExitStatus.requested,
+            can_release_letter=hr and not blockers,
+            letter_blockers=blockers,
+            letter_warnings=[f"{i.title} isn’t ticked." for i in case.items if not i.done_at] if hr else [],
         ),
+        letter=_letter_out(db, case, names) if hr else None,
     )
+
+
+# ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026)
+
+def letter_blockers(case: ExitCase, actor: User) -> list[str]:
+    """What stops HR releasing the letter. Unticked checklist items don't: they're shown as warnings."""
+    out = []
+    if actor.employee_id == case.employee_id:
+        out.append("Someone else in HR releases your own letter.")
+    if case.status not in (ExitStatus.scheduled, ExitStatus.completed) or case.last_working_day is None:
+        out.append("The exit needs an agreed last working day first.")
+    elif case.last_working_day > org_today():
+        out.append(f"You can release it from the last working day, {case.last_working_day:%-d %b %Y}.")
+    if not case.employee.personal_email:
+        out.append("Add a personal email to their profile; the letter is sent there.")
+    return out
+
+
+def _letter_out(db: Session, case: ExitCase, names: dict) -> ExitLetterOut | None:
+    if case.letter_released_at is None:
+        return None
+    doc = db.get(EmployeeDocument, case.letter_doc_id) if case.letter_doc_id else None
+    return ExitLetterOut(doc_id=doc.id if doc else None, filename=doc.original_filename if doc else None,
+                         released_at=case.letter_released_at, released_by=names.get(case.letter_released_by_id),
+                         emailed_at=case.letter_emailed_at)
+
+
+def _letter_filename(emp: Employee) -> str:
+    return f"Relieving and experience letter - {emp.full_name}.pdf"
+
+
+def preview_letter(case: ExitCase) -> tuple[bytes, str]:
+    """The letter as it would go out today. Nothing is saved or sent."""
+    emp = case.employee
+    last_day = case.last_working_day or org_today()
+    pdf = exit_letter_pdf.render(exit_letter_pdf.LetterDetails(
+        name=emp.full_name, employee_code=emp.employee_code, designation=emp.designation.name if emp.designation else None,
+        department=emp.department.name if emp.department else None, joined=emp.date_of_joining, last_day=last_day,
+        issued_on=org_today()))
+    return pdf, _letter_filename(emp)
+
+
+def _send_letter(db: Session, case: ExitCase, pdf: bytes, filename: str) -> OutgoingEmail:
+    emp = case.employee
+    case.letter_emailed_at = _now()
+    return queue_email(db, to=emp.personal_email, template="exit_letter", context={"full_name": emp.full_name},
+                       related_user_id=emp.user.id if emp.user else None, attachments=[(filename, pdf)])
+
+
+def release_letter(db: Session, case: ExitCase, rel: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """HR releases the letter (or reissues it with up-to-date details): saved as a document and emailed."""
+    _require_hr(actor, case, rel)
+    blockers = letter_blockers(case, actor)
+    if blockers:
+        raise conflict("cannot_release_letter", " ".join(blockers))
+    reissue = case.letter_released_at is not None
+    pdf, filename = preview_letter(case)
+    doc = emp_service.upload_document(db, case.employee, data=pdf, filename=filename, category=DocumentCategory.exit_letter,
+                                      title="Relieving and experience letter", actor=actor, meta=meta)
+    case.letter_doc_id = doc.id
+    case.letter_released_at = _now()
+    case.letter_released_by_id = actor.id
+    out = _send_letter(db, case, pdf, filename)
+    audit.record(db, "offboarding.letter.reissued" if reissue else "offboarding.letter.released", actor_id=actor.id, meta=meta,
+                 entity_type="employee", entity_id=case.employee_id,
+                 details={"employee_id": case.employee.employee_code, "unticked": sum(1 for i in case.items if not i.done_at)})
+    db.commit()
+    return out
+
+
+def email_letter_again(db: Session, case: ExitCase, rel: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """Sends the same letter again (it didn't arrive, or they asked for it)."""
+    _require_hr(actor, case, rel)
+    doc = db.get(EmployeeDocument, case.letter_doc_id) if case.letter_doc_id else None
+    if case.letter_released_at is None or doc is None:
+        raise conflict("no_letter", "Release the letter first.")
+    if not case.employee.personal_email:
+        raise conflict("no_personal_email", "Add a personal email to their profile; the letter is sent there.")
+    out = _send_letter(db, case, storage.read(doc.storage_key), doc.original_filename)
+    audit.record(db, "offboarding.letter.emailed", actor_id=actor.id, meta=meta, entity_type="employee",
+                 entity_id=case.employee_id, details={"employee_id": case.employee.employee_code})
+    db.commit()
+    return out
 
 
 def _list_item(case: ExitCase) -> ExitListItem:
@@ -189,7 +282,7 @@ def _list_item(case: ExitCase) -> ExitListItem:
         id=case.id, status=case.status.value, exit_type=case.exit_type, requested_last_day=case.requested_last_day,
         last_working_day=case.last_working_day, days_left=_days_left(case),
         progress_done=sum(1 for i in case.items if i.done_at), progress_total=len(case.items), created_at=case.created_at,
-        employee=emp_service.to_list_item(case.employee),
+        employee=emp_service.to_list_item(case.employee), letter_released=case.letter_released_at is not None,
     )
 
 
@@ -392,7 +485,9 @@ def tick(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID, done: bool, 
 
 def list_exits(db: Session, *, status: str | None, q: str | None) -> list[ExitListItem]:
     stmt = select(ExitCase).join(ExitCase.employee)
-    if status:
+    if status == "letters":
+        stmt = stmt.where(*_LETTER_DUE())
+    elif status:
         stmt = stmt.where(ExitCase.status == ExitStatus(status))
     if q:
         like = f"%{q.strip().lower()}%"
@@ -400,8 +495,15 @@ def list_exits(db: Session, *, status: str | None, q: str | None) -> list[ExitLi
     order = {
         "requested": ExitCase.created_at.asc(),
         "scheduled": ExitCase.last_working_day.asc(),
+        "letters": ExitCase.last_working_day.asc(),
     }.get(status or "", ExitCase.updated_at.desc())
     return [_list_item(c) for c in db.scalars(stmt.order_by(order).limit(200)).unique().all()]
+
+
+def _LETTER_DUE():  # noqa: N802
+    """Exits whose letter can go out but hasn't: last working day reached, no letter released."""
+    return (ExitCase.status.in_((ExitStatus.scheduled, ExitStatus.completed)), ExitCase.last_working_day <= org_today(),
+            ExitCase.letter_released_at.is_(None))
 
 
 def summary(db: Session) -> ExitSummary:
@@ -413,6 +515,7 @@ def summary(db: Session) -> ExitSummary:
         leaving_in_30_days=count(ExitCase.status == ExitStatus.scheduled, ExitCase.last_working_day <= today + timedelta(days=30)),
         completed_last_30_days=count(ExitCase.status == ExitStatus.completed,
                                      ExitCase.completed_at >= datetime.now(timezone.utc) - timedelta(days=30)),
+        letters_to_release=count(*_LETTER_DUE()),
     )
 
 

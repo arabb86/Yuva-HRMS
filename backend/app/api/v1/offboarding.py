@@ -1,6 +1,7 @@
 import uuid
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -23,6 +24,7 @@ from app.schemas.offboarding import (
 )
 from app.services import offboarding as svc
 from app.services.audit import RequestMeta
+from app.services.email import deliver
 
 router = APIRouter(tags=["offboarding"])
 
@@ -58,7 +60,7 @@ def withdraw_resignation(request: Request, user: User = Depends(current_user), d
 
 @router.get("/exits", response_model=list[ExitListItem])
 def exits(
-    status_filter: str | None = Query(default=None, alias="status", pattern="^(requested|scheduled|completed|cancelled)$"),
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(requested|scheduled|completed|cancelled|letters)$"),
     q: str | None = Query(default=None, max_length=100),
     _: User = Depends(require("offboarding.manage")),
     db: Session = Depends(get_db),
@@ -150,4 +152,33 @@ def tick_item(case_id: uuid.UUID, item_id: uuid.UUID, body: TickIn, request: Req
               db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
     svc.tick(db, case, rel, item_id, body.done, body.note, user, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
+# ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026)
+
+@router.get("/exits/{case_id}/letter-preview")
+def preview_letter(case_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The letter as it would go out today, for HR to check first. Nothing is saved or sent."""
+    case, rel = svc.get_visible(db, user, case_id)
+    svc._require_hr(user, case, rel)
+    data, filename = svc.preview_letter(case)
+    return Response(content=data, media_type="application/pdf", headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
+
+
+@router.post("/exits/{case_id}/release-letter", response_model=ExitOut)
+def release_letter(case_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """HR releases (or reissues) the letter: saved and emailed to the leaver's personal email."""
+    case, rel = svc.get_visible(db, user, case_id)
+    background.add_task(deliver, svc.release_letter(db, case, rel, user, RequestMeta.from_request(request)))
+    return _out(db, case, user)
+
+
+@router.post("/exits/{case_id}/email-letter", response_model=ExitOut)
+def email_letter(case_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    background.add_task(deliver, svc.email_letter_again(db, case, rel, user, RequestMeta.from_request(request)))
     return _out(db, case, user)

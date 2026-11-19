@@ -14,7 +14,7 @@ export const tick = (id: string, itemId: string, done: boolean, note?: string | 
   api<ExitCase>(`/exits/${id}/items/${itemId}`, { method: 'PATCH', body: { done, ...(note !== undefined ? { note } : {}) } })
 
 /* HR */
-export type ExitFilter = '' | ExitStatus
+export type ExitFilter = '' | ExitStatus | 'letters'
 export const list = (status: ExitFilter) => api<ExitListItem[]>('/exits', { query: { status } })
 export const summary = () => api<ExitSummary>('/exits/summary')
 export const start = (body: { employee_id: string; exit_type: ExitType; last_working_day: string; notice_given_on: string | null; reason: string | null }) =>
@@ -25,6 +25,11 @@ export const update = (id: string, body: Partial<{ exit_type: ExitType; last_wor
   api<ExitCase>(`/exits/${id}`, { method: 'PATCH', body })
 export const cancel = (id: string, reason: string) => api<ExitCase>(`/exits/${id}/cancel`, { method: 'POST', body: { reason } })
 export const complete = (id: string) => api<ExitCase>(`/exits/${id}/complete`, { method: 'POST' })
+
+/* The relieving and experience letter (19 Nov 2026) */
+export const letterPreviewPath = (id: string) => `/exits/${id}/letter-preview`
+export const releaseLetter = (id: string) => api<ExitCase>(`/exits/${id}/release-letter`, { method: 'POST' })
+export const emailLetter = (id: string) => api<ExitCase>(`/exits/${id}/email-letter`, { method: 'POST' })
 
 /* Checklist template */
 export const listTemplate = () => api<ExitTemplateItem[]>('/exit-checklist')

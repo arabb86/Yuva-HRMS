@@ -176,6 +176,7 @@ class DocumentCategory(str, enum.Enum):
     experience = "experience"
     photo = "photo"
     offer_letter = "offer_letter"
+    exit_letter = "exit_letter"  # the relieving and experience letter (19 Nov 2026)
     other = "other"
 
 
