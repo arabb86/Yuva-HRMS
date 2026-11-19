@@ -104,6 +104,16 @@ def submit_my_onboarding(request: Request, user: User = Depends(current_user_onb
     return svc.view(db, emp, user, rel)
 
 
+@router.post("/onboarding/me/signed-offer", response_model=OnboardingView, status_code=status.HTTP_201_CREATED)
+async def upload_my_signed_offer(request: Request, file: UploadFile = File(...),
+                                 user: User = Depends(current_user_onboarding), db: Session = Depends(get_db)):
+    """The new hire sends back the offer letter, signed (19 Nov 2026)."""
+    emp, rel = _me(db, user)
+    data = await _read_upload(file)
+    svc.upload_signed_offer(db, emp, data=data, filename=file.filename, actor=user, meta=RequestMeta.from_request(request))
+    return svc.view(db, emp, user, rel)
+
+
 # ---------------------------------------------------------------- HR
 
 @router.get("/onboarding", response_model=list[OnboardingListItem])
@@ -183,6 +193,31 @@ def activate_onboarding(employee_id: uuid.UUID, request: Request, background: Ba
     emp, rel = _hr_target(db, actor, employee_id)
     for email in svc.activate(db, emp, actor, RequestMeta.from_request(request)):
         background.add_task(deliver, email)
+    return svc.view(db, emp, actor, rel)
+
+
+@router.get("/onboarding/{employee_id}/offer-preview")
+def preview_offer(employee_id: uuid.UUID, actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """The offer letter as it would go out today, for HR to check before releasing. Nothing is saved or sent."""
+    emp, _ = _hr_target(db, actor, employee_id)
+    data, filename = svc.preview_offer(db, emp)
+    return Response(content=data, media_type="application/pdf", headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
+
+
+@router.post("/onboarding/{employee_id}/release-offer", response_model=OnboardingView)
+def release_offer(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                  actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.release_offer(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/return-signed-offer", response_model=OnboardingView)
+def return_signed_offer(employee_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                        actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.return_signed_offer(db, emp, body.note, actor, RequestMeta.from_request(request)))
     return svc.view(db, emp, actor, rel)
 
 

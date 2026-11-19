@@ -1,6 +1,6 @@
 /** Types mirror the backend schemas (backend/app/schemas). Keep them in sync. */
 
-export type OnboardingStatus = 'invited' | 'in_progress' | 'submitted' | 'returned' | 'active'
+export type OnboardingStatus = 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'active'
 
 export type TokenOut = {
   access_token: string
@@ -220,7 +220,21 @@ export type OnboardingView = {
   submit_blockers: string[]
   can_activate: boolean
   activate_blockers: string[]
+  /** Never completed onboarding: gets the offer letter round before going active (19 Nov 2026). */
+  new_hire: boolean
+  offer: OfferInfo | null
+  can_release_offer: boolean
+  release_blockers: string[]
+  can_upload_signed: boolean
   employee: EmployeeDetail
+}
+
+export type OfferInfo = {
+  letter_id: string
+  released_at: string | null
+  signed_id: string | null
+  signed_at: string | null
+  signed_filename: string | null
 }
 
 export type OnboardingListItem = EmployeeListItem & {
@@ -233,7 +247,7 @@ export type OnboardingListItem = EmployeeListItem & {
   overdue: boolean
 }
 
-export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; returned: number; overdue: number }
+export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; offer_released: number; offer_signed: number; returned: number; overdue: number }
 
 /* ---------------- Offboarding ---------------- */
 
@@ -565,7 +579,7 @@ export type HrDashboard = {
   people: { active: number; left: number; joined_last_30_days: number; by_department: Count[]; by_type: Count[]; trend: MonthPeople[] } | null
   attendance: { date: string; expected: number; checked_in: number; not_checked_in: number; late: number; on_leave: number; remote: number } | null
   waiting: { leave: number | null; timesheets: number | null; attendance: number | null; onboarding: number | null; resignations: number | null }
-  onboarding: { invited: number; in_progress: number; submitted: number; returned: number; overdue: number } | null
+  onboarding: OnboardingSummary | null
   exits: { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number } | null
   training: { open: number; overdue: number; completed_last_30_days: number } | null
   payroll: {

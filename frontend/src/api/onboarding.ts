@@ -16,8 +16,22 @@ export const removeMine = (docId: string) => api<OnboardingView>(`/onboarding/me
 export const downloadMine = (doc: EmployeeDocument) => downloadFile(`/onboarding/me/documents/${doc.id}/download`, doc.original_filename)
 export const submitMine = () => api<OnboardingView>('/onboarding/me/submit', { method: 'POST' })
 
+/* The offer letter round (19 Nov 2026) */
+export function uploadSignedOffer(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return api<OnboardingView>('/onboarding/me/signed-offer', { method: 'POST', body: form })
+}
+export const downloadMyFile = (docId: string, filename: string) => downloadFile(`/onboarding/me/documents/${docId}/download`, filename)
+export const previewOffer = (id: string, name: string) => downloadFile(`/onboarding/${id}/offer-preview`, `Offer letter - ${name}.pdf`)
+export const downloadEmployeeFile = (empId: string, docId: string, filename: string) =>
+  downloadFile(`/employees/${empId}/documents/${docId}/download`, filename)
+export const releaseOffer = (id: string) => api<OnboardingView>(`/onboarding/${id}/release-offer`, { method: 'POST' })
+export const returnSignedOffer = (id: string, note: string) =>
+  api<OnboardingView>(`/onboarding/${id}/return-signed-offer`, { method: 'POST', body: { note } })
+
 /* HR */
-export type OnboardingFilter = '' | 'invited' | 'in_progress' | 'submitted' | 'returned' | 'overdue'
+export type OnboardingFilter = '' | 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'overdue'
 export const list = (status: OnboardingFilter, q?: string) => api<OnboardingListItem[]>('/onboarding', { query: { status, q } })
 export const summary = () => api<OnboardingSummary>('/onboarding/summary')
 export const get = (id: string) => api<OnboardingView>(`/onboarding/${id}`)

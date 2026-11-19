@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
-  UserPlus, X,
+  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Download, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
+  Send, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -71,6 +71,8 @@ export function OnboardingListPage() {
               onChange={(v) => set('status', v === 'submitted' ? '' : v || 'all')}
               options={[
                 { value: 'submitted', label: 'Ready for review', count: s?.submitted },
+                { value: 'offer_signed', label: 'Signed offer', count: s?.offer_signed },
+                { value: 'offer_released', label: 'Offer sent', count: s?.offer_released },
                 { value: 'in_progress', label: 'In progress', count: s?.in_progress },
                 { value: 'invited', label: 'Invited', count: s?.invited },
                 { value: 'returned', label: 'Sent back', count: s?.returned },
@@ -214,6 +216,22 @@ function Review({ view }: { view: OnboardingView }) {
     onSuccess: async (v) => { await apply(v); toast('good', `${e.full_name} is now fully active. They’ve been emailed.`) },
     onError: fail,
   })
+  const [releasing, setReleasing] = useState(false)
+  const [returningOffer, setReturningOffer] = useState(false)
+  const release = useMutation({
+    mutationFn: () => onbApi.releaseOffer(e.id),
+    onSuccess: async (v) => { await apply(v); setReleasing(false); toast('good', `Offer letter emailed to ${e.full_name.split(' ')[0]}.`) },
+    onError: fail,
+  })
+  const returnOffer = useMutation({
+    mutationFn: () => onbApi.returnSignedOffer(e.id, note.trim()),
+    onSuccess: async (v) => { await apply(v); setReturningOffer(false); setNote(''); toast('good', `Asked ${e.full_name.split(' ')[0]} to upload it again.`) },
+    onError: fail,
+  })
+  const offerFile = async (docId: string, name: string) => {
+    try { await onbApi.downloadEmployeeFile(e.id, docId, name) } catch { toast('bad', 'Download failed.') }
+  }
+  const letterName = `Offer letter - ${e.full_name}.pdf`
   const resend = useMutation({
     mutationFn: () => onbApi.resendInvite(e.id),
     onSuccess: async (v) => { await apply(v); toast('good', `A new invite is on its way to ${e.personal_email}.`) },
@@ -253,15 +271,58 @@ function Review({ view }: { view: OnboardingView }) {
           <div className="flex flex-wrap gap-2">
             {view.status === 'invited' && <Button variant="secondary" busy={resend.isPending} onClick={() => resend.mutate()}><Mail aria-hidden className="size-4" /> Send a new invite</Button>}
             {view.status === 'submitted' && <Button variant="secondary" onClick={() => setSendingBack(true)}><RotateCcw aria-hidden className="size-4" /> Send back</Button>}
-            {view.status === 'submitted' && (
+            {view.status === 'submitted' && !view.new_hire && (
               <Button busy={activate.isPending} disabled={!view.can_activate} onClick={() => activate.mutate()}>
                 <CheckCircle2 aria-hidden className="size-4" /> Verify and activate
               </Button>
             )}
+            {/* New hires: an offer letter before the account is active (19 Nov 2026). */}
+            {view.status === 'submitted' && view.new_hire && (
+              <>
+                <Button variant="secondary" onClick={() => onbApi.previewOffer(e.id, e.full_name).catch(() => toast('bad', 'Couldn’t open the letter.'))}>
+                  <FileText aria-hidden className="size-4" /> Preview offer letter
+                </Button>
+                <Button disabled={!view.can_release_offer} onClick={() => setReleasing(true)}><Send aria-hidden className="size-4" /> Release offer letter</Button>
+              </>
+            )}
+            {view.status === 'offer_signed' && (
+              <>
+                <Button variant="secondary" onClick={() => { setNote(''); setReturningOffer(true) }}><RotateCcw aria-hidden className="size-4" /> Ask to upload again</Button>
+                <Button busy={activate.isPending} disabled={!view.can_activate} onClick={() => activate.mutate()}>
+                  <CheckCircle2 aria-hidden className="size-4" /> Approve and activate
+                </Button>
+              </>
+            )}
           </div>
         </div>
-        {view.status === 'submitted' && view.activate_blockers.length > 0 && (
+        {view.status === 'submitted' && !view.new_hire && view.activate_blockers.length > 0 && (
           <div className="mt-5"><Banner kind="attention" title="Before you can activate">{view.activate_blockers.join(' ')}</Banner></div>
+        )}
+        {view.status === 'submitted' && view.new_hire && view.release_blockers.length > 0 && (
+          <div className="mt-5"><Banner kind="attention" title="Before you can release the offer letter">{view.release_blockers.join(' ')}</Banner></div>
+        )}
+        {view.offer && (view.status === 'offer_released' || view.status === 'offer_signed') && (
+          <div className="mt-5 flex flex-col gap-3 rounded-xl border border-line bg-surface-2 p-4 sm:flex-row sm:items-center">
+            <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><FileSignature aria-hidden className="size-5" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">
+                {view.status === 'offer_signed' ? 'Signed offer letter received. Open it, then approve it or ask for it again.' : `Waiting for ${e.full_name.split(' ')[0]} to sign and upload the offer letter.`}
+              </p>
+              <p className="text-[13.5px] text-ink-3">
+                Offer letter sent {view.offer.released_at ? timeAgo(view.offer.released_at) : ''} to {e.personal_email}
+                {view.offer.signed_at ? `. Signed copy uploaded ${timeAgo(view.offer.signed_at)}.` : '.'}
+              </p>
+              {view.status === 'offer_released' && view.note && <p className="mt-1 text-[13.5px] text-ink-2">You asked them to upload it again: “{view.note}”</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => offerFile(view.offer!.letter_id, letterName)}><Download aria-hidden className="size-3.5" /> Offer letter</Button>
+              {view.offer.signed_id && (
+                <Button size="sm" onClick={() => offerFile(view.offer!.signed_id!, view.offer!.signed_filename ?? 'Signed offer letter.pdf')}>
+                  <Download aria-hidden className="size-3.5" /> Signed copy
+                </Button>
+              )}
+            </div>
+          </div>
         )}
         {view.status === 'returned' && view.note && (
           <div className="mt-5"><Banner kind="info" title="Sent back with this note">{view.note}</Banner></div>
@@ -336,6 +397,27 @@ function Review({ view }: { view: OnboardingView }) {
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setSendingBack(false)}>Cancel</Button>
             <Button type="submit" busy={sendBack.isPending} disabled={note.trim().length < 3}>Send back</Button>
+          </div>
+        </form>
+      </Dialog>
+      <Dialog open={releasing} onClose={() => setReleasing(false)} title="Release the offer letter?"
+        description={`The letter, with ${e.full_name}’s name and today’s date, is emailed to ${e.personal_email} as a PDF. Their details stay locked, and their account stays temporary until you approve the signed copy.`}>
+        <div className="flex flex-col gap-4">
+          <button type="button" className="self-start text-[14px] font-semibold text-brand hover:underline"
+            onClick={() => onbApi.previewOffer(e.id, e.full_name).catch(() => toast('bad', 'Couldn’t open the letter.'))}>Preview the letter first</button>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setReleasing(false)}>Cancel</Button>
+            <Button busy={release.isPending} onClick={() => release.mutate()}><Send aria-hidden className="size-4" /> Release and email</Button>
+          </div>
+        </div>
+      </Dialog>
+      <Dialog open={returningOffer} onClose={() => setReturningOffer(false)} title="Ask them to upload the signed letter again?"
+        description={`${e.full_name} gets an email with your note and uploads the signed copy again.`}>
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (note.trim().length >= 3) returnOffer.mutate() }}>
+          <TextField label="What’s wrong with it" value={note} onChange={(ev) => setNote(ev.target.value)} autoFocus placeholder="e.g. The letter isn’t signed." />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setReturningOffer(false)}>Cancel</Button>
+            <Button type="submit" busy={returnOffer.isPending} disabled={note.trim().length < 3}>Send</Button>
           </div>
         </form>
       </Dialog>

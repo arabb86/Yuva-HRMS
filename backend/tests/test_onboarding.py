@@ -102,12 +102,46 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     listed = client.get("/api/v1/onboarding", headers=h, params={"status": "submitted"}).json()
     assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] == 1
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["submitted"] == 1
-    no = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
     assert no.status_code == 400 and "Review 1 uploaded document" in no.json()["details"]["onboarding"]
 
     doc_id = pan_req["documents"][0]["id"]
     ok = client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h, json={"status": "verified"})
-    assert ok.json()["can_activate"] is True
+    # A new hire isn't activated straight away: HR releases the offer letter first (19 Nov 2026).
+    assert ok.json()["can_release_offer"] is True and ok.json()["can_activate"] is False and ok.json()["new_hire"] is True
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
+    preview = client.get(f"/api/v1/onboarding/{emp['id']}/offer-preview", headers=h)
+    assert preview.status_code == 200 and preview.content.startswith(b"%PDF")
+
+    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    assert rel.status_code == 200 and rel.json()["status"] == "offer_released" and rel.json()["offer"]["letter_id"]
+    mail = next(m for m in reversed(email_service.OUTBOX) if m["Subject"].startswith("Your offer letter"))
+    assert mail["To"] == "neha@example.com"
+    att = [p for p in mail.iter_attachments() if p.get_content_type() == "application/pdf"]
+    assert att and att[0].get_filename() == "Offer letter - Neha Joshi.pdf" and att[0].get_content().startswith(b"%PDF")
+
+    # Still temporary and locked: onboarding page only, no changes.
+    v = client.get("/api/v1/onboarding/me", headers=eh).json()
+    assert v["status"] == "offer_released" and v["editable"] is False and v["can_upload_signed"] is True
+    assert client.patch("/api/v1/onboarding/me", headers=eh, json={"city": "Mysuru"}).status_code == 409
+    assert client.get("/api/v1/me/profile", headers=eh).status_code == 403
+    letter = client.get(f"/api/v1/onboarding/me/documents/{v['offer']['letter_id']}/download", headers=eh)
+    assert letter.status_code == 200 and letter.content.startswith(b"%PDF")
+
+    png = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("s.png", b"\x89PNG\r\n\x1a\n0000", "image/png")})
+    assert png.status_code == 400
+    up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
+    assert up.status_code == 201 and up.json()["status"] == "offer_signed" and up.json()["can_upload_signed"] is False
+    assert client.get("/api/v1/onboarding/summary", headers=h).json()["offer_signed"] == 1
+
+    # HR sends the signed copy back once (say it wasn't signed), the new hire uploads again.
+    back = client.post(f"/api/v1/onboarding/{emp['id']}/return-signed-offer", headers=h, json={"note": "The signature is missing."})
+    assert back.status_code == 200 and back.json()["status"] == "offer_released" and back.json()["note"] == "The signature is missing."
+    assert any(m["Subject"] == "Please upload your signed offer letter again" for m in email_service.OUTBOX)
+    up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed2.pdf", PDF, "application/pdf")})
+    assert up.status_code == 201 and up.json()["offer"]["signed_filename"] == "signed2.pdf"
+
+    assert client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()["can_activate"] is True
     done = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
     assert done.status_code == 200 and done.json()["status"] == "active"
     assert any(m["Subject"].startswith("Welcome to") and m["To"] == "neha@example.com" for m in email_service.OUTBOX)
@@ -117,7 +151,8 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     assert client.get("/api/v1/me/profile", headers=eh).status_code == 200
     assert client.patch("/api/v1/onboarding/me", headers=eh, json={"city": "Mysuru"}).status_code == 409
     hist = client.get(f"/api/v1/employees/{emp['id']}/history", headers=h).json()["items"]
-    assert {"onboarding.submitted", "onboarding.document.verified", "onboarding.completed"} <= {i["action"] for i in hist}
+    assert {"onboarding.submitted", "onboarding.document.verified", "onboarding.offer.released", "onboarding.offer.signed",
+            "onboarding.offer.returned", "onboarding.completed"} <= {i["action"] for i in hist}
 
 
 def test_hr_returns_with_note_and_rejected_documents_must_be_replaced(client):

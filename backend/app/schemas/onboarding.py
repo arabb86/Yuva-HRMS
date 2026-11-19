@@ -132,6 +132,16 @@ class DocumentRequirement(BaseModel):
     documents: list[DocumentOut]
 
 
+class OfferOut(BaseModel):
+    """The offer letter round (19 Nov 2026). Both files are employee documents; download them by id."""
+
+    letter_id: uuid.UUID
+    released_at: datetime | None
+    signed_id: uuid.UUID | None
+    signed_at: datetime | None
+    signed_filename: str | None
+
+
 class OnboardingView(BaseModel):
     status: str
     editable: bool
@@ -149,6 +159,11 @@ class OnboardingView(BaseModel):
     submit_blockers: list[str]
     can_activate: bool
     activate_blockers: list[str]
+    new_hire: bool
+    offer: OfferOut | None
+    can_release_offer: bool
+    release_blockers: list[str]
+    can_upload_signed: bool
     employee: EmployeeDetail
 
 
@@ -166,5 +181,7 @@ class OnboardingSummary(BaseModel):
     invited: int
     in_progress: int
     submitted: int
+    offer_released: int
+    offer_signed: int
     returned: int
     overdue: int

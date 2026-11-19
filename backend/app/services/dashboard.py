@@ -140,7 +140,7 @@ def hr(db: Session, viewer: User) -> HrDashboard:
     onb = onb_service.summary(db) if "onboarding.manage" in perms else None
     exits = off_service.summary(db) if "offboarding.manage" in perms else None
     if onb is not None:
-        waiting.onboarding = onb.submitted
+        waiting.onboarding = onb.submitted + onb.offer_signed  # details to review, and signed offer letters to approve
     if exits is not None:
         waiting.resignations = exits.requested
     return HrDashboard(

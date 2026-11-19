@@ -229,7 +229,7 @@ def test_new_joiners_get_training_on_activation(client):
     _, _, uid = make_user(["employee"], "Nina Paul", "nina@example.com")
     with SessionLocal() as db:
         emp = db.get(User, uid).employee
-        emp.onboarding_status = OnboardingStatus.submitted
+        emp.onboarding_status = OnboardingStatus.offer_signed  # a new hire: HR approves the signed offer letter (19 Nov 2026)
         eid = str(emp.id)
         db.commit()
     email_service.OUTBOX.clear()

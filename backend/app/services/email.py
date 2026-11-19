@@ -137,6 +137,17 @@ ONBOARDING_EMAILS = {
         ["HR has asked you to complete or update your onboarding details.", *( [f"HR’s note: {c['note']}"] if c.get("note") else []),
          "Sign in with your Employee ID to finish it. Until you do, only the onboarding screens are available."],
     ),
+    "offer_released": lambda c, s: (
+        f"Your offer letter from {s.organization_name}",
+        ["HR has verified your details and documents. Your offer letter is attached to this email.",
+         "If you accept the offer, sign the letter digitally, then sign in and upload the signed copy on your onboarding page.",
+         "Your account becomes fully active once HR has approved your signed copy."],
+    ),
+    "offer_signed_returned": lambda c, s: (
+        "Please upload your signed offer letter again",
+        ["HR couldn’t accept the signed offer letter you uploaded.", f"HR’s note: {c['note']}",
+         "Sign in and upload the signed copy again. The offer letter is on your onboarding page."],
+    ),
     "onboarding_completed": lambda c, s: (
         f"Welcome to {s.organization_name}",
         ["HR has verified your onboarding. Your account is now fully active.",
@@ -189,8 +200,10 @@ TRAINING_EMAILS = {
 
 
 def queue_email(
-    db: Session, *, to: str, template: str, context: dict, related_user_id: uuid.UUID | None = None
+    db: Session, *, to: str, template: str, context: dict, related_user_id: uuid.UUID | None = None,
+    attachments: list[tuple[str, bytes]] | None = None,
 ) -> OutgoingEmail:
+    """`attachments`: (filename, PDF bytes) pairs, e.g. the offer letter (19 Nov 2026)."""
     s = get_settings()
     subject, text, html = _render(template, context)
     entry = EmailLog(
@@ -204,6 +217,8 @@ def queue_email(
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
     msg.get_payload()[1].add_related(LOGO_PNG, maintype="image", subtype="png", cid=f"<{LOGO_CID}>", filename="yuva.png")
+    for filename, data in attachments or []:
+        msg.add_attachment(data, maintype="application", subtype="pdf", filename=filename)
     return OutgoingEmail(log_id=entry.id, message=msg)
 
 
