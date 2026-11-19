@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Download, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
+  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Download, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
   Send, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -319,9 +319,16 @@ function Review({ view }: { view: OnboardingView }) {
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={() => offerFile(view.offer!.letter_id, letterName)}><Download aria-hidden className="size-3.5" /> Offer letter</Button>
               {view.offer.signed_id && (
-                <Button size="sm" onClick={() => offerFile(view.offer!.signed_id!, view.offer!.signed_filename ?? 'Signed offer letter.pdf')}>
-                  <Download aria-hidden className="size-3.5" /> Signed copy
-                </Button>
+                <>
+                  <Button size="sm" variant="secondary" aria-label="Download the signed copy" title="Download the signed copy"
+                    onClick={() => offerFile(view.offer!.signed_id!, view.offer!.signed_filename ?? 'Signed offer letter.pdf')}>
+                    <Download aria-hidden className="size-3.5" />
+                  </Button>
+                  {/* Opens in a new tab so HR can read it and check the signature (19 Nov 2026). */}
+                  <Button size="sm" onClick={() => onbApi.openEmployeeFile(e.id, view.offer!.signed_id!).catch(() => toast('bad', 'Couldn’t open the signed copy.'))}>
+                    <Eye aria-hidden className="size-3.5" /> Open signed copy
+                  </Button>
+                </>
               )}
             </div>
           </div>

@@ -20,6 +20,7 @@ export const DOCUMENT_CATEGORIES: Record<DocumentCategory, string> = {
   education: 'Education',
   experience: 'Experience',
   photo: 'Photo',
+  offer_letter: 'Offer letter',
   other: 'Other',
 }
 

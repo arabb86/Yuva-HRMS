@@ -91,7 +91,7 @@ export type AdminSummary = {
 
 export type EmploymentType = 'full_time' | 'intern' | 'contract' | 'consultant'
 export type Gender = 'female' | 'male' | 'non_binary' | 'prefer_not_to_say'
-export type DocumentCategory = 'id_proof' | 'address_proof' | 'education' | 'experience' | 'photo' | 'other'
+export type DocumentCategory = 'id_proof' | 'address_proof' | 'education' | 'experience' | 'photo' | 'offer_letter' | 'other'
 export type OrgKind = 'departments' | 'designations' // no work locations: YUVA has one office
 
 export type OrgItem = { id: string; name: string; is_active: boolean; address: string | null; employee_count: number }
