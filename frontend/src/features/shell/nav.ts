@@ -55,6 +55,15 @@ export const MODULES: NavModule[] = [
     ],
   },
   {
+    id: 'team', label: 'Team', icon: Users, items: [
+      { to: '/team', label: 'My team', icon: Users, permission: 'team.read' },
+      { to: '/team/approvals', label: 'Approvals', icon: Inbox, permission: 'team.approve' },
+      { to: '/team/attendance', label: 'Attendance', icon: Clock, permission: 'team.read' },
+      { to: '/team/leave', label: 'Leave', icon: CalendarDays, permission: 'team.read' },
+      { to: '/team/timesheets', label: 'Timesheets', icon: ClipboardList, permission: 'team.read' },
+    ],
+  },
+  {
     id: 'onboarding', label: 'Onboarding', icon: UserPlus, items: [
       { to: '/hr/onboarding', label: 'New joiners', icon: UserPlus, permission: 'onboarding.manage' },
       { to: '/hr/onboarding?view=settings', label: 'Settings', icon: Settings2, permission: 'onboarding.manage' },
@@ -191,10 +200,11 @@ export function activeItem(modules: NavModule[], pathname: string, search: strin
 export const ROLE_LABELS: Record<string, string> = {
   super_admin: 'System Admin',
   hr_admin: 'HR Admin',
+  manager: 'Manager',
   employee: 'Employee',
 }
 
-const ROLE_ORDER = ['super_admin', 'hr_admin', 'employee']
+const ROLE_ORDER = ['super_admin', 'hr_admin', 'manager', 'employee']
 
 /** Role names, most senior first, e.g. ["HR Admin", "Employee"]. */
 export function roleNames(roles: string[]): string[] {

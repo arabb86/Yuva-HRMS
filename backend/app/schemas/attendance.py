@@ -160,6 +160,10 @@ class RequestOut(BaseModel):
     reviewed_by: str | None
     reviewed_at: datetime | None
     review_note: str | None
+    manager_id: uuid.UUID | None = None
+    manager_name: str | None = None
+    manager_action_at: datetime | None = None
+    manager_note: str | None = None
     employee: EmployeeListItem
     can_review: bool
     can_cancel: bool

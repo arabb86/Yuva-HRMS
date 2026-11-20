@@ -10,6 +10,7 @@ import type {
   OrgItem,
   OrgKind,
   Page,
+  PersonRef,
 } from './types'
 
 /* Organisation lists */
@@ -27,12 +28,14 @@ export type EmployeeQuery = {
   designation_id?: string
   location_id?: string
   employment_type?: string
+  manager_id?: string
   status?: 'active' | 'exited' | 'all'
   sort?: 'id' | 'name' | 'joining'
   page?: number
   page_size?: number
 }
 export const listEmployees = (query: EmployeeQuery) => api<Page<EmployeeListItem>>('/employees', { query })
+export const listManagers = () => api<PersonRef[]>('/employees/managers')
 
 export type EmployeeCreate = {
   full_name: string

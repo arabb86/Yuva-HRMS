@@ -64,7 +64,7 @@ from app.services.staff import staff
 ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
 ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
 
-EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "shift_id"}
+EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "shift_id", "reporting_manager_id"}
 SELF_FIELDS = {"mobile", "address_line1", "address_line2", "city", "state", "postal_code", "country"}
 
 FIELD_LABELS = {
@@ -87,6 +87,7 @@ FIELD_LABELS = {
     "designation_id": "Designation",
     "location_id": "Work location",
     "shift_id": "Shift",
+    "reporting_manager_id": "Reporting manager",
     "emergency_contacts": "Emergency contacts",
     "bank_account_number": "Bank account number",
     "bank_ifsc": "IFSC",
@@ -172,6 +173,8 @@ def relation(viewer: User, emp: Employee) -> str | None:
         return "hr"
     if viewer.employee_id == emp.id and "me.profile" in perms:
         return "self"
+    if "team.read" in perms and emp.reporting_manager_id == viewer.employee_id:
+        return "manager"
     return None
 
 
@@ -194,11 +197,11 @@ def viewer_caps(viewer: User, emp: Employee, rel: str) -> Viewer:
         can_edit_personal=hr_write,
         can_edit_contact=hr_write or is_self,
         can_edit_emergency=hr_write or is_self,
-        can_reveal_pan=rel == "hr" or is_self,
-        can_view_documents=rel == "hr" or is_self,
+        can_reveal_pan=rel in ("hr", "self"),
+        can_view_documents=rel in ("hr", "self"),
         can_manage_documents=hr_write,
         can_view_history=rel == "hr",
-        can_reveal_bank=rel == "hr" or is_self,
+        can_reveal_bank=rel in ("hr", "self"),
         can_manage_onboarding=rel == "hr" and "onboarding.manage" in perms and not is_self,
     )
 
@@ -231,6 +234,7 @@ def to_list_item(emp: Employee) -> EmployeeListItem:
         date_of_joining=emp.date_of_joining,
         employment_status=emp.employment_status,
         date_of_exit=emp.date_of_exit,
+        reporting_manager=_person(emp.reporting_manager),
     )
 
 
@@ -264,6 +268,7 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
 def list_employees(
     db: Session, *, q: str | None, department_id, designation_id, location_id,
     employment_type, status: str | None, page: int, page_size: int, sort: str,
+    manager_id: uuid.UUID | None = None,
 ) -> tuple[list[Employee], int]:
     stmt = select(Employee).where(staff())
     if q:
@@ -272,7 +277,8 @@ def list_employees(
                               func.lower(Employee.personal_email).like(like), func.lower(Employee.work_email).like(like)))
     for col, val in ((Employee.department_id, department_id), (Employee.designation_id, designation_id),
                      (Employee.location_id, location_id),
-                     (Employee.employment_type, employment_type)):
+                     (Employee.employment_type, employment_type),
+                     (Employee.reporting_manager_id, manager_id)):
         if val:
             stmt = stmt.where(col == val)
     if status in ("active", "exited"):
@@ -285,6 +291,18 @@ def list_employees(
     }.get(sort, Employee.employee_code)
     rows = db.scalars(stmt.order_by(order, Employee.employee_code).offset((page - 1) * page_size).limit(page_size)).unique().all()
     return list(rows), total
+
+
+def list_managers(db: Session) -> list[Employee]:
+    """Active employees who have the Manager role."""
+    from app.models import Role
+    return list(db.scalars(
+        select(Employee).join(Employee.user).where(
+            staff(),
+            User.is_active.is_(True),
+            User.roles.any(Role.code == "manager"),
+        ).order_by(Employee.full_name)
+    ).unique().all())
 
 
 # ---------------------------------------------------------------- validation
@@ -317,6 +335,9 @@ def _display(db: Session, field: str, value) -> str | None:
     if field == "location_id":
         item = db.get(Location, value)
         return item.name if item else str(value)
+    if field == "reporting_manager_id":
+        mgr = db.get(Employee, value)
+        return f"{mgr.full_name} ({mgr.employee_code})" if mgr else str(value)
     if field == "shift_id":
         from app.models import Shift
 
@@ -337,6 +358,11 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     _active_org(db, Department, data.department_id, "department_id")
     _active_org(db, Designation, data.designation_id, "designation_id")
     _active_org(db, Location, data.location_id, "location_id")
+    if data.reporting_manager_id:
+        from app.models import Role
+        mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == data.reporting_manager_id, Role.code == "manager"))
+        if mgr_user is None:
+            raise bad_request("invalid_manager", "Only people with the Manager role can be someone's manager.", {"reporting_manager_id": "Must have Manager role."})
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
@@ -344,6 +370,7 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
         "department_id": data.department_id,
         "designation_id": data.designation_id,
         "location_id": data.location_id,
+        "reporting_manager_id": data.reporting_manager_id,
         "onboarding_status": OnboardingStatus.active if data.skip_onboarding else OnboardingStatus.invited,
     }
     if data.skip_onboarding:
@@ -401,6 +428,15 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         _active_org(db, Designation, values["designation_id"], "designation_id")
     if "location_id" in values:
         _active_org(db, Location, values["location_id"], "location_id")
+    if "reporting_manager_id" in values:
+        mgr_id = values["reporting_manager_id"]
+        if mgr_id is not None:
+            if mgr_id == emp.id:
+                raise bad_request("invalid_manager", "An employee cannot be their own manager.", {"reporting_manager_id": "Cannot be own manager."})
+            from app.models import Role
+            mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == mgr_id, Role.code == "manager"))
+            if mgr_user is None:
+                raise bad_request("invalid_manager", "Only people with the Manager role can be someone's manager.", {"reporting_manager_id": "Must have Manager role."})
     if values.get("shift_id"):
         from app.models import Shift
 

@@ -59,12 +59,19 @@ for _kind in svc.ORG_MODELS:
 # ---------------------------------------------------------------- directory
 
 def _list(db: Session, q, department_id, designation_id, location_id, employment_type,
-          status_filter, page, page_size, sort) -> Page[EmployeeListItem]:
+          status_filter, page, page_size, sort, manager_id=None) -> Page[EmployeeListItem]:
     rows, total = svc.list_employees(
         db, q=q, department_id=department_id, designation_id=designation_id, location_id=location_id,
         employment_type=employment_type, status=status_filter, page=page, page_size=page_size, sort=sort,
+        manager_id=manager_id,
     )
     return Page(items=[svc.to_list_item(e) for e in rows], total=total, page=page, page_size=page_size)
+
+
+@router.get("/employees/managers", response_model=list[EmployeeListItem])
+def list_managers(_: User = Depends(require_any("employees.read", "employees.write")), db: Session = Depends(get_db)):
+    """List all active employees who hold the Manager role."""
+    return [svc.to_list_item(e) for e in svc.list_managers(db)]
 
 
 @router.get("/employees", response_model=Page[EmployeeListItem])
@@ -73,6 +80,7 @@ def list_employees(
     department_id: uuid.UUID | None = None,
     designation_id: uuid.UUID | None = None,
     location_id: uuid.UUID | None = None,
+    manager_id: uuid.UUID | None = None,
     employment_type: EmploymentType | None = None,
     status_filter: str | None = Query(default="active", alias="status", pattern="^(active|exited|all)$"),
     page: int = Query(default=1, ge=1),
@@ -82,7 +90,7 @@ def list_employees(
     db: Session = Depends(get_db),
 ):
     return _list(db, q, department_id, designation_id, location_id, employment_type,
-                 status_filter, page, page_size, sort)
+                 status_filter, page, page_size, sort, manager_id=manager_id)
 
 
 @router.post("/employees", response_model=EmployeeDetail, status_code=status.HTTP_201_CREATED)

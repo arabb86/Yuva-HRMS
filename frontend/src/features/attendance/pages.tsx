@@ -82,6 +82,7 @@ function MyRequests({ items }: { items: AttendanceRequest[] }) {
             </p>
             <p className="tabular text-[13.5px] text-ink-2">{requestWhen(r)}</p>
             <p className="text-[12.5px] text-ink-3">
+              {r.manager_name && `Approved by manager ${r.manager_name}${r.manager_note ? `: “${r.manager_note}”` : ''} · `}
               {r.reviewed_by ? `${REQ_STATUS[r.status].label} by ${r.reviewed_by}${r.review_note ? `: ${r.review_note}` : ''}` : `Sent ${timeAgo(r.created_at)}`}
             </p>
           </div>

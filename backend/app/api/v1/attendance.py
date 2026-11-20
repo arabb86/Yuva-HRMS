@@ -36,11 +36,11 @@ from app.services.audit import RequestMeta
 
 router = APIRouter(tags=["attendance"])
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
-STATUS = Query(default="pending", alias="status", pattern="^(pending|approved|rejected|cancelled)$")
+STATUS = Query(default="pending", alias="status", pattern="^(pending|manager_approved|approved|rejected|cancelled)$")
 # Managers who are also HR can narrow lists to their own team.
 
 me_dep = require("me.attendance")
-review_dep = require_any("attendance.manage", APPROVE_HR)
+review_dep = require_any("attendance.manage", APPROVE_HR, "team.approve")
 hr_dep = require("attendance.manage")
 
 

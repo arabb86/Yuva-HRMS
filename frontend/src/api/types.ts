@@ -128,6 +128,7 @@ export type EmployeeListItem = {
   date_of_joining: string | null
   employment_status: 'active' | 'exited'
   date_of_exit?: string | null
+  reporting_manager?: PersonRef | null
 }
 
 export type Address = {
@@ -140,7 +141,7 @@ export type Address = {
 }
 
 export type Viewer = {
-  relation: 'hr' | 'self'
+  relation: 'hr' | 'self' | 'manager'
   can_edit_employment: boolean
   can_edit_personal: boolean
   can_edit_contact: boolean
@@ -371,7 +372,7 @@ export type AttendanceToday = {
 }
 
 export type RequestKind = 'correction' | 'work_from_home' | 'on_duty'
-export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+export type RequestStatus = 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'cancelled'
 
 export type AttendanceRequest = {
   id: string
@@ -383,6 +384,10 @@ export type AttendanceRequest = {
   reason: string
   status: RequestStatus
   created_at: string
+  manager_id?: string | null
+  manager_name?: string | null
+  manager_action_at?: string | null
+  manager_note?: string | null
   reviewed_by: string | null
   reviewed_at: string | null
   review_note: string | null
@@ -410,7 +415,7 @@ export type Holiday = { id: string; date: string; name: string }
 
 export type CreditMethod = 'yearly' | 'monthly' | 'none'
 export type CarryForward = 'none' | 'all' | 'capped'
-export type LeaveStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+export type LeaveStatus = 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'cancelled'
 export type HalfDay = 'first' | 'second'
 
 export type LeaveType = {
@@ -455,6 +460,10 @@ export type LeaveRequest = {
   reason: string
   status: LeaveStatus
   created_at: string
+  manager_id?: string | null
+  manager_name?: string | null
+  manager_action_at?: string | null
+  manager_note?: string | null
   reviewed_by: string | null
   reviewed_at: string | null
   review_note: string | null
@@ -490,7 +499,7 @@ export type LeaveReportRow = { employee: EmployeeListItem; balances: LeaveBalanc
 
 /* ---------------- Timesheets ---------------- */
 
-export type TimesheetStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
+export type TimesheetStatus = 'draft' | 'submitted' | 'manager_approved' | 'approved' | 'rejected'
 export type Project = { id: string; name: string; client: string | null; description: string | null; is_active: boolean }
 export type TaskCategory = { id: string; name: string; is_active: boolean }
 export type TsAttendance = { status: DayStatus; day_type: string; minutes: number | null; leave: string | null; remote: string | null }
@@ -505,6 +514,10 @@ export type Timesheet = {
   entries: { id: string; project: Project | null; category: TaskCategory; minutes: number; description: string }[]
   submitted_at: string | null
   times_submitted: number
+  manager_id?: string | null
+  manager_name?: string | null
+  manager_action_at?: string | null
+  manager_note?: string | null
   reviewed_by: string | null
   reviewed_at: string | null
   review_note: string | null
@@ -610,4 +623,57 @@ export type HrDashboard = {
     current: { month: string; status: 'not_started' | 'draft' | 'finalized'; people: number; blocking: number; warnings: number }
     trend: MonthPay[]
   } | null
+}
+
+/* ---------------- Team (Manager Role) ---------------- */
+
+export type TeamMember = {
+  id: string
+  employee_code: string
+  employee_id?: string
+  full_name: string
+  personal_email: string
+  work_email: string | null
+  mobile: string | null
+  date_of_joining: string | null
+  department: Ref | null
+  designation: Ref | null
+  employment_type: string | null
+  employment_status: string
+  attendance_today: 'present' | 'late' | 'half_day' | 'absent' | 'on_leave' | 'not_checked_in' | 'remote' | null
+  leave_today: string | null
+}
+
+export type UpcomingPerson = {
+  id: string
+  employee_code: string
+  employee_id?: string
+  full_name: string
+  department: string | null
+  designation: string | null
+  date: string
+}
+
+export type TeamSummary = {
+  team_count: number
+  present_today: number
+  on_leave_today: number
+  pending_approvals: number
+  upcoming_joiners: UpcomingPerson[]
+  upcoming_leavers: UpcomingPerson[]
+}
+
+export type TeamCandidate = {
+  id: string
+  employee_code: string
+  employee_id?: string
+  full_name: string
+  department: string | null
+  designation: string | null
+}
+
+export type TeamApprovals = {
+  leave: LeaveRequest[]
+  timesheets: Timesheet[]
+  attendance: AttendanceRequest[]
 }

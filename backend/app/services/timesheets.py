@@ -196,13 +196,15 @@ def relation(db: Session, viewer: User, emp: Employee) -> str | None:
         return "hr"
     if APPROVE_HR in perms and approvals.goes_to_named(db, emp, MANAGE):
         return "approver"
+    if "team.read" in perms and emp.reporting_manager_id == viewer.employee_id:
+        return "manager"
     return None
 
 
 def can_review(db: Session, viewer: User, ts: Timesheet) -> bool:
-    if ts.status != TimesheetStatus.submitted:
+    if ts.status not in (TimesheetStatus.submitted, TimesheetStatus.manager_approved):
         return False
-    return approvals.can_decide(db, viewer, ts.employee, MANAGE)
+    return approvals.can_decide(db, viewer, ts.employee, MANAGE, status=ts.status.value)
 
 
 def _in_window(emp: Employee, d: date) -> bool:
@@ -233,7 +235,7 @@ def _out(db: Session, viewer: User, emp: Employee, d: date, ts: Timesheet | None
     a = _attendance(day)
     total = ts.total_minutes if ts else 0
     status = ts.status if ts else None
-    names = _names(db, {ts.reviewed_by_id} if ts else set())
+    names = _names(db, {ts.reviewed_by_id, ts.manager_id} if ts else set())
     editable = rel == "self" and _in_window(emp, d) and (status is None or status in EDITABLE)
     return TimesheetOut(
         id=ts.id if ts else None, work_date=d, employee=emp_service.to_list_item(emp), status=status, total_minutes=total,
@@ -242,6 +244,8 @@ def _out(db: Session, viewer: User, emp: Employee, d: date, ts: Timesheet | None
         submitted_at=ts.submitted_at if ts else None, times_submitted=ts.times_submitted if ts else 0,
         reviewed_by=names.get(ts.reviewed_by_id) if ts else None, reviewed_at=ts.reviewed_at if ts else None,
         review_note=ts.review_note if ts else None,
+        manager_id=ts.manager_id if ts else None, manager_name=names.get(ts.manager_id) if ts else None,
+        manager_action_at=ts.manager_action_at if ts else None, manager_note=ts.manager_note if ts else None,
         attendance=a, flag=flag_for(total, a, limit) if ts else None,
         history=_history(db, ts.id) if ts and with_history else [],
         can_edit=editable, can_submit=editable and bool(ts and ts.entries),
@@ -346,11 +350,39 @@ def recall(db: Session, user: User, d: date, meta: RequestMeta) -> None:
 
 def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str | None, meta: RequestMeta) -> None:
     if not can_review(db, viewer, ts):
-        if ts.status != TimesheetStatus.submitted:
+        if ts.status not in (TimesheetStatus.submitted, TimesheetStatus.manager_approved):
             raise conflict("already_decided", "This day has already been dealt with, or was recalled.")
         raise forbidden("cannot_review", "You can’t review this timesheet.")
     if not approve and not note:
         raise bad_request("note_required", "Say what needs fixing.", {"note": "Add a short comment."})
+
+    is_manager_step = (
+        ts.employee.reporting_manager_id
+        and viewer.employee_id == ts.employee.reporting_manager_id
+        and ts.status == TimesheetStatus.submitted
+    )
+
+    if is_manager_step:
+        ts.manager_id = viewer.id
+        ts.manager_action_at = _now()
+        ts.manager_note = note
+        if approve:
+            ts.status = TimesheetStatus.manager_approved
+            audit.record(db, "timesheet.manager_approved", actor_id=viewer.id, meta=meta,
+                         entity_type="timesheet", entity_id=ts.id,
+                         details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note})
+        else:
+            ts.status = TimesheetStatus.rejected
+            audit.record(db, "timesheet.manager_rejected", actor_id=viewer.id, meta=meta,
+                         entity_type="timesheet", entity_id=ts.id,
+                         details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note})
+        return
+
+    # HR step (or HR stepping in at Step 1)
+    if ts.status == TimesheetStatus.submitted and ts.employee.reporting_manager_id:
+        if not ts.manager_note:
+            ts.manager_note = "Skipped by HR"
+
     ts.status = TimesheetStatus.approved if approve else TimesheetStatus.rejected
     ts.reviewed_by_id = viewer.id
     ts.reviewed_at = _now()
@@ -396,7 +428,9 @@ def queue(db: Session, viewer: User, status: str | None, employee_id: uuid.UUID 
           month: str | None, hr_only: bool = False) -> list[TimesheetOut]:
     """HR: everyone but themselves. The named approver (without HR access): HR's own days only."""
     stmt = select(Timesheet).join(Timesheet.employee).where(Timesheet.employee_id != viewer.employee_id)
-    if status:
+    if status == "submitted":
+        stmt = stmt.where(Timesheet.status.in_((TimesheetStatus.submitted, TimesheetStatus.manager_approved)))
+    elif status:
         stmt = stmt.where(Timesheet.status == TimesheetStatus(status))
     else:
         stmt = stmt.where(Timesheet.status != TimesheetStatus.draft)
@@ -414,11 +448,13 @@ def queue(db: Session, viewer: User, status: str | None, employee_id: uuid.UUID 
 
 def pending_count(db: Session, viewer: User) -> int:
     if MANAGE not in viewer.permission_codes:
-        rows = db.scalars(select(Timesheet).where(Timesheet.status == TimesheetStatus.submitted,
-                                                  Timesheet.employee_id != viewer.employee_id)).unique().all()
+        rows = db.scalars(select(Timesheet).where(
+            Timesheet.status.in_((TimesheetStatus.submitted, TimesheetStatus.manager_approved)),
+            Timesheet.employee_id != viewer.employee_id)).unique().all()
         return sum(1 for r in rows if approvals.goes_to_named(db, r.employee, MANAGE))
     return db.scalar(select(func.count(Timesheet.id)).where(
-        Timesheet.status == TimesheetStatus.submitted, Timesheet.employee_id != viewer.employee_id)) or 0
+        Timesheet.status.in_((TimesheetStatus.submitted, TimesheetStatus.manager_approved)),
+        Timesheet.employee_id != viewer.employee_id)) or 0
 
 
 # ---------------------------------------------------------------- a month

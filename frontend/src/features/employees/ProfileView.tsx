@@ -169,6 +169,7 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
           ['Designation', emp.designation?.name],
           ['Department', emp.department?.name],
           ['Employment type', emp.employment_type ? EMPLOYMENT_TYPES[emp.employment_type] : null],
+          ['Reporting manager', emp.reporting_manager ? `${emp.reporting_manager.full_name} (${emp.reporting_manager.employee_id})` : 'None'],
           ['Joined', emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
@@ -267,6 +268,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   const isSelf = emp.viewer.relation === 'self'
   const hrEdit = emp.viewer.can_edit_personal // HR with write access
   const org = useOrgLists(true)
+  const managers = useQuery({ queryKey: ['employees', 'managers'], queryFn: empApi.listManagers, enabled: section === 'employment' })
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -274,6 +276,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   const initial: Record<string, string> = {
     department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '',
     shift_id: emp.shift?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
+    reporting_manager_id: emp.reporting_manager?.id ?? '',
     full_name: emp.full_name, personal_email: emp.personal_email, work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
     date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
     address_line1: emp.address?.address_line1 ?? '', address_line2: emp.address?.address_line2 ?? '', city: emp.address?.city ?? '',
@@ -288,7 +291,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   )
 
   const FIELDS: Record<Exclude<Section, 'emergency'>, string[]> = {
-    employment: ['designation_id', 'department_id', 'shift_id', 'employment_type', 'date_of_joining'],
+    employment: ['designation_id', 'department_id', 'shift_id', 'employment_type', 'date_of_joining', 'reporting_manager_id'],
     contact: isSelf && !hrEdit ? ['mobile'] : ['work_email', 'personal_email', 'mobile'],
     personal: ['full_name', 'date_of_birth', 'gender', 'pan'],
     address: ['address_line1', 'address_line2', 'city', 'state', 'postal_code', 'country'],
@@ -344,6 +347,16 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
           <>
             <OrgSelect label="Designation" items={org.designations} value={values.designation_id} onChange={set('designation_id')} error={errors.designation_id} />
             <OrgSelect label="Department" items={org.departments} value={values.department_id} onChange={set('department_id')} error={errors.department_id} />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ed-manager" className="text-[13.5px] font-semibold">Reporting manager</label>
+              <select id="ed-manager" value={values.reporting_manager_id} onChange={set('reporting_manager_id')} className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+                <option value="">No manager (HR decides alone)</option>
+                {managers.data?.filter((m) => m.id !== emp.id).map((m) => (
+                  <option key={m.id} value={m.id}>{m.full_name} ({m.employee_id}){m.designation ? ` - ${m.designation}` : ''}</option>
+                ))}
+              </select>
+              <p className="text-[12.5px] text-ink-3">Managers approve leave, timesheets, and attendance requests first.</p>
+            </div>
             <ShiftSelect value={values.shift_id} onChange={set('shift_id')} error={errors.shift_id} />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">

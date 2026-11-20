@@ -87,6 +87,7 @@ class Employee(UUIDPk, Timestamps, Base):
     __tablename__ = "employees"
     __table_args__ = (
         CheckConstraint("employee_code = upper(employee_code)", name="employee_code_upper"),
+        CheckConstraint("reporting_manager_id IS NULL OR reporting_manager_id <> id", name="ck_employees_not_own_manager"),
     )
 
     # Identity and contact
@@ -122,6 +123,10 @@ class Employee(UUIDPk, Timestamps, Base):
     location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("locations.id", ondelete="RESTRICT"), index=True)
     # Working hours (Phase 5). Empty means the default shift.
     shift_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("shifts.id", ondelete="RESTRICT"), index=True)
+    # Reporting manager (20 Nov 2026). Must have the Manager role.
+    reporting_manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="SET NULL", name="fk_employees_reporting_manager"), index=True
+    )
 
     onboarding_status: Mapped[OnboardingStatus] = mapped_column(
         Enum(OnboardingStatus, name="onboarding_status"), nullable=False, default=OnboardingStatus.invited
@@ -152,6 +157,12 @@ class Employee(UUIDPk, Timestamps, Base):
     designation: Mapped[Designation | None] = relationship(lazy="joined")
     location: Mapped[Location | None] = relationship(lazy="joined")
     shift: Mapped["Shift | None"] = relationship(lazy="joined")  # noqa: F821
+    reporting_manager: Mapped["Employee | None"] = relationship(
+        "Employee", remote_side="Employee.id", foreign_keys=[reporting_manager_id], lazy="joined"
+    )
+    direct_reports: Mapped[list["Employee"]] = relationship(
+        "Employee", back_populates="reporting_manager", foreign_keys=[reporting_manager_id]
+    )
     emergency_contacts: Mapped[list["EmergencyContact"]] = relationship(
         back_populates="employee", cascade="all, delete-orphan", order_by="EmergencyContact.position", lazy="selectin"
     )

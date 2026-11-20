@@ -15,6 +15,7 @@ type Tone = 'good' | 'attention' | 'bad' | 'neutral' | 'brand'
 
 export const LEAVE_STATUS: Record<LeaveStatus, { label: string; tone: Tone }> = {
   pending: { label: 'Waiting', tone: 'attention' },
+  manager_approved: { label: 'Waiting for HR', tone: 'brand' },
   approved: { label: 'Approved', tone: 'good' },
   rejected: { label: 'Rejected', tone: 'bad' },
   cancelled: { label: 'Cancelled', tone: 'neutral' },
@@ -125,6 +126,7 @@ export function RequestList({ items, showPerson, emptyText, mine = false }: { it
                   <p className="mt-1 text-[14px]">“{r.reason}”</p>
                   <p className="mt-1 text-[12.5px] text-ink-3">
                     Applied {timeAgo(r.created_at)}
+                    {r.manager_name && ` · Approved by manager ${r.manager_name}${r.manager_note ? `: “${r.manager_note}”` : ''}`}
                     {r.reviewed_by && ` · ${st.label === 'Cancelled' ? 'Approved' : st.label} by ${r.reviewed_by}`}
                     {r.review_note && `: ${r.review_note}`}
                     {r.cancelled_by && ` · ${r.original_end_date ? `Shortened from ${formatDate(r.original_end_date)}` : 'Cancelled'} by ${r.cancelled_by}`}

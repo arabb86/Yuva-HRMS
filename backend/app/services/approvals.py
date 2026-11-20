@@ -55,16 +55,41 @@ def goes_to_named(db: Session, emp: Employee, manage: str) -> bool:
     return not any(emp.user and a.id == emp.user.id for a in hr_request_approvers(db))
 
 
-def can_decide(db: Session, viewer: User, emp: Employee, manage: str) -> bool:
+def can_decide(db: Session, viewer: User, emp: Employee, manage: str, status: str | None = None) -> bool:
     if viewer.employee_id == emp.id:
         return False
     if goes_to_named(db, emp, manage):
         return is_hr_request_approver(db, viewer)
+
+    # If the request is in manager_approved (waiting for HR), only HR can approve it.
+    if status == "manager_approved":
+        return manage in viewer.permission_codes
+
+    # For pending / submitted requests:
+    # 1. Direct reporting manager can decide if they have team.approve permission.
+    if emp.reporting_manager_id and viewer.employee_id == emp.reporting_manager_id and "team.approve" in viewer.permission_codes:
+        return True
+
+    # 2. HR can decide (directly if no manager, or stepping in if manager has not acted).
     return manage in viewer.permission_codes
 
 
 def deciders(db: Session, emp: Employee, manage: str) -> list[User]:
     """Who to notify about a new request from this person."""
+    if goes_to_named(db, emp, manage):
+        pool = hr_request_approvers(db)
+    elif emp.reporting_manager_id:
+        mgr = db.scalar(select(User).where(User.employee_id == emp.reporting_manager_id, User.is_active.is_(True)))
+        if mgr and _usable(mgr) and "team.approve" in mgr.permission_codes and mgr.employee_id != emp.id:
+            return [mgr]
+        pool = [u for u in db.scalars(select(User).where(User.is_active.is_(True))).all() if manage in u.permission_codes]
+    else:
+        pool = [u for u in db.scalars(select(User).where(User.is_active.is_(True))).all() if manage in u.permission_codes]
+    return [u for u in pool if _usable(u) and u.employee_id != emp.id]
+
+
+def hr_deciders(db: Session, emp: Employee, manage: str) -> list[User]:
+    """Who to notify about a request that passed manager approval and is waiting for HR."""
     if goes_to_named(db, emp, manage):
         pool = hr_request_approvers(db)
     else:

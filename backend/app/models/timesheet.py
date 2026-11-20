@@ -49,6 +49,7 @@ class TaskCategory(UUIDPk, Timestamps, Base):
 class TimesheetStatus(str, enum.Enum):
     draft = "draft"  # being filled in (also after it is sent back or HR reopens it)
     submitted = "submitted"  # sent; locked until it is decided
+    manager_approved = "manager_approved"  # approved by manager; waiting for HR
     approved = "approved"  # final; only HR can reopen it
     rejected = "rejected"  # sent back with a comment; the employee fixes it and sends it again
 
@@ -72,6 +73,11 @@ class Timesheet(UUIDPk, Timestamps, Base):
     reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_note: Mapped[str | None] = mapped_column(String(500))
+
+    # Manager review step (20 Nov 2026)
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    manager_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    manager_note: Mapped[str | None] = mapped_column(String(500))
 
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821
     entries: Mapped[list["TimesheetEntry"]] = relationship(

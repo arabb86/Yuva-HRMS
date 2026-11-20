@@ -557,6 +557,8 @@ def relation(viewer: User, emp: Employee, db: Session | None = None) -> str | No
         return "hr"
     if db is not None and APPROVE_HR in perms and approvals.goes_to_named(db, emp, MANAGE):
         return "approver"
+    if "team.read" in perms and emp.reporting_manager_id == viewer.employee_id:
+        return "manager"
     return None
 
 
@@ -708,22 +710,27 @@ def check_out(db: Session, user: User, ip: IPAddress | None, meta: RequestMeta) 
 # ---------------------------------------------------------------- requests
 
 def can_review(db: Session, viewer: User, req: AttendanceRequest) -> bool:
-    if req.status != RequestStatus.pending:
+    if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
         return False
-    return approvals.can_decide(db, viewer, req.employee, MANAGE)
+    return approvals.can_decide(db, viewer, req.employee, MANAGE, status=req.status.value)
 
 
 def request_out(db: Session, req: AttendanceRequest, viewer: User) -> RequestOut:
     reviewer = None
     if req.reviewer_id:
         reviewer = db.scalar(select(Employee.full_name).join(User, User.employee_id == Employee.id).where(User.id == req.reviewer_id))
+    manager = None
+    if req.manager_id:
+        manager = db.scalar(select(Employee.full_name).join(User, User.employee_id == Employee.id).where(User.id == req.manager_id))
     return RequestOut(
         id=req.id, kind=req.kind, start_date=req.start_date, end_date=req.end_date,
         check_in_time=_hhmm(req.check_in_time), check_out_time=_hhmm(req.check_out_time), reason=req.reason,
         status=req.status, created_at=req.created_at, reviewed_by=reviewer, reviewed_at=req.reviewed_at,
-        review_note=req.review_note, employee=emp_service.to_list_item(req.employee),
+        review_note=req.review_note,
+        manager_id=req.manager_id, manager_name=manager, manager_action_at=req.manager_action_at, manager_note=req.manager_note,
+        employee=emp_service.to_list_item(req.employee),
         can_review=can_review(db, viewer, req),
-        can_cancel=req.status == RequestStatus.pending and req.employee_id == viewer.employee_id,
+        can_cancel=req.status in (RequestStatus.pending, RequestStatus.manager_approved) and req.employee_id == viewer.employee_id,
     )
 
 
@@ -783,7 +790,9 @@ def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> AttendanceReque
 def review_queue(db: Session, viewer: User, status: str | None, hr_only: bool = False) -> list[RequestOut]:
     """HR: everyone but themselves. The named approver (without HR access): HR's own requests only."""
     stmt = select(AttendanceRequest).join(AttendanceRequest.employee).where(AttendanceRequest.employee_id != viewer.employee_id)
-    if status:
+    if status == "pending":
+        stmt = stmt.where(AttendanceRequest.status.in_((RequestStatus.pending, RequestStatus.manager_approved)))
+    elif status:
         stmt = stmt.where(AttendanceRequest.status == RequestStatus(status))
     order = AttendanceRequest.created_at.asc() if status == "pending" else AttendanceRequest.updated_at.desc()
     rows = db.scalars(stmt.order_by(order).limit(300)).unique().all()
@@ -796,7 +805,8 @@ def pending_count(db: Session, viewer: User) -> int:
     if MANAGE not in viewer.permission_codes:
         return len(review_queue(db, viewer, "pending"))
     return db.scalar(select(func.count(AttendanceRequest.id)).where(
-        AttendanceRequest.status == RequestStatus.pending, AttendanceRequest.employee_id != viewer.employee_id)) or 0
+        AttendanceRequest.status.in_((RequestStatus.pending, RequestStatus.manager_approved)),
+        AttendanceRequest.employee_id != viewer.employee_id)) or 0
 
 
 def _upsert_row(db: Session, emp: Employee, d: date) -> AttendanceDay:
@@ -828,11 +838,42 @@ def _set_times(row: AttendanceDay, d: date, ci: time | None, co: time | None, *,
 
 def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> None:
     if not can_review(db, viewer, req):
-        if req.status != RequestStatus.pending:
+        if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
             raise conflict("already_reviewed", "This request has already been dealt with.")
         raise forbidden("cannot_review", "You can’t review this request.")
     if not approve and not note:
         raise bad_request("note_required", "Say why you’re rejecting it.", {"note": "Add a short reason."})
+
+    is_manager_step = (
+        req.employee.reporting_manager_id
+        and viewer.employee_id == req.employee.reporting_manager_id
+        and req.status == RequestStatus.pending
+    )
+
+    if is_manager_step:
+        req.manager_id = viewer.id
+        req.manager_action_at = _now_utc()
+        req.manager_note = note
+        if approve:
+            req.status = RequestStatus.manager_approved
+            audit.record(db, "attendance.request.manager_approved", actor_id=viewer.id, meta=meta,
+                         entity_type="attendance", entity_id=req.employee_id,
+                         details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
+                                  "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
+        else:
+            req.status = RequestStatus.rejected
+            audit.record(db, "attendance.request.manager_rejected", actor_id=viewer.id, meta=meta,
+                         entity_type="attendance", entity_id=req.employee_id,
+                         details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
+                                  "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
+        db.commit()
+        return
+
+    # HR step (or HR stepping in at Step 1)
+    if req.status == RequestStatus.pending and req.employee.reporting_manager_id:
+        if not req.manager_note:
+            req.manager_note = "Skipped by HR"
+
     if approve and req.kind == RequestKind.correction:
         row = _upsert_row(db, req.employee, req.start_date)
         _set_times(row, req.start_date, req.check_in_time, req.check_out_time, clear_missing=False, label="Correction")
