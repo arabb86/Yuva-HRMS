@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clock, LogIn, LogOut, Wifi, WifiOff } from 'lucide-react'
+import { CalendarClock, Clock, LogIn, LogOut, Wifi, WifiOff } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { SectionIcon } from '@/components/brand'
 
@@ -41,9 +41,11 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
   if (q.isPending) return <Card className="p-6"><Skeleton className="h-28" /></Card>
   if (q.isError || !t) return null
   const d = t.day
-  // Before the joining date the card stays, switched off, saying when check-in opens (20 Nov 2026).
-  if (d.status === 'not_employed' && t.starts_on) return <BeforeJoining t={t} />
-  if (d.status === 'not_employed') return null
+  // Before the joining date: the same card, Check in switched off, and the bar says when it opens (20 Nov 2026).
+  const opensOn = d.status === 'not_employed' && t.starts_on
+    ? new Date(`${t.starts_on}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : null
+  if (d.status === 'not_employed' && !opensOn) return null
+  const shown = opensOn && t.first_day ? t.first_day : d
   const soFar = d.check_in_at && !d.check_out_at ? Math.max(0, Math.floor((now - new Date(d.check_in_at).getTime()) / 60000)) : d.worked_minutes
 
   return (
@@ -52,11 +54,11 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <SectionIcon icon={Clock} tone="indigo" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Today’s attendance</h2>
-            <StatusBadge day={d} />
-            <Flags day={d} />
+            {opensOn ? <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[13px] font-semibold text-ink-2">Starts {opensOn}</span> : <StatusBadge day={d} />}
+            {!opensOn && <Flags day={d} />}
           </div>
           <p className="mt-0.5 text-[13.5px] text-ink-3">
-            {d.shift ? `${d.shift.name} shift, ${d.shift.start}–${d.shift.end}` : d.day_type === 'holiday' ? `Holiday: ${d.holiday_name}` : 'Weekly off'}
+            {shown.shift ? `${shown.shift.name} shift, ${shown.shift.start}–${shown.shift.end}` : shown.day_type === 'holiday' ? `Holiday: ${shown.holiday_name}` : 'Weekly off'}
           </p>
           <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
             <div>
@@ -74,6 +76,9 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
         <div className="flex flex-col gap-2 md:w-64">
+          {opensOn && (
+            <Button disabled className="h-12 w-full text-[15.5px]"><LogIn aria-hidden className="size-[18px]" /> Check in</Button>
+          )}
           {t.can_check_in && (
             <Button disabled={!t.network.allowed} busy={cin.isPending} onClick={() => cin.mutate()} className="h-12 w-full text-[15.5px]">
               <LogIn aria-hidden className="size-[18px]" /> Check in
@@ -90,8 +95,10 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
       </div>
 
       <div className={cx('mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-4 py-3 text-[13.5px]',
-        t.network.allowed ? 'bg-good-soft/60' : 'bg-attention-soft/70')}>
-        {t.network.network ? (
+        opensOn ? 'bg-brand-soft' : t.network.allowed ? 'bg-good-soft/60' : 'bg-attention-soft/70')}>
+        {opensOn ? (
+          <><CalendarClock aria-hidden className="size-4 text-brand" /><span><span className="font-semibold">Check-in opens on {opensOn}, your joining date.</span> Check in from the office network when you arrive.</span></>
+        ) : t.network.network ? (
           <><Wifi aria-hidden className="size-4 text-good" /><span><span className="font-semibold">On the office network</span> · {t.network.network}</span></>
         ) : d.remote ? (
           <><Clock aria-hidden className="size-4 text-good" /><span><span className="font-semibold">{KIND[d.remote]} approved for today</span> · you can check in from here</span></>
@@ -111,30 +118,3 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
   )
 }
 
-/** Before someone's joining date: the same card, with check-in switched off and the day it opens. */
-function BeforeJoining({ t }: { t: AttendanceToday }) {
-  const first = t.first_day
-  const when = new Date(`${t.starts_on}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
-  const shift = first?.shift
-  return (
-    <Card className="p-6">
-      <div className="flex flex-col gap-5 md:flex-row md:items-center">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <SectionIcon icon={Clock} tone="indigo" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Today’s attendance</h2>
-          </div>
-          <p className="mt-3 text-[15px] font-semibold">Check-in opens on {when}, your joining date.</p>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            {shift ? `That day: ${shift.name} shift, ${shift.start}–${shift.end}. ` : ''}Check in from the office network when you arrive.
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 md:w-64">
-          <Button disabled className="h-12 w-full text-[15.5px]" aria-describedby="check-in-opens">
-            <LogIn aria-hidden className="size-[18px]" /> Check in
-          </Button>
-          <p id="check-in-opens" className="text-center text-[12.5px] text-ink-3">Available from {when}</p>
-        </div>
-      </div>
-    </Card>
-  )
-}
