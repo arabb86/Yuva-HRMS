@@ -1,15 +1,19 @@
 import { useEffect, useRef } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { CalendarRange, ChevronRight, Inbox } from 'lucide-react'
+import { BookOpen, CalendarCheck, CalendarRange, ChevronRight, IdCard, Inbox, Rocket, Sun, Wallet, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import * as attApi from '@/api/attendance'
 import * as leaveApi from '@/api/leave'
 import * as tsApi from '@/api/timesheets'
+import * as trApi from '@/api/training'
 import type { AttendanceDay, TsDay } from '@/api/types'
-import { SectionIcon } from '@/components/brand'
+import { CardHead, EmptyLine } from '@/components/brand'
 import { Card, Skeleton, StatusPill } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
+import { LeaveCard } from '@/features/leave/LeaveCard'
+import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { KIND, STATUS, localDate } from '@/features/attendance/shared'
 import { LEAVE_STATUS, TypeDot, num } from '@/features/leave/shared'
 import { cx } from '@/lib/cx'
@@ -67,21 +71,9 @@ export function ThisWeekCard() {
 
   return (
     <Card className="p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-3">
-          <SectionIcon icon={CalendarRange} tone="teal" />
-          <span>
-            <h2 className="text-[17px] font-bold tracking-[-0.01em]">This week</h2>
-            <span className="block text-[13px] text-ink-3">{range}</span>
-          </span>
-        </span>
-        <span className="flex gap-4 text-[14px] font-semibold">
-          <Link to="/me/attendance" className="text-brand hover:underline">Attendance</Link>
-          {can('me.timesheets') && <Link to="/me/timesheets" className="text-brand hover:underline">Timesheets</Link>}
-        </span>
-      </div>
+      <CardHead icon={CalendarRange} tone="teal" title="This week" note={range} to={can('me.timesheets') ? '/me/timesheets' : '/me/attendance'} link={can('me.timesheets') ? 'Timesheets' : 'Attendance'} />
       {loading ? <Skeleton className="h-24" /> : notYet ? (
-        <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">Your first week starts on your joining date. Your days will show here from then.</p>
+        <EmptyLine>Your first week starts on your joining date. Your days will show here from then.</EmptyLine>
       ) : (
         <ol ref={strip} className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1 md:grid md:grid-cols-7 md:overflow-visible">
           {week.map((d) => {
@@ -156,17 +148,9 @@ export function MyRequestsCard() {
 
   return (
     <Card className="p-6">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-3">
-          <SectionIcon icon={Inbox} tone="indigo" />
-          <span>
-            <h2 className="text-[17px] font-bold tracking-[-0.01em]">My requests</h2>
-            <span className="block text-[13px] text-ink-3">{waiting ? `${waiting} waiting for a decision` : `Leave and attendance requests, and decisions from the last ${RECENT_DAYS} days`}</span>
-          </span>
-        </span>
-      </div>
+      <CardHead icon={Inbox} title="My requests" note={waiting ? `${waiting} waiting for a decision` : undefined} />
       {loading ? <Skeleton className="h-16" /> : rows.length === 0 ? (
-        <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">Nothing waiting. Leave and attendance requests you send show here until they’re decided.</p>
+        <EmptyLine>Nothing waiting. Leave and attendance requests you send show here until they’re decided.</EmptyLine>
       ) : (
         <ul className="divide-y divide-line">
           {rows.slice(0, 4).map((r) => (
@@ -184,6 +168,78 @@ export function MyRequestsCard() {
         </ul>
       )}
       {rows.length > 4 && <p className="mt-2 text-[13px] text-ink-3">And {rows.length - 4} more.</p>}
+    </Card>
+  )
+}
+
+/* ---------------------------------------------------------------- the layout (20 Nov 2026) */
+
+/**
+ * Your own cards, laid out the same on an employee's Home and in HR's My Space.
+ * Before the joining date: one Getting started card beside Leave, instead of a row of empty cards.
+ * After: This week, then an even grid of same-height cards.
+ */
+export function MyHome() {
+  const { can } = useAuth()
+  const today = useQuery({ queryKey: ['attendance', 'today'], queryFn: attApi.today, enabled: can('me.attendance') })
+  // Two even columns: requests beside leave, training beside pay. The next holiday sits in the Leave card.
+  const grid = 'grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 md:grid-cols-2 [&>*]:h-full'
+  if (today.data?.starts_on) {
+    return (
+      <div className={grid}>
+        <GettingStartedCard startsOn={today.data.starts_on} shift={today.data.first_day?.shift ?? null} />
+        <LeaveCard holiday={false} />
+      </div>
+    )
+  }
+  return (
+    <>
+      <ThisWeekCard />
+      <UnsentTimesheetsCard />
+      <div className={grid}>
+        <MyRequestsCard />
+        <LeaveCard />
+        <HomeTrainingCard />
+        <LatestPayslipCard />
+      </div>
+    </>
+  )
+}
+
+/** Before the first day: what's coming, in one place, instead of five empty cards. */
+function GettingStartedCard({ startsOn, shift }: { startsOn: string; shift: { name: string; start: string; end: string } | null }) {
+  const { can } = useAuth()
+  const y = Number(startsOn.slice(0, 4))
+  const training = useQuery({ queryKey: ['training', 'mine'], queryFn: trApi.mine, enabled: can('me.training') })
+  const holidays = useQuery({ queryKey: ['holidays', y], queryFn: () => attApi.holidays(y), staleTime: 3_600_000 })
+  const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+  const nextHoliday = (holidays.data ?? []).filter((h) => h.date >= startsOn).sort((a, b) => a.date.localeCompare(b.date))[0]
+  const assigned = training.data?.length ?? 0
+  const rows: { icon: LucideIcon; title: string; text: string; to?: string; link?: string }[] = [
+    { icon: CalendarCheck, title: `First day: ${day(startsOn)}`,
+      text: `${shift ? `${shift.name} shift, ${shift.start}–${shift.end}. ` : ''}Check in from the office network when you arrive.` },
+    { icon: IdCard, title: 'Your details', text: 'Check your profile is correct. To change anything other than your contact details, ask HR.', to: '/me/profile', link: 'My profile' },
+    ...(can('me.training') ? [{ icon: BookOpen, title: 'Training',
+      text: assigned ? `${assigned} ${assigned === 1 ? 'training is' : 'trainings are'} waiting for you.` : 'Nothing assigned yet. Anything HR assigns you shows here.',
+      ...(assigned ? { to: '/me/training', link: 'Open' } : {}) }] : []),
+    ...(can('me.payslips') ? [{ icon: Wallet, title: 'Pay', text: 'Your first payslip shows here once HR finalises your first month’s payroll.' }] : []),
+    { icon: Sun, title: 'Holidays', text: nextHoliday ? `Next: ${nextHoliday.name}, ${day(nextHoliday.date)}.` : 'No upcoming holidays added yet.' },
+  ]
+  return (
+    <Card className="p-6">
+      <CardHead icon={Rocket} tone="orange" title="Getting started" note={`You join on ${day(startsOn)}. Here’s what to expect.`} />
+      <ul className="divide-y divide-line">
+        {rows.map((r) => (
+          <li key={r.title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+            <r.icon aria-hidden className="mt-0.5 size-[18px] flex-none text-brand" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">{r.title}</span>
+              <span className="block text-[14px] text-ink-2">{r.text}</span>
+            </span>
+            {r.to && <Link to={r.to} className="flex-none text-[14px] font-semibold text-brand hover:underline">{r.link}</Link>}
+          </li>
+        ))}
+      </ul>
     </Card>
   )
 }

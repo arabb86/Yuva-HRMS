@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { CalendarDays, Plane, Plus } from 'lucide-react'
+import { CalendarDays, Plane, Plus, Sun } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import { SectionIcon } from '@/components/brand'
+import { CardHead, EmptyLine } from '@/components/brand'
 
+import * as attApi from '@/api/attendance'
 import * as leaveApi from '@/api/leave'
 import { Button, Card, Skeleton } from '@/components/ui'
 import { localDate } from '@/features/attendance/shared'
@@ -14,13 +15,17 @@ import { TypeDot, num } from './shared'
  * Home: your leave balances ("available of the year's total"), your next approved leave and Apply for leave
  * (20 Nov 2026), and requests waiting for you if you approve leave.
  */
-export function LeaveCard() {
+export function LeaveCard({ holiday = true }: { holiday?: boolean }) {
   const { can } = useAuth()
   const navigate = useNavigate()
   const approver = can('leave.manage') && !can('dashboard.hr') // the HR dashboard shows what's waiting
   const mine = useQuery({ queryKey: ['leave', 'mine'], queryFn: leaveApi.mine, enabled: can('me.leave') })
   const waiting = useQuery({ queryKey: ['leave', 'summary'], queryFn: () => leaveApi.summary(), enabled: approver })
   const requests = useQuery({ queryKey: ['leave', 'mine', 'requests'], queryFn: leaveApi.myRequests, enabled: can('me.leave') })
+  // The next company holiday, one line under your own leave (20 Nov 2026).
+  const y = new Date().getFullYear()
+  const hols = useQuery({ queryKey: ['holidays', y], queryFn: () => attApi.holidays(y), staleTime: 3_600_000, enabled: holiday && can('me.leave') })
+  const holsNext = useQuery({ queryKey: ['holidays', y + 1], queryFn: () => attApi.holidays(y + 1), staleTime: 3_600_000, enabled: holiday && can('me.leave') && new Date().getMonth() === 11 })
   const d = mine.data
   if (!can('me.leave') && !approver) return null
   const today = localDate()
@@ -29,12 +34,9 @@ export function LeaveCard() {
   const active = d?.balances.filter((b) => b.leave_type.is_active) ?? []
   return (
     <Card className="p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <span className="flex items-center gap-3"><SectionIcon icon={CalendarDays} tone="indigo" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Leave</h2></span>
-        {can('me.leave') && <Link to="/me/leave" className="text-[14px] font-semibold text-brand hover:underline">My leave</Link>}
-      </div>
+      <CardHead icon={CalendarDays} title="Leave" to={can('me.leave') ? '/me/leave' : undefined} link="My leave" />
       {mine.isPending && can('me.leave') ? <Skeleton className="h-16" /> : can('me.leave') && !active.length ? (
-        <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">HR hasn’t set up leave types yet. Your balances will show here.</p>
+        <EmptyLine>HR hasn’t set up leave types yet. Your balances will show here.</EmptyLine>
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
           {active.map((b) => {
@@ -68,6 +70,19 @@ export function LeaveCard() {
           </span>
         </Link>
       )}
+      {holiday && can('me.leave') && hols.isSuccess && (() => {
+        const h = [...(hols.data ?? []), ...(holsNext.data ?? [])].filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0]
+        const inDays = h ? Math.round((new Date(`${h.date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000) : 0
+        return (
+          <p className="mt-3 flex items-center gap-3 rounded-xl border border-line px-4 py-3 text-[14px]">
+            <Sun aria-hidden className="size-4 flex-none text-teal" />
+            {h ? (
+              <span className="min-w-0 flex-1"><span className="font-semibold">Next holiday: </span>{h.name}, {formatDate(h.date)}
+                <span className="text-ink-3"> · {inDays === 0 ? 'today' : inDays === 1 ? 'tomorrow' : `in ${inDays} days`}</span></span>
+            ) : <span className="text-ink-3">No upcoming holidays added yet.</span>}
+          </p>
+        )
+      })()}
       {d?.can_apply && (
         <Button variant="secondary" className="mt-3 w-full" onClick={() => navigate('/me/leave?apply=1')}>
           <Plus aria-hidden className="size-4" /> Apply for leave

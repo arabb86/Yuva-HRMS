@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { CalendarHeart, ChevronRight, ClipboardList, Receipt, Sun, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { SectionIcon } from '@/components/brand'
+import { CardHead, EmptyLine } from '@/components/brand'
 
 import * as attApi from '@/api/attendance'
 import * as dashApi from '@/api/dashboard'
@@ -19,16 +19,13 @@ export function LatestPayslipCard() {
   if (!can('me.payslips') || list.isPending || list.isError) return null
   if (!p) return (
     <Card className="p-6">
-      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Wallet} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Latest payslip</h2></span>
-      <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">No payslips yet. Your first one shows here once HR finalises a month’s payroll.</p>
+      <CardHead icon={Wallet} tone="orange" title="Latest payslip" />
+      <EmptyLine>No payslips yet. Your first one shows here once HR finalises a month’s payroll.</EmptyLine>
     </Card>
   )
   return (
     <Card className="p-6">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="flex items-center gap-3"><SectionIcon icon={Wallet} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Latest payslip</h2></span>
-        <Link to="/me/payslips" className="text-[14px] font-semibold text-brand hover:underline">All payslips</Link>
-      </div>
+      <CardHead icon={Wallet} tone="orange" title="Latest payslip" to="/me/payslips" link="All payslips" />
       <Link to="/me/payslips" className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-surface-2/60" aria-label={`${monthName(p.month)} payslip, net pay ${money(p.net)}`}>
         <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-brand-soft text-brand"><Receipt aria-hidden className="size-5" /></span>
         <span className="min-w-0 flex-1">
@@ -75,15 +72,15 @@ export function NextHolidayCard() {
   if (thisYear.isPending || thisYear.isError) return null
   if (!upcoming.length) return (
     <Card className="p-6">
-      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Sun} tone="teal" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2></span>
-      <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">No upcoming holidays added yet. They show here once HR adds them.</p>
+      <CardHead icon={Sun} tone="teal" title="Next holiday" />
+      <EmptyLine>No upcoming holidays added yet. They show here once HR adds them.</EmptyLine>
     </Card>
   )
   const [next, ...rest] = upcoming
   const inDays = Math.round((new Date(`${next.date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000)
   return (
     <Card className="p-6">
-      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Sun} tone="teal" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2></span>
+      <CardHead icon={Sun} tone="teal" title="Next holiday" />
       <div className="flex items-center gap-3">
         <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><CalendarHeart aria-hidden className="size-5" /></span>
         <span className="min-w-0 flex-1">
