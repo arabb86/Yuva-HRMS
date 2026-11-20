@@ -1,6 +1,6 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.15), so it matches the code exactly. Branch `main`, migration **0012** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.15), so it matches the code exactly. Branch `main`, migration **0013** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
 **43 tables, 23 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
@@ -276,6 +276,10 @@ A kind of document collected at onboarding (e.g. PAN card). HR decides which are
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `letter_doc_id` | uuid |  |  | FK → `employee_documents(id)`, on delete set null |
+| `letter_released_at` | timestamp with time zone |  |  |  |
+| `letter_released_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `letter_emailed_at` | timestamp with time zone |  |  |  |
 
 - Index `ix_exit_cases_employee_id`: `btree (employee_id)`
 - Index `uq_exit_cases_one_open`: `btree (employee_id) WHERE (status = ANY (ARRAY['requested'::exit_status, 'scheduled'::exit_status]))`
@@ -838,7 +842,7 @@ Used by: `attendance_requests.status`
 
 ### enum document_category
 
-Values, in order: `id_proof`, `address_proof`, `education`, `experience`, `photo`, `other`, `offer_letter`
+Values, in order: `id_proof`, `address_proof`, `education`, `experience`, `photo`, `other`, `offer_letter`, `exit_letter`
 
 Used by: `document_types.category`, `employee_documents.category`
 
@@ -956,15 +960,3 @@ Values, in order: `document`, `link`, `text`
 
 Used by: `training_steps.kind`
 
-
-## Waiting to be merged
-
-Not in `main` yet, so not in the tables above. Branch `preview/exit-letter`, migration **0013** (the relieving and experience letter) adds:
-
-- `exit_cases.letter_doc_id`: uuid, FK → `employee_documents(id)`, on delete set null
-- `exit_cases.letter_released_at`: timestamp with time zone
-- `exit_cases.letter_released_by_id`: uuid, FK → `users(id)`, on delete set null
-- `exit_cases.letter_emailed_at`: timestamp with time zone
-- enum `document_category`: new value `exit_letter`
-
-When it's merged, regenerate this file and this section goes away.

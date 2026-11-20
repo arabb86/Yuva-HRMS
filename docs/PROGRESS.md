@@ -3,8 +3,7 @@
 What changed each day, in plain words. Built from the project's Git history (every change is a commit),
 so dates and items match what was actually done. Days with no changes aren't listed. Newest first.
 
-Status: everything below is in `main` unless marked **(preview)**, which means it's on a preview branch
-waiting for approval.
+Status: everything below is in `main`.
 
 Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system does today is in [FEATURES.md](FEATURES.md).
 
@@ -15,6 +14,9 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 - **Database schema document:** all 43 tables and 23 enum types, generated straight from the live database so it's exact
   (docs/DATABASE_SCHEMA.md, and in the Claude project). A script regenerates it after any database change.
 - **This progress log.**
+- **Merged into main:** the relieving and experience letter (all tests passed on the combined code).
+- **Manager role:** a decision brief was prepared for a colleague (who becomes a manager, what they approve and see).
+  Paused until the answers come back; nothing built yet.
 
 ## Thu 19 Nov 2026
 
@@ -30,7 +32,7 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
   managing everyone.
 - **Merged into main:** the System Admin Home, the offer letter step and My Space, tested together (all tests passed).
   GitHub's automatic check, failing since 16 Nov on code style, was fixed and passes again.
-- **Offboarding: relieving and experience letter (preview).** One combined letter, released by HR by hand from the last
+- **Offboarding: relieving and experience letter** (merged into main on 20 Nov). One combined letter, released by HR by hand from the last
   working day; emailed to the leaver's personal email as a PDF and kept in their documents. Preview, Email again,
   Reissue, and a Letter to send tab.
 - Docs: Features updated; decision log corrected (resigning is in the profile's Actions menu).
