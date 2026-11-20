@@ -332,6 +332,10 @@ def test_before_joining_the_card_shows_when_check_in_opens(client, at):
     assert t["day"]["status"] == "not_employed" and t["can_check_in"] is False
     assert t["starts_on"] == joins.isoformat() and t["first_day"]["date"] == joins.isoformat()
     assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).json()["code"] == "not_employed"
+    # A check-in from before HR moved the joining date later doesn't offer Check out.
+    _put_day(s["ids"]["emp"], org_today(), "09:40", None)
+    t = office.get("/api/v1/me/attendance/today", headers=s["emp"]).json()
+    assert t["can_check_out"] is False and t["starts_on"] == joins.isoformat()
     # Someone who has already joined gets neither.
     t = office.get("/api/v1/me/attendance/today", headers=s["solo"]).json()
     assert t["starts_on"] is None and t["first_day"] is None

@@ -16,6 +16,7 @@ import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { AdminHome } from '@/features/dashboard/AdminHome'
+import { MyRequestsCard, ThisWeekCard } from '@/features/home/EmployeeCards'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
 import { HrDashboard } from '@/features/dashboard/HrDashboard'
 import { LatestPayslipCard, NextHolidayCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
@@ -115,6 +116,8 @@ export function HomePage() {
 
       {/* Everyone's own check-in sits at the top, full width, right under the greeting (13 Nov 2026). */}
       {mine && can('me.attendance') && <TodayCard />}
+      {/* The week at a glance under today's card (20 Nov 2026). */}
+      {mine && <ThisWeekCard />}
       {hasDash && <HrDashboard />}
       {/* The System Admin's Home: access review and sign-ins (18 Nov 2026). */}
       {canUsers && <AdminHome />}
@@ -125,6 +128,7 @@ export function HomePage() {
         <div className="peer flex flex-col gap-6 empty:hidden">
           {/* What's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
           {mine && <UnsentTimesheetsCard />}
+          {mine && <MyRequestsCard />}
           {mine && <HomeTrainingCard />}
           <HrRequestsCard />
           {canOnboard && (

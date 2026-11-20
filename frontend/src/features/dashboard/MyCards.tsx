@@ -11,12 +11,18 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { formatDate } from '@/lib/labels'
 import { money, monthName } from '@/features/payroll/shared'
 
-/** Home: the latest released payslip. Hidden until there is one. */
+/** Home: the latest released payslip; until there is one, a line saying when it comes (20 Nov 2026). */
 export function LatestPayslipCard() {
   const { can } = useAuth()
   const list = useQuery({ queryKey: ['payslips'], queryFn: payApi.myPayslips, enabled: can('me.payslips') })
   const p = list.data?.[0]
-  if (!p) return null
+  if (!can('me.payslips') || list.isPending || list.isError) return null
+  if (!p) return (
+    <Card className="p-6">
+      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Wallet} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Latest payslip</h2></span>
+      <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">No payslips yet. Your first one shows here once HR finalises a month’s payroll.</p>
+    </Card>
+  )
   return (
     <Card className="p-6">
       <div className="mb-3 flex items-center justify-between">
@@ -58,7 +64,7 @@ export function UnsentTimesheetsCard() {
 
 const dayName = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long' })
 
-/** Home: the next company holidays (this year, and next year's once December comes). Hidden when none are set. */
+/** Home: the next company holidays (this year, and next year's once December comes); a line when none are set (20 Nov 2026). */
 export function NextHolidayCard() {
   const now = new Date()
   const y = now.getFullYear()
@@ -66,7 +72,13 @@ export function NextHolidayCard() {
   const thisYear = useQuery({ queryKey: ['holidays', y], queryFn: () => attApi.holidays(y), staleTime: 3_600_000 })
   const nextYear = useQuery({ queryKey: ['holidays', y + 1], queryFn: () => attApi.holidays(y + 1), staleTime: 3_600_000, enabled: now.getMonth() === 11 })
   const upcoming = [...(thisYear.data ?? []), ...(nextYear.data ?? [])].filter((h) => h.date >= today).sort((a, b) => a.date.localeCompare(b.date))
-  if (!upcoming.length) return null
+  if (thisYear.isPending || thisYear.isError) return null
+  if (!upcoming.length) return (
+    <Card className="p-6">
+      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Sun} tone="teal" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2></span>
+      <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">No upcoming holidays added yet. They show here once HR adds them.</p>
+    </Card>
+  )
   const [next, ...rest] = upcoming
   const inDays = Math.round((new Date(`${next.date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000)
   return (

@@ -6,6 +6,7 @@ import { usesMySpace } from '@/features/shell/nav'
 import { TodayCard } from '@/features/attendance/TodayCard'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
+import { MyRequestsCard, ThisWeekCard } from '@/features/home/EmployeeCards'
 import { LatestPayslipCard, NextHolidayCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
 
 /**
@@ -19,10 +20,12 @@ export function MySpacePage() {
     <div className="flex flex-col gap-6">
       <PageHeader title="My Space" description="Your own attendance, leave, timesheets, pay and training." />
       {can('me.attendance') && <TodayCard />}
+      <ThisWeekCard />
       {/* Same arrangement as an employee's Home: what's waiting on you on the left, balances and pay on the right. */}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:has-[>div:empty]:grid-cols-[minmax(0,1fr)]">
         <div className="peer flex flex-col gap-6 empty:hidden">
           <UnsentTimesheetsCard />
+          <MyRequestsCard />
           <HomeTrainingCard />
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 empty:hidden md:peer-empty:grid-cols-2 xl:peer-empty:grid-cols-3">

@@ -14,7 +14,19 @@ export function HomeTrainingCard() {
   const { can } = useAuth()
   const mine = useQuery({ queryKey: ['training', 'mine'], queryFn: trApi.mine, enabled: can('me.training') })
   const open = (mine.data ?? []).filter((a) => !a.completed_at)
-  if (!open.length) return null
+  if (!can('me.training') || mine.isPending || mine.isError) return null
+  // Nothing to finish: a line instead of an empty gap (20 Nov 2026).
+  if (!open.length) return (
+    <Card className="p-6">
+      <div className="mb-3 flex items-center justify-between">
+        <span className="flex items-center gap-3"><SectionIcon icon={BookOpen} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Training</h2></span>
+        {!!mine.data?.length && <Link to="/me/training" className="text-[14px] font-semibold text-brand hover:underline">My training</Link>}
+      </div>
+      <p className="rounded-xl bg-surface-2 px-4 py-3 text-[14px] text-ink-2">
+        {mine.data?.length === 1 ? 'All done: you’ve finished your training.' : mine.data?.length ? `All done: you’ve finished all ${mine.data.length} of your trainings.` : 'No training assigned yet. Anything HR assigns you shows here.'}
+      </p>
+    </Card>
+  )
   return (
     <Card className="p-6">
       <div className="mb-3 flex items-center justify-between">
