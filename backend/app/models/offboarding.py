@@ -59,6 +59,13 @@ class ExitCase(UUIDPk, Timestamps, Base):
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
     # Final settlement rules belong to payroll (Phase 8); until then it is only tracked.
     settlement_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending_payroll")
+    # The relieving and experience letter (19 Nov 2026): released by HR, emailed, kept as a document.
+    letter_doc_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL", name="fk_exit_cases_letter"))
+    letter_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    letter_released_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL", name="fk_exit_cases_letter_by"))
+    letter_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821
     items: Mapped[list["ExitChecklistItem"]] = relationship(

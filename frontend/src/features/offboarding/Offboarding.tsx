@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, CalendarClock, CheckCircle2, CircleCheck, CircleDashed, ClipboardList, DoorOpen, MoreHorizontal, Pencil, Plus, Power, PowerOff,
-  Search, Undo2, UserMinus, XCircle,
+  ArrowLeft, CalendarClock, CheckCircle2, CircleCheck, CircleDashed, ClipboardList, DoorOpen, Eye, FileBadge, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff,
+  RefreshCw, Search, Send, Undo2, UserMinus, XCircle,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -12,6 +12,7 @@ import { ApiError } from '@/api/client'
 import type { EmployeeDetail, ExitCase, ExitChecklistItem, ExitListItem, ExitTemplateItem, ExitType } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
 import { useToast } from '@/components/toast'
+import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { NoAccess, NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
@@ -58,7 +59,7 @@ function Progress({ done, total }: { done: number; total: number }) {
 
 /* ---------------------------------------------------------------- list */
 
-type Tab = 'requested' | 'scheduled' | 'completed' | 'cancelled'
+type Tab = 'requested' | 'scheduled' | 'letters' | 'completed' | 'cancelled'
 
 export function OffboardingListPage() {
   const [params, setParams] = useSearchParams()
@@ -78,6 +79,7 @@ export function OffboardingListPage() {
   const empty: Record<Tab, [string, string]> = {
     requested: ['No resignations to review', 'When someone submits their resignation, it appears here for you to accept.'],
     scheduled: ['No one is leaving', 'People with an agreed last working day appear here until they leave.'],
+    letters: ['No letters to send', 'From their last working day, people whose relieving and experience letter hasn’t been released appear here.'],
     completed: ['No one has left yet', 'People appear here after their last working day.'],
     cancelled: ['Nothing cancelled', 'Withdrawn resignations and cancelled exits appear here.'],
   }
@@ -104,6 +106,7 @@ export function OffboardingListPage() {
               options={[
                 { value: 'requested', label: 'To review', count: s?.requested },
                 { value: 'scheduled', label: 'Leaving', count: s?.scheduled },
+                { value: 'letters', label: 'Letter to send', count: s?.letters_to_release },
                 { value: 'completed', label: 'Left' },
                 { value: 'cancelled', label: 'Cancelled' },
               ]}
@@ -375,6 +378,8 @@ function ExitDetail({ c }: { c: ExitCase }) {
           {c.items.length > 0 && <Checklist c={c} />}
         </Card>
       </div>
+
+      {v.relation === 'hr' && (c.status === 'scheduled' || c.status === 'completed') && <LetterCard c={c} />}
 
       {dialog === 'accept' && <AcceptDialog c={c} onClose={() => setDialog(null)} />}
       {dialog === 'edit' && <EditDialog c={c} onClose={() => setDialog(null)} />}
@@ -740,5 +745,95 @@ function TemplateDialog({ value, onClose }: { value: ExitTemplateItem | 'new'; o
         </div>
       </form>
     </Dialog>
+  )
+}
+
+/* ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026) */
+
+/** HR releases one combined letter by hand, from the last working day; it's emailed to the personal email and kept. */
+function LetterCard({ c }: { c: ExitCase }) {
+  const e = c.employee
+  const v = c.viewer
+  const L = c.letter
+  const first = e.full_name.split(' ')[0]
+  const cache = useExitCache()
+  const toast = useToast()
+  const [viewing, setViewing] = useState<ViewedFile | null>(null)
+  const [confirm, setConfirm] = useState<'release' | 'reissue' | null>(null)
+  const filename = `Relieving and experience letter - ${e.full_name}.pdf`
+  const preview = () => setViewing({ title: 'Relieving and experience letter (preview)', filename, path: offApi.letterPreviewPath(c.id) })
+  const release = useMutation({
+    mutationFn: () => offApi.releaseLetter(c.id),
+    onSuccess: async (x) => { await cache(x); setConfirm(null); toast('good', `Letter emailed to ${e.personal_email}.`) },
+    onError: (err) => toast('bad', errText(err)),
+  })
+  const again = useMutation({
+    mutationFn: () => offApi.emailLetter(c.id),
+    onSuccess: async (x) => { await cache(x); toast('good', `Emailed again to ${e.personal_email}.`) },
+    onError: (err) => toast('bad', errText(err)),
+  })
+
+  return (
+    <Card className="p-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+        <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><FileBadge aria-hidden className="size-5" /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[17px] font-bold">Relieving and experience letter</h2>
+            {L ? <StatusPill tone="good">Released</StatusPill> : <StatusPill tone="neutral">Not released</StatusPill>}
+          </div>
+          {L ? (
+            <p className="mt-1 text-[14px] text-ink-2">
+              Released {formatDateTime(L.released_at)}{L.released_by && ` by ${L.released_by}`}.
+              {L.emailed_at && ` Last emailed ${timeAgo(L.emailed_at)} to ${e.personal_email}.`}
+            </p>
+          ) : (
+            <p className="mt-1 text-[14px] text-ink-2">
+              One letter, emailed to {first}’s personal email ({e.personal_email}) as a PDF when you release it, and kept in their documents.
+              Nothing is sent until you do.
+            </p>
+          )}
+          {!L && v.letter_blockers.length > 0 && <div className="mt-3"><Banner kind="info">{v.letter_blockers.join(' ')}</Banner></div>}
+        </div>
+        <div className="flex flex-none flex-wrap gap-2">
+          {L ? (
+            <>
+              {L.doc_id && (
+                <Button variant="secondary" onClick={() => setViewing({ title: 'Relieving and experience letter', filename: L.filename ?? filename,
+                  path: `/employees/${e.id}/documents/${L.doc_id}/download` })}><Eye aria-hidden className="size-4" /> View</Button>
+              )}
+              <Button variant="secondary" busy={again.isPending} onClick={() => again.mutate()}><Mail aria-hidden className="size-4" /> Email again</Button>
+              <Button variant="secondary" disabled={!v.can_release_letter} onClick={() => setConfirm('reissue')}><RefreshCw aria-hidden className="size-4" /> Reissue</Button>
+            </>
+          ) : (
+            <>
+              <Button variant="secondary" onClick={preview}><Eye aria-hidden className="size-4" /> Preview</Button>
+              <Button disabled={!v.can_release_letter} onClick={() => setConfirm('release')}><Send aria-hidden className="size-4" /> Release letter</Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
+      <Dialog open={!!confirm} onClose={() => setConfirm(null)} width="max-w-lg"
+        title={confirm === 'reissue' ? 'Reissue the letter?' : `Release ${first}’s letter?`}
+        description={confirm === 'reissue'
+          ? `A new letter with today’s date and their current details is emailed to ${e.personal_email}. The earlier one stays in their documents.`
+          : `The relieving and experience letter is emailed to ${e.personal_email} as a PDF and kept in their documents.`}>
+        <div className="flex flex-col gap-4">
+          {v.letter_warnings.length > 0 && (
+            <Banner kind="attention" title={`${v.letter_warnings.length} checklist item${v.letter_warnings.length === 1 ? ' isn’t' : 's aren’t'} ticked`}>
+              <ul className="mt-1 list-disc pl-5">{v.letter_warnings.map((w) => <li key={w}>{w.replace(' isn’t ticked.', '')}</li>)}</ul>
+              <p className="mt-1">You can still release it. It’s your call.</p>
+            </Banner>
+          )}
+          <button type="button" className="self-start text-[14px] font-semibold text-brand hover:underline" onClick={preview}>Preview the letter first</button>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button busy={release.isPending} onClick={() => release.mutate()}><Send aria-hidden className="size-4" /> {confirm === 'reissue' ? 'Reissue and email' : 'Release and email'}</Button>
+          </div>
+        </div>
+      </Dialog>
+    </Card>
   )
 }

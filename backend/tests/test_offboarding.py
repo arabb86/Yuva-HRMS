@@ -178,3 +178,58 @@ def test_leaver_is_switched_off_at_once_without_the_hourly_job(client):
     # And signing in again is refused.
     r = client.post("/api/v1/auth/login", json={"employee_id": s["emp_code"], "password": PASSWORD})
     assert r.status_code == 401
+
+
+def test_relieving_and_experience_letter(client):
+    """HR releases the combined letter by hand from the last working day; it's emailed and kept (19 Nov 2026)."""
+    from app.services import email as email_service
+
+    s = _setup(client)
+    later = (org_today() + timedelta(days=3)).isoformat()
+    case = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"], "exit_type": "resignation", "last_working_day": later}).json()
+    v = case["viewer"]
+    assert v["can_release_letter"] is False and "from the last working day" in v["letter_blockers"][0]
+    assert case["letter"] is None
+    assert client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"]).json()["code"] == "cannot_release_letter"
+    # The leaver never sees the letter controls.
+    assert client.get("/api/v1/me/exit", headers=s["emp"]).json()["viewer"]["letter_blockers"] == []
+
+    today = org_today().isoformat()
+    case = client.patch(f"/api/v1/exits/{case['id']}", headers=s["hr"], json={"last_working_day": today}).json()
+    assert case["viewer"]["can_release_letter"] is True
+    # Unticked checklist items are warnings, not blockers.
+    assert len(case["viewer"]["letter_warnings"]) == case["progress_total"] > 0
+    assert client.get("/api/v1/exits/summary", headers=s["hr"]).json()["letters_to_release"] == 1
+    assert [c["id"] for c in client.get("/api/v1/exits", headers=s["hr"], params={"status": "letters"}).json()] == [case["id"]]
+
+    pre = client.get(f"/api/v1/exits/{case['id']}/letter-preview", headers=s["hr"])
+    assert pre.status_code == 200 and pre.content.startswith(b"%PDF")
+    assert client.get(f"/api/v1/exits/{case['id']}/letter-preview", headers=s["emp"]).status_code == 403
+
+    email_service.OUTBOX.clear()
+    r = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
+    assert r.status_code == 200, r.text
+    letter = r.json()["letter"]
+    assert letter["released_by"] == "Hema Rao" and letter["emailed_at"] and letter["doc_id"]
+    mail = email_service.OUTBOX[-1]
+    assert mail["To"] == "esha@example.com" and mail["Subject"].startswith("Your relieving and experience letter")
+    att = [p for p in mail.iter_attachments() if p.get_content_type() == "application/pdf"]
+    assert att and att[0].get_filename() == "Relieving and experience letter - Esha Nair.pdf"
+    assert client.get("/api/v1/exits/summary", headers=s["hr"]).json()["letters_to_release"] == 0
+    docs = client.get(f"/api/v1/employees/{s['emp_id']}/documents", headers=s["hr"]).json()
+    assert [d["category"] for d in docs] == ["exit_letter"]
+
+    # Email again sends the same file; reissue makes a new one and keeps the old.
+    r = client.post(f"/api/v1/exits/{case['id']}/email-letter", headers=s["hr"])
+    assert r.status_code == 200 and len(email_service.OUTBOX) == 2
+    r = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
+    assert r.json()["letter"]["doc_id"] != letter["doc_id"]
+    assert len(client.get(f"/api/v1/employees/{s['emp_id']}/documents", headers=s["hr"]).json()) == 2
+    with SessionLocal() as db:
+        acts = {a.action for a in db.scalars(select(AuditLog).where(AuditLog.action.like("offboarding.letter.%")))}
+    assert acts == {"offboarding.letter.released", "offboarding.letter.emailed", "offboarding.letter.reissued"}
+
+    # After the exit completes (sign-in off), HR can still email it.
+    client.post(f"/api/v1/exits/{case['id']}/complete", headers=s["hr"])
+    assert client.post(f"/api/v1/exits/{case['id']}/email-letter", headers=s["hr"]).status_code == 200

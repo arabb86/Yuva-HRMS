@@ -21,6 +21,7 @@ export const DOCUMENT_CATEGORIES: Record<DocumentCategory, string> = {
   experience: 'Experience',
   photo: 'Photo',
   offer_letter: 'Offer letter',
+  exit_letter: 'Relieving and experience letter',
   other: 'Other',
 }
 

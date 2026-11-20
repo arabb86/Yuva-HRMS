@@ -148,6 +148,11 @@ ONBOARDING_EMAILS = {
         ["HR couldn’t accept the signed offer letter you uploaded.", f"HR’s note: {c['note']}",
          "Sign in and upload the signed copy again. The offer letter is on your onboarding page."],
     ),
+    "exit_letter": lambda c, s: (
+        f"Your relieving and experience letter from {s.organization_name}",
+        ["Your relieving and experience letter is attached to this email as a PDF.",
+         "Please keep it safe. If anything in it needs correcting, reply to HR."],
+    ),
     "onboarding_completed": lambda c, s: (
         f"Welcome to {s.organization_name}",
         ["HR has verified your onboarding. Your account is now fully active.",

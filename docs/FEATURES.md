@@ -55,6 +55,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 - Records the notice date, asked-for and agreed last working day.
 - Exit checklist (handover, laptop, ID card, system access, exit interview, final settlement), ticked by HR.
 - Sign-in switches off automatically after the last working day.
+- **Relieving and experience letter:** HR releases it by hand from the last working day; it's emailed to the leaver's personal email as a PDF and kept in their documents. HR can preview, email it again or reissue it.
 - Records are never deleted. A rehire gets a new Employee ID.
 
 ## Attendance
@@ -119,7 +120,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Emails sent by the system
 
-- Invites, password resets and onboarding emails (reminder, sent back, asked to redo, offer letter, signed copy needed again, completed).
+- Invites, password resets and onboarding emails (reminder, sent back, asked to redo, offer letter, signed copy needed again, completed), and the relieving and experience letter.
 - Leave requested, approved, rejected or cancelled; payslip ready; training assigned.
 - Branded with the YUVA logo, colours and the company's legal name.
 

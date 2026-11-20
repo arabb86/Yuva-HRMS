@@ -89,6 +89,16 @@ class ChecklistItemOut(BaseModel):
     can_tick: bool
 
 
+class ExitLetterOut(BaseModel):
+    """The relieving and experience letter HR released (19 Nov 2026). Download it as an employee document."""
+
+    doc_id: uuid.UUID | None
+    filename: str | None
+    released_at: datetime
+    released_by: str | None
+    emailed_at: datetime | None
+
+
 class ExitViewer(BaseModel):
     relation: Literal["hr", "self"]
     can_accept: bool
@@ -96,6 +106,10 @@ class ExitViewer(BaseModel):
     can_cancel: bool
     can_complete: bool
     can_withdraw: bool
+    # The letter (HR only). Blockers stop it; warnings (unticked checklist items) are HR's call.
+    can_release_letter: bool
+    letter_blockers: list[str]
+    letter_warnings: list[str]
 
 
 class ExitOut(BaseModel):
@@ -119,6 +133,7 @@ class ExitOut(BaseModel):
     employee: EmployeeListItem
     items: list[ChecklistItemOut]
     viewer: ExitViewer
+    letter: ExitLetterOut | None
 
 
 class ExitListItem(BaseModel):
@@ -132,6 +147,7 @@ class ExitListItem(BaseModel):
     progress_total: int
     created_at: datetime
     employee: EmployeeListItem
+    letter_released: bool
 
 
 class ExitSummary(BaseModel):
@@ -139,3 +155,4 @@ class ExitSummary(BaseModel):
     scheduled: int
     leaving_in_30_days: int
     completed_last_30_days: int
+    letters_to_release: int  # left (or on their last day) and no letter released yet
