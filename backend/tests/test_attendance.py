@@ -314,3 +314,24 @@ def test_shifts_holidays_networks_and_report(client):
     summ = client.get("/api/v1/attendance/summary", headers=s["hr"]).json()
     assert {"expected", "checked_in", "late", "pending_requests"} <= set(summ)
 
+
+
+def test_before_joining_the_card_shows_when_check_in_opens(client, at):
+    """Before the joining date the check-in card stays, switched off, with the date and that day's shift (20 Nov 2026)."""
+    from app.services.onboarding import org_today
+
+    s = _setup(client)
+    joins = org_today() + timedelta(days=3)
+    with SessionLocal() as db:
+        from app.models import Employee
+
+        db.get(Employee, s["ids"]["emp"]).date_of_joining = joins
+        db.commit()
+    office = at(OFFICE)
+    t = office.get("/api/v1/me/attendance/today", headers=s["emp"]).json()
+    assert t["day"]["status"] == "not_employed" and t["can_check_in"] is False
+    assert t["starts_on"] == joins.isoformat() and t["first_day"]["date"] == joins.isoformat()
+    assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).json()["code"] == "not_employed"
+    # Someone who has already joined gets neither.
+    t = office.get("/api/v1/me/attendance/today", headers=s["solo"]).json()
+    assert t["starts_on"] is None and t["first_day"] is None

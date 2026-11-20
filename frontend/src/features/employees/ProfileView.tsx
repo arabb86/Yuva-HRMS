@@ -169,7 +169,9 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
           ['Designation', emp.designation?.name],
           ['Department', emp.department?.name],
           ['Employment type', emp.employment_type ? EMPLOYMENT_TYPES[emp.employment_type] : null],
-          ['Joined', emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
+          // "Joining" until the date arrives (20 Nov 2026); compared as YYYY-MM-DD in local time.
+          [emp.date_of_joining && emp.date_of_joining > new Date().toLocaleDateString('en-CA') ? 'Joining' : 'Joined',
+            emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
       </InfoCard>

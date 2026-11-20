@@ -17,6 +17,10 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 - **Merged into main:** the relieving and experience letter (all tests passed on the combined code).
 - **Manager role:** a decision brief was prepared for a colleague (who becomes a manager, what they approve and see).
   Paused until the answers come back; nothing built yet.
+- **Manager role decided** (two-step approvals: manager, then HR; team-only access; personal data hidden) and handed to a
+  colleague as a task document to build.
+- **Before joining:** the check-in card stays visible on Home with Check in switched off, saying when it opens; the profile
+  says "Joining" until the date.
 
 ## Thu 19 Nov 2026
 

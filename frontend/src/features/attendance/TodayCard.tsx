@@ -41,6 +41,8 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
   if (q.isPending) return <Card className="p-6"><Skeleton className="h-28" /></Card>
   if (q.isError || !t) return null
   const d = t.day
+  // Before the joining date the card stays, switched off, saying when check-in opens (20 Nov 2026).
+  if (d.status === 'not_employed' && t.starts_on) return <BeforeJoining t={t} />
   if (d.status === 'not_employed') return null
   const soFar = d.check_in_at && !d.check_out_at ? Math.max(0, Math.floor((now - new Date(d.check_in_at).getTime()) / 60000)) : d.worked_minutes
 
@@ -105,6 +107,34 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
         )}
       </div>
       {asking && <RequestDialog initial={{ kind: 'work_from_home' }} onClose={() => setAsking(false)} />}
+    </Card>
+  )
+}
+
+/** Before someone's joining date: the same card, with check-in switched off and the day it opens. */
+function BeforeJoining({ t }: { t: AttendanceToday }) {
+  const first = t.first_day
+  const when = new Date(`${t.starts_on}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+  const shift = first?.shift
+  return (
+    <Card className="p-6">
+      <div className="flex flex-col gap-5 md:flex-row md:items-center">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <SectionIcon icon={Clock} tone="indigo" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Today’s attendance</h2>
+          </div>
+          <p className="mt-3 text-[15px] font-semibold">Check-in opens on {when}, your joining date.</p>
+          <p className="mt-1 text-[13.5px] text-ink-2">
+            {shift ? `That day: ${shift.name} shift, ${shift.start}–${shift.end}. ` : ''}Check in from the office network when you arrive.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 md:w-64">
+          <Button disabled className="h-12 w-full text-[15.5px]" aria-describedby="check-in-opens">
+            <LogIn aria-hidden className="size-[18px]" /> Check in
+          </Button>
+          <p id="check-in-opens" className="text-center text-[12.5px] text-ink-3">Available from {when}</p>
+        </div>
+      </div>
     </Card>
   )
 }

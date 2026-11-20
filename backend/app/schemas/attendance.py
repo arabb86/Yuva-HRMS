@@ -99,6 +99,9 @@ class TodayOut(BaseModel):
     can_check_in: bool
     can_check_out: bool
     left_early_enabled: bool
+    # Before the joining date (20 Nov 2026): when check-in opens, and that day's shift, so the card can say so.
+    starts_on: date | None = None
+    first_day: DayOut | None = None
 
 
 class RegisterRow(BaseModel):

@@ -629,10 +629,13 @@ def today_view(db: Session, user: User, ip: IPAddress | None) -> TodayOut:
     day = build_day(emp, today, ctx)
     net = match_network(db, ip)
     allowed = net is not None or day.remote is not None
+    starts_on = emp.date_of_joining if emp.date_of_joining and emp.date_of_joining > today else None
+    first_day = build_day(emp, starts_on, load_context(db, [emp.id], starts_on, starts_on)) if starts_on else None
     return TodayOut(
         day=day, network=NetworkCheck(ip=str(ip) if ip else None, network=net.name if net else None, allowed=allowed),
         can_check_in=day.check_in is None and day.status != "not_employed",
         can_check_out=day.check_in is not None, left_early_enabled=ctx.left_early,
+        starts_on=starts_on, first_day=first_day,
     )
 
 
