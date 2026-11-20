@@ -158,8 +158,8 @@ Opaque refresh tokens, stored only as SHA-256 hashes.
 | `personal_email` | character varying(254) | yes |  |  |
 | `mobile` | character varying(20) |  |  |  |
 | `date_of_joining` | date |  |  |  |
-| `onboarding_status` | onboarding_status | yes |  | enum [`onboarding_status`](#enum-onboarding-status) |
-| `employment_status` | employment_status | yes |  | enum [`employment_status`](#enum-employment-status) |
+| `onboarding_status` | onboarding_status | yes |  | enum [`onboarding_status`](#enum-onboarding_status) |
+| `employment_status` | employment_status | yes |  | enum [`employment_status`](#enum-employment_status) |
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
@@ -173,7 +173,7 @@ Opaque refresh tokens, stored only as SHA-256 hashes.
 | `postal_code` | character varying(12) |  |  |  |
 | `country` | character varying(80) |  |  |  |
 | `pan_encrypted` | text |  |  |  |
-| `employment_type` | employment_type |  |  | enum [`employment_type`](#enum-employment-type) |
+| `employment_type` | employment_type |  |  | enum [`employment_type`](#enum-employment_type) |
 | `department_id` | uuid |  |  | FK → `departments(id)`, on delete restrict |
 | `designation_id` | uuid |  |  | FK → `designations(id)`, on delete restrict |
 | `location_id` | uuid |  |  | FK → `locations(id)`, on delete restrict |
@@ -218,7 +218,7 @@ A file attached to an employee. The bytes live in file storage, never in the dat
 | Column | Type | NN | Default | Keys and notes |
 |---|---|---|---|---|
 | `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
-| `category` | document_category | yes |  | enum [`document_category`](#enum-document-category) |
+| `category` | document_category | yes |  | enum [`document_category`](#enum-document_category) |
 | `title` | character varying(150) | yes |  |  |
 | `original_filename` | character varying(255) | yes |  |  |
 | `content_type` | character varying(100) | yes |  |  |
@@ -229,7 +229,7 @@ A file attached to an employee. The bytes live in file storage, never in the dat
 | `deleted_at` | timestamp with time zone |  |  |  |
 | `id` | uuid | yes |  | **PK** |
 | `document_type_id` | uuid |  |  | FK → `document_types(id)`, on delete restrict |
-| `review_status` | review_status |  |  | enum [`review_status`](#enum-review-status) |
+| `review_status` | review_status |  |  | enum [`review_status`](#enum-review_status) |
 | `review_note` | character varying(500) |  |  |  |
 | `reviewed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `reviewed_at` | timestamp with time zone |  |  |  |
@@ -245,7 +245,7 @@ A kind of document collected at onboarding (e.g. PAN card). HR decides which are
 |---|---|---|---|---|
 | `name` | character varying(120) | yes |  |  |
 | `description` | character varying(300) |  |  |  |
-| `category` | document_category | yes |  | enum [`document_category`](#enum-document-category) |
+| `category` | document_category | yes |  | enum [`document_category`](#enum-document_category) |
 | `is_mandatory` | boolean | yes |  |  |
 | `is_active` | boolean | yes |  |  |
 | `position` | integer | yes |  |  |
@@ -260,8 +260,8 @@ A kind of document collected at onboarding (e.g. PAN card). HR decides which are
 | Column | Type | NN | Default | Keys and notes |
 |---|---|---|---|---|
 | `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete restrict |
-| `exit_type` | exit_type | yes |  | enum [`exit_type`](#enum-exit-type) |
-| `status` | exit_status | yes |  | enum [`exit_status`](#enum-exit-status) |
+| `exit_type` | exit_type | yes |  | enum [`exit_type`](#enum-exit_type) |
+| `status` | exit_status | yes |  | enum [`exit_status`](#enum-exit_status) |
 | `requested_last_day` | date |  |  |  |
 | `last_working_day` | date |  |  |  |
 | `notice_given_on` | date |  |  |  |
@@ -325,7 +325,7 @@ One person's check-in and check-out for one date, with the shift as it was that 
 | `check_out_ip` | character varying(45) |  |  |  |
 | `check_in_network` | character varying(100) |  |  |  |
 | `check_out_network` | character varying(100) |  |  |  |
-| `mode` | attendance_mode | yes |  | enum [`attendance_mode`](#enum-attendance-mode) |
+| `mode` | attendance_mode | yes |  | enum [`attendance_mode`](#enum-attendance_mode) |
 | `shift_name` | character varying(80) |  |  |  |
 | `shift_start` | time without time zone |  |  |  |
 | `shift_end` | time without time zone |  |  |  |
@@ -348,13 +348,13 @@ One person's check-in and check-out for one date, with the shift as it was that 
 | Column | Type | NN | Default | Keys and notes |
 |---|---|---|---|---|
 | `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete restrict |
-| `kind` | attendance_request_kind | yes |  | enum [`attendance_request_kind`](#enum-attendance-request-kind) |
+| `kind` | attendance_request_kind | yes |  | enum [`attendance_request_kind`](#enum-attendance_request_kind) |
 | `start_date` | date | yes |  |  |
 | `end_date` | date | yes |  |  |
 | `check_in_time` | time without time zone |  |  |  |
 | `check_out_time` | time without time zone |  |  |  |
 | `reason` | text | yes |  |  |
-| `status` | attendance_request_status | yes |  | enum [`attendance_request_status`](#enum-attendance-request-status) |
+| `status` | attendance_request_status | yes |  | enum [`attendance_request_status`](#enum-attendance_request_status) |
 | `reviewer_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `reviewed_at` | timestamp with time zone |  |  |  |
 | `review_note` | character varying(500) |  |  |  |
@@ -435,7 +435,7 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete restrict |
 | `leave_type_id` | uuid | yes |  | FK → `leave_types(id)`, on delete restrict |
 | `leave_year` | integer | yes |  |  |
-| `kind` | leave_ledger_kind | yes |  | enum [`leave_ledger_kind`](#enum-leave-ledger-kind) |
+| `kind` | leave_ledger_kind | yes |  | enum [`leave_ledger_kind`](#enum-leave_ledger_kind) |
 | `days` | numeric(6,2) | yes |  |  |
 | `period` | character varying(20) |  |  |  |
 | `leave_request_id` | uuid |  |  | FK → `leave_requests(id)`, on delete restrict |
@@ -456,10 +456,10 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `leave_year` | integer | yes |  |  |
 | `start_date` | date | yes |  |  |
 | `end_date` | date | yes |  |  |
-| `half_day` | leave_half_day |  |  | enum [`leave_half_day`](#enum-leave-half-day) |
+| `half_day` | leave_half_day |  |  | enum [`leave_half_day`](#enum-leave_half_day) |
 | `days` | numeric(6,2) | yes |  |  |
 | `reason` | text | yes |  |  |
-| `status` | leave_status | yes |  | enum [`leave_status`](#enum-leave-status) |
+| `status` | leave_status | yes |  | enum [`leave_status`](#enum-leave_status) |
 | `reviewed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `reviewed_at` | timestamp with time zone |  |  |  |
 | `review_note` | character varying(500) |  |  |  |
@@ -489,10 +489,10 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `color` | character varying(7) | yes |  |  |
 | `description` | character varying(300) |  |  |  |
 | `is_paid` | boolean | yes |  |  |
-| `credit_method` | leave_credit_method | yes |  | enum [`leave_credit_method`](#enum-leave-credit-method) |
+| `credit_method` | leave_credit_method | yes |  | enum [`leave_credit_method`](#enum-leave_credit_method) |
 | `annual_days` | numeric(6,2) |  |  |  |
 | `prorate_on_joining` | boolean | yes |  |  |
-| `carry_forward` | leave_carry_forward | yes |  | enum [`leave_carry_forward`](#enum-leave-carry-forward) |
+| `carry_forward` | leave_carry_forward | yes |  | enum [`leave_carry_forward`](#enum-leave_carry_forward) |
 | `carry_forward_cap` | numeric(6,2) |  |  |  |
 | `allow_half_day` | boolean | yes |  |  |
 | `count_non_working_days` | boolean | yes |  |  |
@@ -559,7 +559,7 @@ One person's timesheet for one day.
 |---|---|---|---|---|
 | `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete restrict |
 | `work_date` | date | yes |  |  |
-| `status` | timesheet_status | yes |  | enum [`timesheet_status`](#enum-timesheet-status) |
+| `status` | timesheet_status | yes |  | enum [`timesheet_status`](#enum-timesheet_status) |
 | `total_minutes` | integer | yes |  |  |
 | `submitted_at` | timestamp with time zone |  |  |  |
 | `times_submitted` | integer | yes |  |  |
@@ -644,7 +644,7 @@ One employee's pay for one run, with the whole breakdown.
 | Column | Type | NN | Default | Keys and notes |
 |---|---|---|---|---|
 | `month` | date | yes |  | UQ |
-| `status` | payroll_run_status | yes |  | enum [`payroll_run_status`](#enum-payroll-run-status) |
+| `status` | payroll_run_status | yes |  | enum [`payroll_run_status`](#enum-payroll_run_status) |
 | `version` | integer | yes |  |  |
 | `created_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `finalized_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
@@ -679,8 +679,8 @@ What was released to the employee when a run was finalised. A correction adds a 
 |---|---|---|---|---|
 | `name` | character varying(80) | yes |  |  |
 | `code` | character varying(20) | yes |  |  |
-| `kind` | salary_component_kind | yes |  | enum [`salary_component_kind`](#enum-salary-component-kind) |
-| `method` | salary_component_method | yes |  | enum [`salary_component_method`](#enum-salary-component-method) |
+| `kind` | salary_component_kind | yes |  | enum [`salary_component_kind`](#enum-salary_component_kind) |
+| `method` | salary_component_method | yes |  | enum [`salary_component_method`](#enum-salary_component_method) |
 | `value` | numeric(14,4) |  |  |  |
 | `base_code` | character varying(20) |  |  |  |
 | `base_cap` | numeric(14,2) |  |  |  |
@@ -703,7 +703,7 @@ What was released to the employee when a run was finalised. A correction adds a 
 |---|---|---|---|---|
 | `program_id` | uuid | yes |  | FK → `training_programs(id)`, on delete restrict |
 | `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete restrict |
-| `source` | training_assign_source | yes |  | enum [`training_assign_source`](#enum-training-assign-source) |
+| `source` | training_assign_source | yes |  | enum [`training_assign_source`](#enum-training_assign_source) |
 | `assigned_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `assigned_at` | timestamp with time zone | yes | `now()` |  |
 | `due_date` | date |  |  |  |
@@ -723,7 +723,7 @@ What was released to the employee when a run was finalised. A correction adds a 
 |---|---|---|---|---|
 | `title` | character varying(150) | yes |  |  |
 | `description` | text |  |  |  |
-| `status` | training_program_status | yes |  | enum [`training_program_status`](#enum-training-program-status) |
+| `status` | training_program_status | yes |  | enum [`training_program_status`](#enum-training_program_status) |
 | `for_new_joiners` | boolean | yes |  |  |
 | `due_days` | integer |  |  |  |
 | `created_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
@@ -750,7 +750,7 @@ What was released to the employee when a run was finalised. A correction adds a 
 |---|---|---|---|---|
 | `program_id` | uuid | yes |  | FK → `training_programs(id)`, on delete cascade |
 | `position` | integer | yes |  |  |
-| `kind` | training_step_kind | yes |  | enum [`training_step_kind`](#enum-training-step-kind) |
+| `kind` | training_step_kind | yes |  | enum [`training_step_kind`](#enum-training_step_kind) |
 | `title` | character varying(150) | yes |  |  |
 | `body` | text |  |  |  |
 | `url` | character varying(1000) |  |  |  |
@@ -956,8 +956,6 @@ Values, in order: `document`, `link`, `text`
 
 Used by: `training_steps.kind`
 
-
-Used by: `training_steps.kind`
 
 ## Waiting to be merged
 

@@ -130,7 +130,7 @@ for title, g in groups:
             if col["col"] in pk: notes.append("**PK**")
             if col["col"] in fk: notes.append(fk[col["col"]])
             if col["col"] in uq1: notes.append("UQ")
-            if col["typ"] in {e["name"] for e in enums}: notes.append(f"enum [`{col['typ']}`](#enum-{col['typ'].replace('_', '-')})")
+            if col["typ"] in {e["name"] for e in enums}: notes.append(f"enum [`{col['typ']}`](#enum-{col['typ']})")
             d = (col["def"] or "").replace("|", "\\|")
             w(f"| `{col['col']}` | {col['typ']} | {'yes' if col['nn'] else ''} | {f'`{d}`' if d else ''} | {' · '.join(notes)} |")
         multi = [k for k in cons[t] if (k["typ"] == "u" and len(k["cols"]) > 1) or k["typ"] == "c" or (k["typ"] == "f" and len(k["cols"]) > 1) or (k["typ"] == "p" and len(k["cols"]) > 1)]
