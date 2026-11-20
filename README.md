@@ -68,7 +68,7 @@ Next: production readiness (Phase 11); see [`docs/DECISIONS.md`](docs/DECISIONS.
 ```
 backend/    FastAPI + SQLAlchemy + PostgreSQL (all business rules and security checks)
 frontend/   React + TypeScript + Vite + Tailwind (presentation only)
-docs/       Project context and the decision log
+docs/       Project context, the decision log, features, tech stack and the database schema (DATABASE_SCHEMA.md)
 docker-compose.yml   Local stack: Postgres, mail catcher, API, web
 ```
 
