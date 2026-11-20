@@ -1,0 +1,135 @@
+# YUVA HRMS: progress log
+
+What changed each day, in plain words. Built from the project's Git history (every change is a commit),
+so dates and items match what was actually done. Days with no changes aren't listed. Newest first.
+
+Status: everything below is in `main` unless marked **(preview)**, which means it's on a preview branch
+waiting for approval.
+
+Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system does today is in [FEATURES.md](FEATURES.md).
+
+---
+
+## Fri 20 Nov 2026
+
+- **Database schema document:** all 43 tables and 23 enum types, generated straight from the live database so it's exact
+  (docs/DATABASE_SCHEMA.md, and in the Claude project). A script regenerates it after any database change.
+- **This progress log.**
+
+## Thu 19 Nov 2026
+
+- **Onboarding: offer letter step.** After HR verifies a new hire's details and documents, HR releases the offer letter
+  (name and date filled in), emailed as a PDF. The new hire signs it digitally and uploads it; HR approves it and only then
+  is the account active. Until then the account is temporary and locked.
+- Onboarding fixes and polish:
+  - the Signed offer and Offer sent tabs failed to load (fixed)
+  - HR views the offer letter, signed copy and every document inside the page, without downloading
+  - the In progress tab was removed
+- **My Space (HR portal):** HR's own pages (profile, attendance, leave, timesheets, payslips, training) moved into one
+  module right after Home, with an overview holding HR's check-in and own cards. Other modules keep only the pages for
+  managing everyone.
+- **Merged into main:** the System Admin Home, the offer letter step and My Space, tested together (all tests passed).
+  GitHub's automatic check, failing since 16 Nov on code style, was fixed and passes again.
+- **Offboarding: relieving and experience letter (preview).** One combined letter, released by HR by hand from the last
+  working day; emailed to the leaver's personal email as a PDF and kept in their documents. Preview, Email again,
+  Reissue, and a Letter to send tab.
+- Docs: Features updated; decision log corrected (resigning is in the profile's Actions menu).
+
+## Wed 18 Nov 2026
+
+- **System Admin Home redesigned around access:**
+  - Needs your attention: leavers who can still sign in, HR's requests, locked accounts, failed invites,
+    people not signed in yet
+  - Access review: who holds which role and strong powers, with a Switch off button for leavers
+  - Sign-ins: wrong passwords per account, never signed in, no sign-in for 30+ days
+- Recent activity removed from Home (it's in the Audit log); HR's requests became a tile at the top.
+
+## Tue 17 Nov 2026
+
+- Home: indigo icon tiles made stronger so they no longer look grey next to the orange and teal ones.
+
+## Mon 16 Nov 2026
+
+- **Leavers are switched off at their next request**, not only by the hourly job (a leaver could stay signed in while
+  the computer slept).
+- Greeting: the typing caret stays on the line and disappears when typing ends.
+- **Home in YUVA colours:**
+  - tinted section icons and an attendance split bar
+  - highlighted counts and numbers that count up
+  - a network motif and a gradient headcount chart
+- Your own picture shows a profile icon instead of your initials.
+
+## Sat 14 Nov 2026
+
+- **Email:** a private settings file for a real email account (kept out of Git), and a command to send a test email.
+
+## Fri 13 Nov 2026
+
+- Docs: features at a glance, and the technical overview (tech stack).
+- Shift form: "same hours for every working day" quick fill; fields aligned.
+- Holidays: clearer message for a duplicate date, and the list jumps to that year.
+- Leave types: the short code was removed; HR no longer enters or sees it.
+- Form errors now name the field, e.g. "Personal email: This is required."
+- **Home layout:** today's attendance on top for everyone; quick actions removed for all roles; cards spread out when
+  nothing is waiting.
+
+## Thu 12 Nov 2026
+
+- **YUVA branding:**
+  - Employee ID badge and Home banner
+  - the real YUVA logo on sign-in, in the menu and as the favicon (the Y on a white circle, as on yuva-ai.com)
+  - branded emails and payslips
+- Light theme only (dark mode removed).
+- Sign-in page fits the screen and shows sign-in help.
+- Add employee: mobile is required; work location removed everywhere; the legal company name
+  (YUVA Intelli AI Solutions Pvt Ltd) on payslips, emails and sign-in.
+- Pop-ups: soft shadow with a faint YUVA-orange glow.
+- Employee menu: "My" dropped except on My profile.
+- Background wash from yuva-ai.com on every page.
+- Home: typewriter greeting, once per sign-in.
+- **Leave approval** shows the balance before and after, who else is away, and the days not counted.
+- **Phones:** bottom tab bar (Home, Attendance, Leave, Payslips, More).
+- Home: today first, then what's waiting; balances, next holiday and pay on the right.
+
+## Wed 11 Nov 2026
+
+- **Roles rework:** System Admin, HR Admin and Employee; HR approves everything; no Manager role.
+- Project brief (v2) updated to match the confirmed decisions.
+- **Phase 10: dashboards.**
+- Menu: modules with their pages, opening on hover.
+- Decision recorded: office static IP being bought from ACT.
+- YUVA brand colours (indigo, orange accent) and the Outfit and Inter fonts.
+- UI review:
+  - activity in plain words
+  - phone layouts
+  - an Actions menu on profiles
+  - one date picker everywhere
+- Developer setup: the web app picks up file changes under Docker on Windows.
+
+## Tue 10 Nov 2026
+
+- **Phase 6: leave.**
+- **Phase 7: timesheets.**
+- **Phase 8: payroll.**
+- **Phase 9: internal training.**
+
+## Fri 6 Nov 2026
+
+- **Phase 5: attendance** (office-network check-in, shifts, holidays, requests).
+
+## Thu 5 Nov 2026
+
+- **Phase 2: employee database.**
+- **Phase 3: onboarding.**
+- **Phase 4: offboarding.**
+
+## Wed 4 Nov 2026
+
+- **Phase 1: foundation:** sign-in, roles and permissions, audit log, email, and the app shell.
+- Fixed an API start-up crash.
+- First interface redesign, with a light/dark theme switch (dark mode was later removed, on 12 Nov).
+
+---
+
+Not done yet: **Phase 11, production readiness** (hosting, real email sending, backups, monitoring, security review),
+waiting on the hosting decision.
