@@ -634,7 +634,8 @@ def today_view(db: Session, user: User, ip: IPAddress | None) -> TodayOut:
     return TodayOut(
         day=day, network=NetworkCheck(ip=str(ip) if ip else None, network=net.name if net else None, allowed=allowed),
         can_check_in=day.check_in is None and day.status != "not_employed",
-        can_check_out=day.check_in is not None, left_early_enabled=ctx.left_early,
+        # Not before the joining date, even if HR moved the date after a check-in (20 Nov 2026).
+        can_check_out=day.check_in is not None and day.status != "not_employed", left_early_enabled=ctx.left_early,
         starts_on=starts_on, first_day=first_day,
     )
 

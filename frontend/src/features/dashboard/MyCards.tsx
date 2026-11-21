@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { CalendarHeart, ChevronRight, ClipboardList, Receipt, Sun, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { SectionIcon } from '@/components/brand'
+import { CardHead, EmptyLine } from '@/components/brand'
 
 import * as attApi from '@/api/attendance'
 import * as dashApi from '@/api/dashboard'
@@ -11,18 +11,21 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { formatDate } from '@/lib/labels'
 import { money, monthName } from '@/features/payroll/shared'
 
-/** Home: the latest released payslip. Hidden until there is one. */
+/** Home: the latest released payslip; until there is one, a line saying when it comes (20 Nov 2026). */
 export function LatestPayslipCard() {
   const { can } = useAuth()
   const list = useQuery({ queryKey: ['payslips'], queryFn: payApi.myPayslips, enabled: can('me.payslips') })
   const p = list.data?.[0]
-  if (!p) return null
+  if (!can('me.payslips') || list.isPending || list.isError) return null
+  if (!p) return (
+    <Card className="p-6">
+      <CardHead icon={Wallet} tone="orange" title="Latest payslip" />
+      <EmptyLine>No payslips yet. Your first one shows here once HR finalises a month’s payroll.</EmptyLine>
+    </Card>
+  )
   return (
     <Card className="p-6">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="flex items-center gap-3"><SectionIcon icon={Wallet} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Latest payslip</h2></span>
-        <Link to="/me/payslips" className="text-[14px] font-semibold text-brand hover:underline">All payslips</Link>
-      </div>
+      <CardHead icon={Wallet} tone="orange" title="Latest payslip" to="/me/payslips" link="All payslips" />
       <Link to="/me/payslips" className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-surface-2/60" aria-label={`${monthName(p.month)} payslip, net pay ${money(p.net)}`}>
         <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-brand-soft text-brand"><Receipt aria-hidden className="size-5" /></span>
         <span className="min-w-0 flex-1">
@@ -58,7 +61,7 @@ export function UnsentTimesheetsCard() {
 
 const dayName = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long' })
 
-/** Home: the next company holidays (this year, and next year's once December comes). Hidden when none are set. */
+/** Home: the next company holidays (this year, and next year's once December comes); a line when none are set (20 Nov 2026). */
 export function NextHolidayCard() {
   const now = new Date()
   const y = now.getFullYear()
@@ -66,12 +69,18 @@ export function NextHolidayCard() {
   const thisYear = useQuery({ queryKey: ['holidays', y], queryFn: () => attApi.holidays(y), staleTime: 3_600_000 })
   const nextYear = useQuery({ queryKey: ['holidays', y + 1], queryFn: () => attApi.holidays(y + 1), staleTime: 3_600_000, enabled: now.getMonth() === 11 })
   const upcoming = [...(thisYear.data ?? []), ...(nextYear.data ?? [])].filter((h) => h.date >= today).sort((a, b) => a.date.localeCompare(b.date))
-  if (!upcoming.length) return null
+  if (thisYear.isPending || thisYear.isError) return null
+  if (!upcoming.length) return (
+    <Card className="p-6">
+      <CardHead icon={Sun} tone="teal" title="Next holiday" />
+      <EmptyLine>No upcoming holidays added yet. They show here once HR adds them.</EmptyLine>
+    </Card>
+  )
   const [next, ...rest] = upcoming
   const inDays = Math.round((new Date(`${next.date}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000)
   return (
     <Card className="p-6">
-      <span className="mb-3 flex items-center gap-3"><SectionIcon icon={Sun} tone="teal" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Next holiday</h2></span>
+      <CardHead icon={Sun} tone="teal" title="Next holiday" />
       <div className="flex items-center gap-3">
         <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><CalendarHeart aria-hidden className="size-5" /></span>
         <span className="min-w-0 flex-1">

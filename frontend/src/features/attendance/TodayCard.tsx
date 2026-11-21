@@ -63,15 +63,15 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
           <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
             <div>
               <p className="text-[12.5px] font-semibold text-ink-3">Check-in</p>
-              <p className="tabular text-[26px] leading-tight font-bold">{d.check_in ?? '—'}</p>
+              <p className="tabular text-[26px] leading-tight font-bold">{(!opensOn && d.check_in) || '—'}</p>
             </div>
             <div>
               <p className="text-[12.5px] font-semibold text-ink-3">Check-out</p>
-              <p className="tabular text-[26px] leading-tight font-bold">{d.check_out ?? '—'}</p>
+              <p className="tabular text-[26px] leading-tight font-bold">{(!opensOn && d.check_out) || '—'}</p>
             </div>
             <div>
-              <p className="text-[12.5px] font-semibold text-ink-3">{d.check_out ? 'Time in office' : 'So far'}</p>
-              <p className="tabular text-[26px] leading-tight font-bold">{d.check_in ? hours(soFar) : '—'}</p>
+              <p className="text-[12.5px] font-semibold text-ink-3">{!opensOn && d.check_out ? 'Time in office' : 'So far'}</p>
+              <p className="tabular text-[26px] leading-tight font-bold">{!opensOn && d.check_in ? hours(soFar) : '—'}</p>
             </div>
           </div>
         </div>
