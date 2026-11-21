@@ -369,6 +369,9 @@ export type AttendanceToday = {
   can_check_in: boolean
   can_check_out: boolean
   left_early_enabled: boolean
+  /** Before the joining date: when check-in opens, and that day's shift (20 Nov 2026). */
+  starts_on: string | null
+  first_day: AttendanceDay | null
 }
 
 export type RequestKind = 'correction' | 'work_from_home' | 'on_duty'

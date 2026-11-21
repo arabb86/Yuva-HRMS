@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { BookOpen, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { SectionIcon } from '@/components/brand'
+import { CardHead, EmptyLine } from '@/components/brand'
 
 import * as trApi from '@/api/training'
 import { Card } from '@/components/ui'
@@ -14,13 +14,19 @@ export function HomeTrainingCard() {
   const { can } = useAuth()
   const mine = useQuery({ queryKey: ['training', 'mine'], queryFn: trApi.mine, enabled: can('me.training') })
   const open = (mine.data ?? []).filter((a) => !a.completed_at)
-  if (!open.length) return null
+  if (!can('me.training') || mine.isPending || mine.isError) return null
+  // Nothing to finish: a line instead of an empty gap (20 Nov 2026).
+  if (!open.length) return (
+    <Card className="p-6">
+      <CardHead icon={BookOpen} tone="orange" title="Training" to={mine.data?.length ? '/me/training' : undefined} link="My training" />
+      <EmptyLine>
+        {mine.data?.length === 1 ? 'All done: you’ve finished your training.' : mine.data?.length ? `All done: you’ve finished all ${mine.data.length} of your trainings.` : 'No training assigned yet. Anything HR assigns you shows here.'}
+      </EmptyLine>
+    </Card>
+  )
   return (
     <Card className="p-6">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="flex items-center gap-3"><SectionIcon icon={BookOpen} tone="orange" /><h2 className="text-[17px] font-bold tracking-[-0.01em]">Training to finish</h2></span>
-        <Link to="/me/training" className="text-[14px] font-semibold text-brand hover:underline">My training</Link>
-      </div>
+      <CardHead icon={BookOpen} tone="orange" title="Training" note={`${open.length} to finish`} to="/me/training" link="My training" />
       <ul className="divide-y divide-line">
         {open.slice(0, 3).map((a) => (
           <li key={a.id}>

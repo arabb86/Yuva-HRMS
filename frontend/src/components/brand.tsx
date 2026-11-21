@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
+import { Link } from 'react-router-dom'
 
 import { cx } from '@/lib/cx'
 
@@ -49,4 +50,28 @@ export function SectionIcon({ icon: Icon, tone = 'indigo' }: { icon: import('luc
       <Icon className="size-5" />
     </span>
   )
+}
+
+/**
+ * The one header every Home card uses (20 Nov 2026): icon tile, title, and at most one link on the right.
+ * A short note under the title only where it adds something.
+ */
+export function CardHead({ icon, tone, title, note, to, link }: {
+  icon: import('lucide-react').LucideIcon; tone?: keyof typeof ICON_TONES; title: string; note?: React.ReactNode; to?: string; link?: string
+}) {
+  return (
+    <div className="mb-4 flex items-center gap-3">
+      <SectionIcon icon={icon} tone={tone} />
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate text-[17px] font-bold tracking-[-0.01em]">{title}</h2>
+        {note && <p className="truncate text-[13px] text-ink-3">{note}</p>}
+      </div>
+      {to && link && <Link to={to} className="flex-none text-[14px] font-semibold text-brand hover:underline">{link}</Link>}
+    </div>
+  )
+}
+
+/** A card's empty state: one quiet line, not a padded box (20 Nov 2026). */
+export function EmptyLine({ children }: { children: React.ReactNode }) {
+  return <p className="text-[14px] leading-relaxed text-ink-3">{children}</p>
 }
