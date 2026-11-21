@@ -14,6 +14,7 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
+import { dueText } from '@/features/training/shared'
 import { KIND, STATUS, localDate } from '@/features/attendance/shared'
 import { LEAVE_STATUS, TypeDot, num } from '@/features/leave/shared'
 import { cx } from '@/lib/cx'
@@ -215,12 +216,14 @@ function GettingStartedCard({ startsOn, shift }: { startsOn: string; shift: { na
   const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
   const nextHoliday = (holidays.data ?? []).filter((h) => h.date >= startsOn).sort((a, b) => a.date.localeCompare(b.date))[0]
   const assigned = training.data?.length ?? 0
+  const open = (training.data ?? []).filter((a) => !a.completed_at)
   const rows: { icon: LucideIcon; title: string; text: string; to?: string; link?: string }[] = [
     { icon: CalendarCheck, title: `First day: ${day(startsOn)}`,
       text: `${shift ? `${shift.name} shift, ${shift.start}–${shift.end}. ` : ''}Check in from the office network when you arrive.` },
     { icon: IdCard, title: 'Your details', text: 'Check your profile is correct. To change anything other than your contact details, ask HR.', to: '/me/profile', link: 'My profile' },
-    ...(can('me.training') ? [{ icon: BookOpen, title: 'Training',
-      text: assigned ? `${assigned} ${assigned === 1 ? 'training is' : 'trainings are'} waiting for you.` : 'Nothing assigned yet. Anything HR assigns you shows here.',
+    // Training with something to do gets its own highlighted block above the list (21 Nov 2026).
+    ...(can('me.training') && !open.length ? [{ icon: BookOpen, title: 'Training',
+      text: assigned ? 'All done: you’ve finished the training HR assigned you.' : 'Nothing assigned yet. Anything HR assigns you shows here.',
       ...(assigned ? { to: '/me/training', link: 'Open' } : {}) }] : []),
     ...(can('me.payslips') ? [{ icon: Wallet, title: 'Pay', text: 'Your first payslip shows here once HR finalises your first month’s payroll.' }] : []),
     { icon: Sun, title: 'Holidays', text: nextHoliday ? `Next: ${nextHoliday.name}, ${day(nextHoliday.date)}.` : 'No upcoming holidays added yet.' },
@@ -228,6 +231,32 @@ function GettingStartedCard({ startsOn, shift }: { startsOn: string; shift: { na
   return (
     <Card className="p-6">
       <CardHead icon={Rocket} tone="orange" title="Getting started" note={`You join on ${day(startsOn)}. Here’s what to expect.`} />
+      {can('me.training') && open.length > 0 && (
+        <div className="mb-4 rounded-xl bg-attention-soft p-4 ring-1 ring-attention/30">
+          <div className="flex items-center gap-2">
+            <BookOpen aria-hidden className="size-[18px] flex-none text-attention" />
+            <span className="font-semibold">Training to do</span>
+            <span className="rounded-full bg-attention px-2 py-0.5 text-[12px] font-semibold text-white">{open.length}</span>
+          </div>
+          <p className="mt-1 text-[14px] text-ink-2">You can start before your first day.</p>
+          <ul className="mt-3 space-y-2">
+            {open.slice(0, 3).map((a) => (
+              <li key={a.id}>
+                <Link to={`/me/training/${a.id}`} className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2.5 shadow-card hover:bg-surface-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold [overflow-wrap:anywhere]">{a.program.title}</span>
+                    <span className={cx('block text-[13px]', a.overdue ? 'font-semibold text-bad' : 'text-ink-3')}>
+                      {dueText(a)}{a.steps_total ? ` · ${a.steps_done} of ${a.steps_total} steps` : ''}
+                    </span>
+                  </span>
+                  <span className="flex-none rounded-lg bg-brand px-3 py-1.5 text-[13.5px] font-semibold text-on-brand">{a.started_at ? 'Continue' : 'Start'}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {open.length > 3 && <Link to="/me/training" className="mt-2 inline-block text-[13px] font-semibold text-brand hover:underline">See all {open.length}</Link>}
+        </div>
+      )}
       <ul className="divide-y divide-line">
         {rows.map((r) => (
           <li key={r.title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
