@@ -9,7 +9,18 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Sat 21 Nov 2026
+
+- **Merged into main:** the new Employee Home (all tests passed on the combined code).
+- Employee Home: the Getting started card highlights open training, with each training's due date, steps done and a
+  Start/Continue button.
+- **Manager role reviewed** on Rizwana's branch (`Rizwana/feature`, not merged): it follows the agreed rules, but needs a
+  few fixes before merging (no new tests yet, one existing test to update, code-style errors, a small migration mismatch).
+
 ## Fri 20 Nov 2026
+
+- **Employee Home:** This week (each day's attendance and timesheet), My requests, a fuller Leave card, and an organised
+  two-column layout; before joining, a Getting started card.
 
 - **Database schema document:** all 43 tables and 23 enum types, generated straight from the live database so it's exact
   (docs/DATABASE_SCHEMA.md, and in the Claude project). A script regenerates it after any database change.
