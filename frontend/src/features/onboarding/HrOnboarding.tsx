@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
-  Send, UserPlus, X,
+  Send, ShieldCheck, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -19,6 +19,7 @@ import { cx } from '@/lib/cx'
 import { formatDateTime, timeAgo } from '@/lib/format'
 import { GENDERS, ONBOARDING_STATUS, formatDate } from '@/lib/labels'
 import { DocumentRow } from './NewHirePage'
+import { RolePicker, useAssignableRoles } from './RolePicker'
 
 /* ---------------------------------------------------------------- list */
 
@@ -238,6 +239,15 @@ function Review({ view }: { view: OnboardingView }) {
     onSuccess: async (v) => { await apply(v); toast('good', `A new invite is on its way to ${e.personal_email}.`) },
     onError: fail,
   })
+  // Roles: HR's choice until onboarding is complete (23 Nov 2026).
+  const roleChoices = useAssignableRoles(view.can_change_roles)
+  const [changingRoles, setChangingRoles] = useState(false)
+  const [roleDraft, setRoleDraft] = useState<string[]>([])
+  const saveRoles = useMutation({
+    mutationFn: () => onbApi.setRoles(e.id, roleDraft),
+    onSuccess: async (v) => { await apply(v); setChangingRoles(false); toast('good', `Role updated for ${e.full_name}.`) },
+    onError: fail,
+  })
   const done = (key: string) => view.checklist.find((i) => i.key === key)?.done
   const a = e.address
   const download = async (docId: string) => {
@@ -325,6 +335,24 @@ function Review({ view }: { view: OnboardingView }) {
             </div>
           </div>
         )}
+        {view.roles.length > 0 && (
+          <div className="mt-5 flex flex-col gap-3 rounded-xl border border-line bg-surface-2 p-4 sm:flex-row sm:items-center">
+            <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-brand-tint text-brand-ink"><ShieldCheck aria-hidden className="size-5" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-1.5 font-semibold">Role {view.roles.map((r) => <Tag key={r.code}>{r.name}</Tag>)}</p>
+              <p className="text-[13.5px] text-ink-3">
+                {view.can_change_roles
+                  ? 'What they can see and do once they’re active. You can change it until onboarding is complete.'
+                  : 'Onboarding is complete, so only the System Admin can change roles now.'}
+              </p>
+            </div>
+            {view.can_change_roles && (
+              <Button size="sm" variant="secondary" onClick={() => { setRoleDraft(view.roles.map((r) => r.code)); setChangingRoles(true) }}>
+                <Pencil aria-hidden className="size-3.5" /> Change role
+              </Button>
+            )}
+          </div>
+        )}
         {view.status === 'returned' && view.note && (
           <div className="mt-5"><Banner kind="info" title="Sent back with this note">{view.note}</Banner></div>
         )}
@@ -393,6 +421,19 @@ function Review({ view }: { view: OnboardingView }) {
           )}
         </Card>
       </div>
+
+      <Dialog open={changingRoles} onClose={() => setChangingRoles(false)} title={`Role for ${e.full_name}`}
+        description="What they can see and do once they’re active. After onboarding is complete, only the System Admin can change it.">
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (roleDraft.length) saveRoles.mutate() }}>
+          {roleChoices.data
+            ? <RolePicker roles={roleChoices.data} value={roleDraft} onChange={setRoleDraft} error={roleDraft.length ? undefined : 'Choose at least one role.'} />
+            : <Skeleton className="h-40" />}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setChangingRoles(false)}>Cancel</Button>
+            <Button type="submit" busy={saveRoles.isPending} disabled={!roleDraft.length}>Save role</Button>
+          </div>
+        </form>
+      </Dialog>
 
       <Dialog open={sendingBack} onClose={() => setSendingBack(false)} title="Send back for changes?"
         description={`${e.full_name} gets an email with your note and can edit again. Rejected documents show your reason.`}>

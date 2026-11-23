@@ -13,6 +13,8 @@ from app.core.permissions import BUILT_IN
 from app.models import AuditLog, Employee, Role, User
 from app.models.employee import EmploymentStatus
 from app.schemas.admin import AccessReviewOut, FailedSignIns, ReviewPerson, RoleCount
+from app.services import audit
+from app.services.audit import RequestMeta
 from app.services.onboarding import org_today
 
 DORMANT_DAYS = 30
@@ -29,6 +31,57 @@ POWERS: list[tuple[str, set[str]]] = [
 def _person(u: User, note: str | None = None, at: datetime | None = None) -> ReviewPerson:
     return ReviewPerson(user_id=u.id, employee_id=u.username, name=u.employee.full_name,
                         roles=sorted(r.name for r in u.roles), note=note, at=at)
+
+
+def hr_grants(db: Session) -> list[ReviewPerson]:
+    """Strong powers HR gave during onboarding (23 Nov 2026) that the System Admin hasn't looked at yet.
+
+    Read from the audit log: HR's latest role change for each person, kept while they still hold a role
+    it added with a strong power, until the System Admin marks it as looked at.
+    """
+    rows = db.scalars(select(AuditLog).where(AuditLog.action == "user.roles.set_by_hr").order_by(AuditLog.occurred_at.desc())).all()
+    reviewed = {
+        entity_id: at for entity_id, at in db.execute(
+            select(AuditLog.entity_id, func.max(AuditLog.occurred_at))
+            .where(AuditLog.action == "access.hr_grant.reviewed").group_by(AuditLog.entity_id)
+        ).all()
+    }
+    roles = {r.code: r for r in db.scalars(select(Role)).all()}
+    # Per person: every role HR added since the System Admin last looked, the latest change first.
+    pending: dict[str, list[AuditLog]] = {}
+    for row in rows:
+        if row.entity_id in reviewed and reviewed[row.entity_id] >= row.occurred_at:
+            continue
+        pending.setdefault(row.entity_id, []).append(row)
+
+    today = org_today()
+    out: list[ReviewPerson] = []
+    for entity_id, changes in pending.items():
+        u = db.get(User, entity_id)
+        if u is None or not u.is_active or u.employee.employment_status == EmploymentStatus.exited \
+                or (u.employee.date_of_exit and u.employee.date_of_exit < today):
+            continue
+        added: set[str] = set()
+        for row in changes:
+            added |= set(row.details.get("after", [])) - set(row.details.get("before", []))
+        added &= set(u.role_codes)  # only what they still hold
+        perms = {p.code for c in added if c in roles for p in roles[c].permissions}
+        labels = [label for label, ps in POWERS if perms & ps]
+        if not labels:
+            continue
+        strong = sorted(roles[c].name for c in added if {p.code for p in roles[c].permissions} & set().union(*(ps for _, ps in POWERS)))
+        latest = changes[0]
+        by = db.get(User, latest.actor_user_id) if latest.actor_user_id else None
+        note = f"{', '.join(strong)} given by {by.employee.full_name if by else 'HR'} · " + " · ".join(labels)
+        out.append(_person(u, note, latest.occurred_at))
+    out.sort(key=lambda p: p.at, reverse=True)
+    return out
+
+
+def mark_hr_grant_reviewed(db: Session, user: User, actor: User, meta: RequestMeta) -> None:
+    audit.record(db, "access.hr_grant.reviewed", actor_id=actor.id, meta=meta, entity_type="user", entity_id=user.id,
+                 details={"employee_id": user.username, "roles": user.role_codes})
+    db.commit()
 
 
 def review(db: Session) -> AccessReviewOut:
@@ -76,6 +129,7 @@ def review(db: Session) -> AccessReviewOut:
                                               AuditLog.details["reason"].astext == "unknown_id")
     ) or 0
 
-    return AccessReviewOut(accounts=len(active), leavers_active=leavers, powers=powers, roles=roles, never_signed_in=never, dormant=dormant,
+    return AccessReviewOut(accounts=len(active), leavers_active=leavers, hr_grants=hr_grants(db),
+                           powers=powers, roles=roles, never_signed_in=never, dormant=dormant,
                            dormant_days=DORMANT_DAYS, failed_by_account=by_account, failed_unknown_ids=unknown,
                            failed_days=FAILED_DAYS)

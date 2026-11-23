@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowRight, Inbox, KeyRound, Lock, LogIn, MailWarning, ShieldAlert, ShieldCheck, UserMinus, UserRoundX, type LucideIcon,
+  ArrowRight, Check, Inbox, KeyRound, Lock, LogIn, MailWarning, ShieldAlert, ShieldCheck, UserMinus, UserRoundX, type LucideIcon,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
@@ -52,6 +52,8 @@ function NeedsAttention({ s, r }: { s: AdminSummary; r: AccessReview }) {
   const hr = useHrRequests()
   const items: { n: number; one: string; many: string; to: string; icon: LucideIcon; bad?: boolean }[] = [
     { n: r.leavers_active.length, one: 'leaver can still sign in', many: 'leavers can still sign in', to: '#access-review', icon: UserRoundX, bad: true },
+    // Shown only when there's something to check, so the usual row of tiles stays as it was (23 Nov 2026).
+    ...(r.hr_grants.length ? [{ n: r.hr_grants.length, one: 'strong role given by HR to check', many: 'strong roles given by HR to check', to: '#access-review', icon: ShieldAlert }] : []),
     ...(hr.on ? [{ n: hr.total, one: 'request from HR to approve', many: 'requests from HR to approve', to: '/approvals', icon: Inbox }] : []),
     { n: s.locked_accounts, one: 'locked account', many: 'locked accounts', to: '/admin/users?status=locked', icon: Lock },
     { n: s.failed_invite_emails, one: 'invite email failed', many: 'invite emails failed', to: '/admin/users?status=pending', icon: MailWarning },
@@ -61,7 +63,7 @@ function NeedsAttention({ s, r }: { s: AdminSummary; r: AccessReview }) {
   return (
     <section aria-labelledby="admin-waiting-h">
       <h2 id="admin-waiting-h" className="mb-3 text-[15px] font-bold">{total ? 'Needs your attention' : 'Nothing needs your attention'}</h2>
-      <ul className={cx('grid grid-cols-2 gap-3', items.length > 4 ? 'md:grid-cols-3 xl:grid-cols-5' : 'xl:grid-cols-4')}>
+      <ul className={cx('grid grid-cols-2 gap-3', items.length > 5 ? 'md:grid-cols-3' : items.length > 4 ? 'md:grid-cols-3 xl:grid-cols-5' : 'xl:grid-cols-4')}>
         {items.map(({ n, one, many, to, icon: Icon, bad }) => {
           const tile = cx('group relative flex h-full items-center gap-3 overflow-hidden rounded-2xl border p-4 transition motion-safe:hover:-translate-y-0.5 hover:shadow-card',
             !n ? 'border-line bg-surface hover:bg-surface-2' : bad ? 'border-bad/40 bg-bad-soft/60 hover:bg-bad-soft' : 'border-attention/40 bg-attention-soft/50 hover:bg-attention-soft')
@@ -130,6 +132,8 @@ function AccessCard({ r, onSwitchOff }: { r: AccessReview; onSwitchOff: (p: Revi
         </div>
       )}
 
+      {r.hr_grants.length > 0 && <HrGrants people={r.hr_grants} />}
+
       <h3 className="mb-3 text-[13.5px] font-semibold text-ink-2">Who has which role <span className="font-normal text-ink-3">· {r.accounts} active accounts</span></h3>
       <BarList items={r.roles.map((x) => ({ label: x.name, count: x.count }))} total={r.accounts} />
       <p className="mt-2 text-[12.5px] text-ink-3">Someone can hold more than one role, so these can add up to more than {r.accounts}.</p>
@@ -147,6 +151,39 @@ function AccessCard({ r, onSwitchOff }: { r: AccessReview; onSwitchOff: (p: Revi
         ))}
       </ul>
     </Card>
+  )
+}
+
+/** Strong powers HR gave a new hire during onboarding (23 Nov 2026): the System Admin checks each one. */
+function HrGrants({ people }: { people: ReviewPerson[] }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const ok = useMutation({
+    mutationFn: (p: ReviewPerson) => adminApi.reviewHrGrant(p.user_id),
+    onSuccess: (data, p) => { qc.setQueryData(['access-review'], data); toast('good', `Marked as checked: ${p.name}.`) },
+    onError: () => toast('bad', 'That didn’t work. Try again.'),
+  })
+  return (
+    <div className="mb-5 rounded-xl border border-attention/40 bg-attention-soft/50 p-4">
+      <p className="flex items-center gap-2 text-[14px] font-semibold"><ShieldAlert aria-hidden className="size-4 text-accent-ink" />
+        {people.length === 1 ? 'HR gave this person a strong role during onboarding' : 'HR gave these people strong roles during onboarding'}</p>
+      <p className="mt-0.5 text-[13px] text-ink-2">Check each one is expected. To take a role away, use Change roles on Users.</p>
+      <ul className="mt-1 divide-y divide-attention/20">
+        {people.map((p) => (
+          <li key={p.user_id} className="flex items-start gap-3 py-2.5">
+            <Avatar name={p.name} seed={p.employee_id} size={32} />
+            <div className="min-w-0 flex-1">
+              <Link to={`/admin/users?q=${encodeURIComponent(p.employee_id)}`} className="text-[14px] font-semibold hover:underline">{p.name}</Link>
+              <span className="text-[12.5px] text-ink-3"> · {p.employee_id}</span>
+              <p className="text-[12.5px] text-ink-2">{p.note} · <span className="text-ink-3">{timeAgo(p.at)}</span></p>
+            </div>
+            <Button size="sm" variant="secondary" busy={ok.isPending && ok.variables?.user_id === p.user_id} onClick={() => ok.mutate(p)}>
+              <Check aria-hidden className="size-3.5" />Looks right
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

@@ -41,6 +41,7 @@ from app.schemas.onboarding import (
     OnboardingSelfIn,
     OnboardingSummary,
     OnboardingView,
+    RoleChoice,
 )
 from app.services import audit, offer_letter_pdf
 from app.services import employees as emp_service
@@ -212,7 +213,11 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
             activate_blockers = ["Release the offer letter first. The account becomes active once you approve the signed copy."]
     offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
 
+    hr_view = not is_self and emp.user is not None
+    roles = [RoleChoice(code=r.code, name=r.name, description=r.description) for r in sorted(emp.user.roles, key=lambda r: r.name)] if hr_view else []
     return OnboardingView(
+        roles=roles,
+        can_change_roles=hr_view and emp.onboarding_status != OnboardingStatus.active,
         status=emp.onboarding_status.value,
         editable=editable,
         note=emp.onboarding_note,

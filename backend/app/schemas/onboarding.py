@@ -142,6 +142,16 @@ class OfferOut(BaseModel):
     signed_filename: str | None
 
 
+class RolesIn(BaseModel):
+    roles: list[str]
+
+
+class RoleChoice(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
+
+
 class OnboardingView(BaseModel):
     status: str
     editable: bool
@@ -165,6 +175,9 @@ class OnboardingView(BaseModel):
     release_blockers: list[str]
     can_upload_signed: bool
     employee: EmployeeDetail
+    # The new hire's roles; HR can change them until onboarding is complete (23 Nov 2026). Shown to HR only.
+    roles: list[RoleChoice] = []
+    can_change_roles: bool = False
 
 
 class OnboardingListItem(EmployeeListItem):

@@ -153,6 +153,15 @@ def get_access_review(_: User = Depends(require("users.read")), db: Session = De
     return access_review.review(db)
 
 
+@router.post("/admin/access-review/hr-grants/{user_id}/reviewed", response_model=AccessReviewOut)
+def review_hr_grant(user_id: uuid.UUID, request: Request, actor: User = Depends(require("users.write")),
+                    db: Session = Depends(get_db)):
+    """The System Admin has looked at roles HR gave this person; it leaves Needs your attention."""
+    target = user_service.get_user(db, user_id)
+    access_review.mark_hr_grant_reviewed(db, target, actor, RequestMeta.from_request(request))
+    return access_review.review(db)
+
+
 @router.get("/roles", response_model=list[RoleOut])
 def list_roles(_: User = Depends(require("roles.read")), db: Session = Depends(get_db)):
     return role_service.list_roles(db)
