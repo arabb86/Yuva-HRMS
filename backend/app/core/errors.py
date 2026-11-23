@@ -62,6 +62,8 @@ def _plain_message(msg: str) -> str:
              "Input should be a valid date": "Enter a date.", "Input should be a valid integer": "Enter a whole number."}
     if msg in plain:
         return plain[msg]
+    if "less than or equal to 1440" in msg:
+        return "A day can't have more than 24 hours."
     if msg.startswith("String should have at least"):
         return "This is too short."
     if msg.startswith("String should have at most"):
@@ -86,7 +88,10 @@ def register_error_handlers(app: FastAPI) -> None:
                 details[field] = msg
                 labels[field] = _label(loc)
         # Name the fields in the message itself, so every form says what to fix (13 Nov 2026).
-        named = [f"{labels[f]}: {m}" for f, m in details.items()]
+        named = [
+            m if m == "A day can't have more than 24 hours." else f"{labels[f]}: {m}"
+            for f, m in details.items()
+        ]
         message = named[0] if len(named) == 1 else "Check these: " + " ".join(named[:3]) + (" …" if len(named) > 3 else "")
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

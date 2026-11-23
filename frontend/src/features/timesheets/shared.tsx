@@ -127,6 +127,10 @@ export function DayDrawer({ day, employeeId, onClose }: { day: string | null; em
     const b = body()
     const bad = b.findIndex((e) => !e.category_id || e.minutes <= 0 || e.description.length < 2)
     if (bad >= 0) { setError(`Row ${bad + 1}: choose a category, enter the hours and say what you did.`); return null }
+    if (total > 24 * 60 || b.some((e) => e.minutes > 24 * 60)) {
+      setError("A day can't have more than 24 hours.")
+      return null
+    }
     return b
   }
   const saveM = useMutation({
