@@ -22,10 +22,13 @@ from app.schemas.onboarding import (
     OnboardingSummary,
     OnboardingView,
     OptionalNoteIn,
+    RoleChoice,
+    RolesIn,
 )
 from app.services import employees as emp_service
 from app.services import onboarding as svc
 from app.services import settings as settings_service
+from app.services import users as user_service
 from app.services.audit import RequestMeta
 from app.services.email import deliver
 
@@ -143,6 +146,12 @@ def put_onboarding_settings(body: OnboardingSettings, request: Request, actor: U
     return OnboardingSettings(**settings_service.put(db, "onboarding", body.model_dump(), actor, RequestMeta.from_request(request)))
 
 
+@router.get("/onboarding/roles", response_model=list[RoleChoice])
+def assignable_roles(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """Roles HR can give a new hire (23 Nov 2026): every role except the System Admin's and roles that manage users."""
+    return [RoleChoice(code=r.code, name=r.name, description=r.description) for r in user_service.hr_assignable_roles(db)]
+
+
 @router.get("/document-types", response_model=list[DocumentTypeOut])
 def document_types(include_inactive: bool = True, _: User = Depends(require_any("onboarding.manage", "employees.read")),
                    db: Session = Depends(get_db)):
@@ -194,6 +203,15 @@ def activate_onboarding(employee_id: uuid.UUID, request: Request, background: Ba
     emp, rel = _hr_target(db, actor, employee_id)
     for email in svc.activate(db, emp, actor, RequestMeta.from_request(request)):
         background.add_task(deliver, email)
+    return svc.view(db, emp, actor, rel)
+
+
+@router.put("/onboarding/{employee_id}/roles", response_model=OnboardingView)
+def set_onboarding_roles(employee_id: uuid.UUID, body: RolesIn, request: Request,
+                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """HR changes a new hire's roles; refused once onboarding is complete (then it's the System Admin's job)."""
+    emp, rel = _hr_target(db, actor, employee_id)
+    user_service.set_roles_in_onboarding(db, emp, body.roles, actor, RequestMeta.from_request(request))
     return svc.view(db, emp, actor, rel)
 
 

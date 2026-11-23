@@ -48,6 +48,8 @@ export type EmployeeCreate = {
   designation_id?: string | null
   location_id?: string | null
   skip_onboarding?: boolean
+  /** Roles they start with; Employee if left out (23 Nov 2026). */
+  roles?: string[]
 }
 export const createEmployee = (body: EmployeeCreate) => api<EmployeeDetail>('/employees', { method: 'POST', body })
 

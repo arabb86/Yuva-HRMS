@@ -1,5 +1,5 @@
 import { api, downloadFile } from './client'
-import type { DocumentType, EmergencyContact, EmployeeDocument, OnboardingListItem, OnboardingSummary, OnboardingView } from './types'
+import type { DocumentType, EmergencyContact, EmployeeDocument, OnboardingListItem, OnboardingSummary, OnboardingView, RoleChoice } from './types'
 
 /* The new hire */
 export const getMine = () => api<OnboardingView>('/onboarding/me')
@@ -37,6 +37,8 @@ export const get = (id: string) => api<OnboardingView>(`/onboarding/${id}`)
 export const review = (id: string, docId: string, status: 'verified' | 'rejected', note?: string) =>
   api<OnboardingView>(`/onboarding/${id}/documents/${docId}/review`, { method: 'POST', body: { status, note: note || null } })
 export const sendBack = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/return`, { method: 'POST', body: { note } })
+export const assignableRoles = () => api<RoleChoice[]>('/onboarding/roles')
+export const setRoles = (id: string, roles: string[]) => api<OnboardingView>(`/onboarding/${id}/roles`, { method: 'PUT', body: { roles } })
 export const activate = (id: string) => api<OnboardingView>(`/onboarding/${id}/activate`, { method: 'POST' })
 export const flag = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/flag`, { method: 'POST', body: { note: note || null } })
 export const resendInvite = (id: string) => api<OnboardingView>(`/onboarding/${id}/resend-invite`, { method: 'POST' })

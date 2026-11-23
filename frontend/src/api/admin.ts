@@ -27,3 +27,4 @@ export const listAudit = (query: AuditQuery) => api<Page<AuditEntry>>('/audit-lo
 
 export const getSummary = () => api<AdminSummary>('/admin/summary')
 export const getAccessReview = () => api<AccessReview>('/admin/access-review')
+export const reviewHrGrant = (userId: string) => api<AccessReview>(`/admin/access-review/hr-grants/${userId}/reviewed`, { method: 'POST' })

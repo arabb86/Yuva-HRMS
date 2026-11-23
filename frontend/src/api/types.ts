@@ -93,6 +93,8 @@ export type ReviewPerson = { user_id: string; employee_id: string; name: string;
 export type AccessReview = {
   accounts: number
   leavers_active: ReviewPerson[]
+  /** Strong powers HR gave during onboarding that the System Admin hasn't looked at yet (23 Nov 2026). */
+  hr_grants: ReviewPerson[]
   powers: ReviewPerson[]
   roles: { code: string; name: string; count: number; built_in: boolean }[]
   never_signed_in: ReviewPerson[]
@@ -244,7 +246,13 @@ export type OnboardingView = {
   release_blockers: string[]
   can_upload_signed: boolean
   employee: EmployeeDetail
+  /** The new hire's roles; HR can change them until onboarding is complete (23 Nov 2026). HR only. */
+  roles: RoleChoice[]
+  can_change_roles: boolean
 }
+
+/** A role HR can give a new hire. */
+export type RoleChoice = { code: string; name: string; description: string | null }
 
 export type OfferInfo = {
   letter_id: string

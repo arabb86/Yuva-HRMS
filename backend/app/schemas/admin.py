@@ -151,6 +151,7 @@ class AccessReviewOut(BaseModel):
 
     accounts: int  # active accounts, including people who haven't signed in yet
     leavers_active: list[ReviewPerson]
+    hr_grants: list[ReviewPerson] = []  # strong powers HR gave during onboarding, not yet looked at (23 Nov 2026)
     powers: list[ReviewPerson]
     roles: list[RoleCount]
     never_signed_in: list[ReviewPerson]
