@@ -11,7 +11,9 @@ services:
       POSTGRES_USER: yuva
       POSTGRES_PASSWORD: yuva-dev-only
       POSTGRES_DB: yuva_hrms
-    ports: ["5433:5432"]
+    # Port on your own computer: 5432 unless you set DB_PORT in a .env file next to this one
+    # (git-ignored), e.g. DB_PORT=5433 if 5432 is already taken on your machine.
+    ports: ["${DB_PORT:-5432}:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U yuva -d yuva_hrms"]

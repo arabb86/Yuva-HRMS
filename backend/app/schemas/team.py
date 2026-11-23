@@ -1,11 +1,10 @@
 import uuid
-from datetime import date, datetime
-from typing import Literal
+from datetime import date
 
 from pydantic import BaseModel
 
 from app.schemas.attendance import RequestOut
-from app.schemas.employees import OrgItemOut, PersonRef, Ref
+from app.schemas.employees import Ref
 from app.schemas.leave import LeaveRequestOut
 from app.schemas.timesheets import TimesheetOut
 

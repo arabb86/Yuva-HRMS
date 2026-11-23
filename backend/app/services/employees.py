@@ -362,7 +362,11 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
         from app.models import Role
         mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == data.reporting_manager_id, Role.code == "manager"))
         if mgr_user is None:
-            raise bad_request("invalid_manager", "Only people with the Manager role can be someone's manager.", {"reporting_manager_id": "Must have Manager role."})
+            raise bad_request(
+                "invalid_manager",
+                "Only people with the Manager role can be someone's manager.",
+                {"reporting_manager_id": "Must have Manager role."},
+            )
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
@@ -436,7 +440,11 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
             from app.models import Role
             mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == mgr_id, Role.code == "manager"))
             if mgr_user is None:
-                raise bad_request("invalid_manager", "Only people with the Manager role can be someone's manager.", {"reporting_manager_id": "Must have Manager role."})
+                raise bad_request(
+                    "invalid_manager",
+                    "Only people with the Manager role can be someone's manager.",
+                    {"reporting_manager_id": "Must have Manager role."},
+                )
     if values.get("shift_id"):
         from app.models import Shift
 

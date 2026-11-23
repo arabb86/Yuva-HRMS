@@ -1,28 +1,23 @@
 import uuid
-from datetime import date, timedelta
-from decimal import Decimal
+from datetime import timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.core.errors import bad_request, not_found
 from app.models import (
     AttendanceDay,
     AttendanceRequest,
     Employee,
     EmploymentStatus,
-    Holiday,
     LeaveRequest,
     LeaveStatus,
-    RequestKind,
     RequestStatus,
     Timesheet,
     TimesheetStatus,
     User,
 )
-from app.schemas.attendance import RequestOut
 from app.schemas.employees import Ref
-from app.schemas.leave import LeaveRequestOut
 from app.schemas.team import (
     TeamApprovalsOut,
     TeamCandidateOut,
@@ -30,10 +25,8 @@ from app.schemas.team import (
     TeamSummaryOut,
     UpcomingPerson,
 )
-from app.schemas.timesheets import TimesheetOut
 from app.services import attendance as att_svc
 from app.services import audit
-from app.services import employees as emp_svc
 from app.services import leave as leave_svc
 from app.services import timesheets as ts_svc
 from app.services.audit import RequestMeta
@@ -53,11 +46,11 @@ def _team_employees(db: Session, manager_id: uuid.UUID) -> list[Employee]:
 def get_summary(db: Session, manager_user: User) -> TeamSummaryOut:
     if not manager_user.employee_id:
         return TeamSummaryOut(team_count=0, present_today=0, on_leave_today=0, pending_approvals=0)
-    
+
     today = att_svc.org_today()
     members = _team_employees(db, manager_user.employee_id)
     team_ids = [m.id for m in members]
-    
+
     if not team_ids:
         return TeamSummaryOut(team_count=0, present_today=0, on_leave_today=0, pending_approvals=0)
 
@@ -147,7 +140,7 @@ def get_summary(db: Session, manager_user: User) -> TeamSummaryOut:
 def list_members(db: Session, manager_user: User) -> list[TeamMemberOut]:
     if not manager_user.employee_id:
         return []
-    
+
     today = att_svc.org_today()
     members = _team_employees(db, manager_user.employee_id)
     team_ids = [m.id for m in members]
@@ -220,7 +213,7 @@ def list_members(db: Session, manager_user: User) -> list[TeamMemberOut]:
 def add_member(db: Session, manager_user: User, employee_id: uuid.UUID, meta: RequestMeta) -> TeamMemberOut:
     if manager_user.employee_id == employee_id:
         raise bad_request("self_team_not_allowed", "You cannot add yourself to your own team.")
-    
+
     target = db.get(Employee, employee_id)
     if target is None or target.employment_status != EmploymentStatus.active:
         raise not_found("Employee not found.")
@@ -260,7 +253,7 @@ def remove_member(db: Session, manager_user: User, employee_id: uuid.UUID, meta:
     target = db.get(Employee, employee_id)
     if target is None:
         raise not_found("Employee not found.")
-    
+
     if target.reporting_manager_id != manager_user.employee_id:
         raise bad_request("not_team_member", "This person is not in your team.")
 

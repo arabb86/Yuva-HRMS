@@ -99,7 +99,10 @@ def test_permission_denials(client):
         for role in db.scalars(select(Role)).all():
             payroll = {p.code for p in role.permissions} & {"payroll.read", "payroll.manage"}
             assert payroll == ({"payroll.read", "payroll.manage"} if role.code == "hr_admin" else set())
-        assert db.scalar(select(Role).where(Role.code == "manager")) is None
+        # Manager is a built-in role again (20 Nov 2026): team work only, no pay and no admin powers.
+        manager = db.scalar(select(Role).where(Role.code == "manager"))
+        assert manager is not None
+        assert {p.code for p in manager.permissions} >= {"team.read", "team.approve", "team.manage"}
 
 
 def test_custom_roles(client):
