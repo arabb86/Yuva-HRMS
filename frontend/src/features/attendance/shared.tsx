@@ -32,6 +32,7 @@ export const STATUS: Record<DayStatus, { label: string; tone: Tone }> = {
 export const KIND: Record<RequestKind, string> = { correction: 'Correction', work_from_home: 'Work from home', on_duty: 'On duty' }
 export const REQ_STATUS: Record<AttendanceRequest['status'], { label: string; tone: Tone }> = {
   pending: { label: 'Waiting', tone: 'attention' },
+  manager_approved: { label: 'Waiting for HR', tone: 'brand' },
   approved: { label: 'Approved', tone: 'good' },
   rejected: { label: 'Rejected', tone: 'bad' },
   cancelled: { label: 'Cancelled', tone: 'neutral' },
@@ -386,7 +387,9 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
                 <p className="tabular mt-0.5 text-[13.5px] font-medium text-ink-2">{requestWhen(r)}</p>
                 <p className="mt-1 text-[14px]">“{r.reason}”</p>
                 <p className="mt-1 text-[12.5px] text-ink-3">
-                  Asked {timeAgo(r.created_at)}{r.reviewed_by && ` · ${REQ_STATUS[r.status].label} by ${r.reviewed_by}`}{r.review_note && `: ${r.review_note}`}
+                  Asked {timeAgo(r.created_at)}
+                  {r.manager_name && ` · Approved by manager ${r.manager_name}${r.manager_note ? `: “${r.manager_note}”` : ''}`}
+                  {r.reviewed_by && ` · ${REQ_STATUS[r.status].label} by ${r.reviewed_by}`}{r.review_note && `: ${r.review_note}`}
                 </p>
               </div>
               {r.can_review && (

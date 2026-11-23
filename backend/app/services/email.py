@@ -167,6 +167,17 @@ LEAVE_EMAILS = {
         [f"{c['employee_name']} ({c['employee_code']}) has applied for {c['leave_type']}: {c['when']}, {c['days']}.",
          f"Reason: {c['reason']}", "Sign in to approve or reject it."],
     ),
+    "leave_manager_approved": lambda c, s: (
+        f"Leave approved by manager: {c['when']}",
+        [f"Your manager ({c['reviewer']}) approved your {c['leave_type']} for {c['when']} ({c['days']}).",
+         "Your request has been forwarded to HR for final approval.",
+         *([f"Manager note: {c['note']}"] if c.get("note") else [])],
+    ),
+    "leave_waiting_hr": lambda c, s: (
+        f"Leave awaiting HR approval: {c['employee_name']}, {c['when']}",
+        [f"{c['employee_name']} ({c['employee_code']})'s leave ({c['leave_type']}, {c['when']}) was approved by manager {c['reviewer']}.",
+         "Sign in to HR to review and finalize."],
+    ),
     "leave_approved": lambda c, s: (
         f"Leave approved: {c['when']}",
         [f"Your {c['leave_type']} for {c['when']} ({c['days']}) has been approved by {c['reviewer']}.",

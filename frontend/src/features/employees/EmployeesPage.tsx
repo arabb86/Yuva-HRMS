@@ -51,11 +51,13 @@ export function EmployeesPage() {
   const [q, setQ] = useState(params.get('q') ?? '')
   const [creating, setCreating] = useState(false)
   const org = useOrgLists()
+  const managers = useQuery({ queryKey: ['employees', 'managers'], queryFn: empApi.listManagers })
 
   const filters = {
     q: params.get('q') ?? '',
     department_id: params.get('department') ?? '',
     employment_type: params.get('type') ?? '',
+    manager_id: params.get('manager') ?? '',
     status: (params.get('status') ?? 'active') as 'active' | 'exited' | 'all',
     sort: (params.get('sort') ?? 'name') as 'id' | 'name' | 'joining',
     page: Number(params.get('page') ?? 1),
@@ -73,7 +75,7 @@ export function EmployeesPage() {
     queryFn: () => empApi.listEmployees({ ...filters, page_size: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   })
-  const anyFilter = !!(filters.q || filters.department_id || filters.employment_type || filters.status !== 'active')
+  const anyFilter = !!(filters.q || filters.department_id || filters.employment_type || filters.manager_id || filters.status !== 'active')
   const totalPages = employees.data ? Math.max(1, Math.ceil(employees.data.total / PAGE_SIZE)) : 1
   const noOrgYet = org.departments.length === 0 && org.designations.length === 0
 
@@ -116,6 +118,10 @@ export function EmployeesPage() {
             <Select label="Employment type" value={filters.employment_type} onChange={(e) => setFilter('type', e.target.value)} className="sm:w-36">
               <option value="">All types</option>
               {Object.entries(EMPLOYMENT_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+            <Select label="Manager" value={filters.manager_id} onChange={(e) => setFilter('manager', e.target.value)} className="sm:w-40">
+              <option value="">All managers</option>
+              {managers.data?.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
             </Select>
             <Select label="Status" value={filters.status} onChange={(e) => setFilter('status', e.target.value === 'active' ? '' : e.target.value)} className="sm:w-32">
               <option value="active">Current</option>
@@ -161,6 +167,7 @@ export function EmployeesPage() {
                     <SortButton label="Employee ID" active={filters.sort === 'id'} onClick={() => setFilter('sort', 'id')} />
                   </th>
                   <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold lg:table-cell">Department</th>
+                  <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold xl:table-cell">Manager</th>
                   <th scope="col" className="hidden px-3 pt-4 pb-2 font-semibold md:table-cell">Type</th>
                   <th scope="col" className="hidden px-3 pt-4 pb-2 md:table-cell">
                     <SortButton label="Joined" active={filters.sort === 'joining'} onClick={() => setFilter('sort', 'joining')} />
@@ -182,6 +189,7 @@ export function EmployeesPage() {
                     </td>
                     <td className="tabular hidden px-3 py-3.5 font-semibold tracking-[0.03em] text-ink-2 md:table-cell">{e.employee_id}</td>
                     <td className="hidden px-3 py-3.5 lg:table-cell">{e.department?.name ?? <span className="text-ink-3">—</span>}</td>
+                    <td className="hidden px-3 py-3.5 text-[13.5px] text-ink-2 xl:table-cell">{e.reporting_manager?.full_name ?? <span className="text-ink-3">—</span>}</td>
                     <td className="hidden px-3 py-3.5 md:table-cell">
                       {e.employment_status === 'exited' ? <StatusPill tone="neutral">Exited</StatusPill> : e.employment_type ? <Tag>{EMPLOYMENT_TYPES[e.employment_type]}</Tag> : <span className="text-ink-3">—</span>}
                     </td>

@@ -21,15 +21,17 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 - **Employee Home:** This week (each day's attendance and timesheet), My requests, a fuller Leave card, and an organised
   two-column layout; before joining, a Getting started card.
-
+- **Manager role and two-step approvals built (branch `preview/manager-role`):**
+  - Built-in `manager` role added with `team.read`, `team.approve`, `team.manage` and self-service permissions.
+  - Reporting manager relationship added to employees; HR assigns managers; employees cannot self-manage.
+  - Team management: managers can add and remove active direct reports (`team.manage`), audited with change history.
+  - Two-step approvals: leave, timesheets, and attendance requests from employees with a manager go to the manager first (status moves to `manager_approved`, "Waiting for HR"). Once manager-approved, HR gives final approval. If an employee has no manager, HR decides alone in one step. HR can step in to decide requests waiting on a manager.
+  - Server-enforced data privacy: direct reports' sensitive fields (documents, bank details, PAN, DOB, address, emergency contacts, pay, training progress) are hidden from managers.
+  - UI screens: added `Team` module (`/team`, `/team/approvals`, `/team/attendance`, `/team/leave`, `/team/timesheets`), Manager Home widget, reporting manager selector in profile, and manager filter in HR directory.
+  - Alembic migration `0014_manager_role.py` created and applied.
 - **Database schema document:** all 43 tables and 23 enum types, generated straight from the live database so it's exact
-  (docs/DATABASE_SCHEMA.md, and in the Claude project). A script regenerates it after any database change.
-- **This progress log.**
+  (docs/DATABASE_SCHEMA.md).
 - **Merged into main:** the relieving and experience letter (all tests passed on the combined code).
-- **Manager role:** a decision brief was prepared for a colleague (who becomes a manager, what they approve and see).
-  Paused until the answers come back; nothing built yet.
-- **Manager role decided** (two-step approvals: manager, then HR; team-only access; personal data hidden) and handed to a
-  colleague as a task document to build.
 - **Before joining:** the check-in card stays visible on Home with Check in switched off, saying when it opens; the profile
   says "Joining" until the date.
 

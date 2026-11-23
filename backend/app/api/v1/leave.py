@@ -36,7 +36,7 @@ MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
 
 me_dep = require("me.leave")
 hr_dep = require("leave.manage")
-review_dep = require_any("leave.manage", APPROVE_HR)
+review_dep = require_any("leave.manage", APPROVE_HR, "team.approve")
 
 
 def _send(background: BackgroundTasks, emails) -> None:
@@ -120,7 +120,7 @@ def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, background: Back
 # ---------------------------------------------------------------- HR (and the named approver for HR's own requests)
 
 @router.get("/leave/requests", response_model=list[LeaveRequestOut])
-def requests(status_filter: str | None = Query(default="pending", alias="status", pattern="^(pending|approved|rejected|cancelled)$"),
+def requests(status_filter: str | None = Query(default="pending", alias="status", pattern="^(pending|manager_approved|approved|rejected|cancelled)$"),
              q: str | None = Query(default=None, max_length=100), hr_only: bool = False, user: User = Depends(review_dep),
              db: Session = Depends(get_db)):
     return svc.queue(db, user, status_filter, q, hr_only)

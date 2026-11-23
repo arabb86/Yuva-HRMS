@@ -137,6 +137,7 @@ class EmployeeListItem(BaseModel):
     date_of_joining: date | None
     employment_status: EmploymentStatus
     date_of_exit: date | None = None
+    reporting_manager: PersonRef | None = None
 
 
 class Address(BaseModel):
@@ -151,7 +152,7 @@ class Address(BaseModel):
 class Viewer(BaseModel):
     """What the person viewing this profile may do. The server enforces each of these anyway."""
 
-    relation: Literal["hr", "self"]
+    relation: Literal["hr", "self", "manager"]
     can_edit_employment: bool
     can_edit_personal: bool
     can_edit_contact: bool
@@ -213,6 +214,7 @@ class EmployeeCreateIn(BaseModel):
     department_id: uuid.UUID | None = None
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
+    reporting_manager_id: uuid.UUID | None = None
     # Someone who already works here is added as active; a new hire goes through onboarding.
     skip_onboarding: bool = False
 
@@ -236,6 +238,7 @@ class EmployeeUpdateIn(_AddressFields):
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     shift_id: uuid.UUID | None = None
+    reporting_manager_id: uuid.UUID | None = None
     bank_account_number: str | None = Field(default=None, max_length=24)
     bank_ifsc: str | None = Field(default=None, max_length=11)
     bank_name: str | None = Field(default=None, max_length=120)

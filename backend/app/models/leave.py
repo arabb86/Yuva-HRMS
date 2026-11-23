@@ -113,6 +113,7 @@ class LeaveLedger(UUIDPk, Base):
 
 class LeaveStatus(str, enum.Enum):
     pending = "pending"
+    manager_approved = "manager_approved"
     approved = "approved"
     rejected = "rejected"
     cancelled = "cancelled"
@@ -145,6 +146,11 @@ class LeaveRequest(UUIDPk, Timestamps, Base):
     reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_note: Mapped[str | None] = mapped_column(String(500))
+
+    # Manager review step (20 Nov 2026)
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    manager_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    manager_note: Mapped[str | None] = mapped_column(String(500))
 
     cancelled_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

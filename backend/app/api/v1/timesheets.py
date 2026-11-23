@@ -33,7 +33,7 @@ MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
 
 me_dep = require("me.timesheets")
 hr_dep = require("timesheets.manage")
-review_dep = require_any("timesheets.manage", APPROVE_HR)
+review_dep = require_any("timesheets.manage", APPROVE_HR, "team.approve")
 
 
 # ---------------------------------------------------------------- the employee
@@ -74,7 +74,7 @@ def recall(day: date, request: Request, user: User = Depends(me_dep), db: Sessio
 # ---------------------------------------------------------------- HR (and the named approver for HR's own days)
 
 @router.get("/timesheets", response_model=list[TimesheetOut])
-def queue(status_filter: str | None = Query(default="submitted", alias="status", pattern="^(submitted|approved|rejected|all)$"),
+def queue(status_filter: str | None = Query(default="submitted", alias="status", pattern="^(submitted|manager_approved|approved|rejected|all)$"),
           employee_id: uuid.UUID | None = None, month: str | None = MONTH, hr_only: bool = False,
           user: User = Depends(review_dep), db: Session = Depends(get_db)):
     return svc.queue(db, user, None if status_filter == "all" else status_filter, employee_id, month, hr_only)

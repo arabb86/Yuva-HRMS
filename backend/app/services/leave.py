@@ -73,7 +73,7 @@ from app.services.email import OutgoingEmail, queue_email
 from app.services.staff import staff
 
 ZERO = Decimal("0")
-OPEN = (LeaveStatus.pending, LeaveStatus.approved)
+OPEN = (LeaveStatus.pending, LeaveStatus.manager_approved, LeaveStatus.approved)
 
 
 def _now() -> datetime:
@@ -282,7 +282,7 @@ def _sum(db: Session, emp_id, type_id, year: int, *kinds: LedgerKind) -> Decimal
 def _booked(db: Session, emp_id, type_id, year: int, exclude: uuid.UUID | None = None) -> Decimal:
     q = select(func.coalesce(func.sum(LeaveRequest.days), 0)).where(
         LeaveRequest.employee_id == emp_id, LeaveRequest.leave_type_id == type_id, LeaveRequest.leave_year == year,
-        LeaveRequest.status == LeaveStatus.pending)
+        LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.manager_approved)))
     if exclude:
         q = q.where(LeaveRequest.id != exclude)
     return _d(db.scalar(q))
@@ -593,7 +593,7 @@ MANAGE = "leave.manage"
 
 
 def relation(db: Session, viewer: User, emp: Employee) -> str | None:
-    """self, hr, or approver (the person named to decide HR's own requests, for those people only)."""
+    """self, hr, approver (for HR's requests), or manager (direct reports)."""
     perms = viewer.permission_codes
     if viewer.employee_id == emp.id:
         return "self"
@@ -601,6 +601,8 @@ def relation(db: Session, viewer: User, emp: Employee) -> str | None:
         return "hr"
     if APPROVE_HR in perms and approvals.goes_to_named(db, emp, MANAGE):
         return "approver"
+    if "team.read" in perms and emp.reporting_manager_id == viewer.employee_id:
+        return "manager"
     return None
 
 
@@ -613,15 +615,15 @@ def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> tuple[LeaveRequ
 
 
 def can_review(db: Session, viewer: User, r: LeaveRequest) -> bool:
-    if r.status != LeaveStatus.pending:
+    if r.status not in (LeaveStatus.pending, LeaveStatus.manager_approved):
         return False
-    return approvals.can_decide(db, viewer, r.employee, MANAGE)
+    return approvals.can_decide(db, viewer, r.employee, MANAGE, status=r.status.value)
 
 
 def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
     """(can cancel, only the remaining days)."""
     today = att.org_today()
-    if r.status == LeaveStatus.pending:
+    if r.status in (LeaveStatus.pending, LeaveStatus.manager_approved):
         return rel == "self", False
     if r.status != LeaveStatus.approved or r.end_date < today:
         return False, False
@@ -633,12 +635,13 @@ def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
 
 def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = None) -> LeaveRequestOut:
     rel = rel or relation(db, viewer, r.employee) or "hr"
-    names = _names(db, {r.reviewed_by_id, r.cancelled_by_id})
+    names = _names(db, {r.reviewed_by_id, r.cancelled_by_id, r.manager_id})
     can_cancel, remaining = _cancel_rule(viewer, r, rel)
     return LeaveRequestOut(
         id=r.id, employee=emp_service.to_list_item(r.employee), leave_type=type_out(r.leave_type), leave_year=r.leave_year,
         start_date=r.start_date, end_date=r.end_date, half_day=r.half_day, days=_d(r.days), reason=r.reason, status=r.status,
         created_at=r.created_at, reviewed_by=names.get(r.reviewed_by_id), reviewed_at=r.reviewed_at, review_note=r.review_note,
+        manager_id=r.manager_id, manager_name=names.get(r.manager_id), manager_action_at=r.manager_action_at, manager_note=r.manager_note,
         cancelled_by=names.get(r.cancelled_by_id), cancelled_at=r.cancelled_at,
         cancel_note=r.cancel_note, original_end_date=r.original_end_date, document_name=r.document_name,
         document_required=_document_required(r.leave_type, _d(r.days)) and not r.document_key,
@@ -675,12 +678,49 @@ def review_context(db: Session, r: LeaveRequest) -> ReviewContext:
 
 def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str | None, meta: RequestMeta) -> list[OutgoingEmail]:
     if not can_review(db, viewer, r):
-        if r.status != LeaveStatus.pending:
+        if r.status not in (LeaveStatus.pending, LeaveStatus.manager_approved):
             raise conflict("already_decided", "This leave has already been dealt with.")
         raise forbidden("cannot_review", "You can’t decide this leave.")
     if not approve and not note:
         raise bad_request("note_required", "Say why you’re rejecting it.", {"note": "Add a short reason."})
     lt = r.leave_type
+
+    is_manager_step = (
+        r.employee.reporting_manager_id
+        and viewer.employee_id == r.employee.reporting_manager_id
+        and r.status == LeaveStatus.pending
+    )
+
+    if is_manager_step:
+        reviewer = viewer.employee.full_name if viewer.employee else "Manager"
+        r.manager_id = viewer.id
+        r.manager_action_at = _now()
+        r.manager_note = note
+        if approve:
+            r.status = LeaveStatus.manager_approved
+            audit.record(db, "leave.manager_approved", actor_id=viewer.id, meta=meta, entity_type="employee",
+                         entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
+                                                           "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
+                                                           "days": str(_d(r.days)), "note": note})
+            emails = [_mail(db, r.employee, "leave_manager_approved", r, reviewer=reviewer, note=note or "")]
+            for hr_u in approvals.hr_deciders(db, r.employee, MANAGE):
+                if hr_u.employee and hr_u.employee.personal_email:
+                    emails.append(_mail(db, hr_u.employee, "leave_waiting_hr", r, reviewer=reviewer, note=note or ""))
+        else:
+            r.status = LeaveStatus.rejected
+            audit.record(db, "leave.manager_rejected", actor_id=viewer.id, meta=meta, entity_type="employee",
+                         entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
+                                                           "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
+                                                           "days": str(_d(r.days)), "note": note})
+            emails = [_mail(db, r.employee, "leave_rejected", r, reviewer=reviewer, note=note or "")]
+        db.commit()
+        return emails
+
+    # HR step (or HR stepping in at Step 1)
+    if r.status == LeaveStatus.pending and r.employee.reporting_manager_id:
+        if not r.manager_note:
+            r.manager_note = "Skipped by HR"
+
     if approve:
         if _document_required(lt, _d(r.days)) and not r.document_key and not note:
             raise conflict("document_required", f"{lt.name} over {fmt_days(_d(lt.document_after_days))} needs a supporting "
@@ -765,7 +805,9 @@ def my_requests(db: Session, user: User) -> list[LeaveRequestOut]:
 def queue(db: Session, viewer: User, status: str | None, q: str | None, hr_only: bool = False) -> list[LeaveRequestOut]:
     """HR: everyone's requests but their own. The named approver (without HR access): HR's requests only."""
     stmt = select(LeaveRequest).join(LeaveRequest.employee).where(LeaveRequest.employee_id != viewer.employee_id)
-    if status:
+    if status == "pending":
+        stmt = stmt.where(LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.manager_approved)))
+    elif status:
         stmt = stmt.where(LeaveRequest.status == LeaveStatus(status))
     if q:
         like = f"%{q.strip().lower()}%"

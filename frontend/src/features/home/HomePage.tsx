@@ -17,6 +17,7 @@ import { AdminHome } from '@/features/dashboard/AdminHome'
 import { MyHome } from '@/features/home/EmployeeCards'
 import { HrRequestsCard } from '@/features/approvals/HrRequestsCard'
 import { HrDashboard } from '@/features/dashboard/HrDashboard'
+import { MyTeamCard } from '@/features/team/MyTeamCard'
 
 /** The greeting types itself out once per browser session (on the first Home visit after signing in), not on every visit. */
 function firstGreeting(): boolean {
@@ -124,6 +125,7 @@ export function HomePage() {
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:has-[>div:empty]:grid-cols-[minmax(0,1fr)]">
         <div className="peer flex flex-col gap-6 empty:hidden">
           {/* What's waiting on you; balances, holidays and pay sit on the right (12 Nov 2026). */}
+          {can('team.read') && <MyTeamCard />}
           <HrRequestsCard />
           {canOnboard && (
             <Card className="p-6">

@@ -19,7 +19,7 @@ from reportlab.platypus import (
 )
 
 OUT = Path(__file__).with_name("PROJECT_CONTEXT.pdf")
-REVISED = "11 November 2026"
+REVISED = "21 November 2026"
 
 # Liberation Sans has Helvetica's proportions and the glyphs we need (₹, →, −); fall back to Helvetica.
 FONT, BOLD = "Helvetica", "Helvetica-Bold"
@@ -200,29 +200,31 @@ story += table(["Screen", "Purpose"], [
 
 # ---------------------------------------------------------------- 3
 story += section("3. User roles and authorization")
-story += confirmed("Decided 11 November 2026. Three built-in roles; there is no Manager role and no reporting manager. "
-                   "Managers do not stand between HR and employees: HR approves everyone’s requests. This replaces the first "
-                   "version’s four roles and reporting-manager approvals.")
+story += confirmed("Decided 20 November 2026. Four built-in roles: System Admin, HR Admin, Manager, and Employee. "
+                   "The Manager role is added for team leadership with two-step approvals (Manager approves first, then HR "
+                   "gives final sign-off). Employees without a manager continue with single-step HR approval.")
 story += table(["Role", "Responsibilities"], [
     ["System Admin", "Administration only: user accounts, roles (including custom roles) and the audit log. No access to "
                      "employee records, onboarding, offboarding, attendance, leave, timesheets, payroll or training. Chooses "
                      "who approves HR’s own requests, and approves them until someone else is chosen. Not counted in HR’s "
                      "lists (directory, attendance, leave, payroll, training) unless also given the Employee role."],
     ["HR Admin", "Everything to do with employees and their work: records, organisation setup, onboarding, offboarding, "
-                 "attendance, leave, timesheets, payroll and training. Approves everyone’s leave, timesheets and attendance "
-                 "requests, except their own."],
+                 "attendance, leave, timesheets, payroll and training. Gives final approval on team requests, and approves "
+                 "everyone’s requests directly if they have no manager."],
+    ["Manager", "Team leadership: view direct reports' work details (team.read), manage team members (team.manage), and "
+                "approve team leave, timesheets, and attendance requests (team.approve). Sensitive personal details "
+                "(documents, bank info, PAN, DOB, address, emergency contacts, pay) are strictly hidden."],
     ["Employee", "Their own profile, attendance, leave, timesheets, payslips and training."],
     ["Custom roles", "Created by the System Admin when needed (for example CEO or CFO), with whatever access is ticked, up to "
                      "every module including pay. Only the System Admin creates or changes roles."],
 ], [0.22, 0.78])
 story += [P("Approvals", h2),
           bullets([
-              "HR approves every employee’s leave, timesheets and attendance requests (corrections, work from home, on duty).",
-              "HR’s own requests go to one specific person the System Admin chooses, for example the CEO. Until someone is "
-              "chosen, the System Admin decides them. That person sees only HR’s requests.",
-              "The chosen person’s own requests go to HR like anyone else’s. The only HR person can’t be chosen, because nobody "
-              "would be left to approve their own requests.",
-              "Single-level approval: one decision, no chain.",
+              "Two-step approvals: when an employee has a reporting manager, leave, timesheets, and attendance requests go to the manager first (status moves to manager_approved, 'Waiting for HR'). Once manager-approved, HR gives final approval.",
+              "If an employee has no manager, HR approves alone in one step.",
+              "HR can step in to decide requests still waiting on a manager ('Skipped by HR').",
+              "Managers' own requests go to their reporting manager, then HR.",
+              "HR’s own requests go to one specific person the System Admin chooses, for example the CEO. Until someone is chosen, the System Admin decides them.",
           ]),
           P("Authorization rules", h2),
           bullets([
@@ -500,12 +502,10 @@ story += [P("The first version asked for a full design before any code: reposito
 story += section("16. Decision register")
 story += table(["Topic", "Status"], [
     ["Organisation scope", "Confirmed: YUVA Intelli Solutions only; not multi-tenant."],
-    ["Roles", "Confirmed (11 Nov): System Admin, HR Admin, Employee; custom roles added by the System Admin. No Manager role."],
-    ["Reporting managers", "Confirmed (11 Nov): not used. Replaces the first version’s “employees have reporting managers”."],
-    ["Dashboards", "Confirmed (11 Nov): HR’s Home is the HR dashboard; payroll part as described in section 2; employees’ "
-                   "Home adds the latest payslip and unsent timesheets."],
-    ["Approvals", "Confirmed (11 Nov): HR approves leave, timesheets and attendance requests; HR’s own go to the person the "
-                  "System Admin chooses (the System Admin by default)."],
+    ["Roles", "Confirmed (20 Nov): System Admin, HR Admin, Manager, Employee; custom roles added by System Admin."],
+    ["Reporting managers", "Confirmed (20 Nov): each employee has at most one reporting manager. Managers can add/remove direct reports."],
+    ["Dashboards", "Confirmed: HR dashboard on Home; payroll overview; Employee Home with This week, My requests, Leave card, and pre-joining check-in states; Manager Home widget."],
+    ["Approvals", "Confirmed (20 Nov): Two-step approvals (Manager first, then HR) for team requests. Single-step HR approval if no manager. HR’s own go to chosen person."],
     ["Attendance verification", "Confirmed: office public IP check for check-in and check-out; one office; IP addresses entered. "
                                 "Open: whether the IPv4 address is static."],
     ["Work schedules", "Confirmed: general shift Mon–Fri 10:00–19:00, Saturday 10:00–14:00, Sunday off; HR-defined shifts and "
@@ -538,13 +538,7 @@ story += table(["Date", "Change"], [
                       "the general shift, HR-defined shifts, holidays and leave policy, daily timesheets, the CTC payroll model, "
                       "statutory items switched off, calendar-day unpaid days, HR-only payroll with no approval step, flexible "
                       "training with automatic assignment to new joiners."],
-    [REVISED, "Version 2. Roles changed to System Admin, HR Admin and Employee, with custom roles. Manager role and reporting "
-              "managers removed; HR approves all requests and HR’s own go to a chosen person. Offboarding added to the modules; "
-              "timesheets daily only; payroll approval step removed; roadmap renumbered to the phases as built and marked with "
-              "progress; decision register and open items updated. Later the same day: Phase 10 dashboards (HR’s Home is the "
-              "HR dashboard; payroll overview; employee Home additions). Then a UI review: a menu of modules with their pages, "
-              "YUVA’s own look from yuva-ai.com (Indigo #454E87 with an orange accent, Outfit and Inter fonts), one date "
-              "picker showing dates as “11 Nov 2026”, and the System Admin left out of HR’s lists unless also an employee. 12 Nov: dark mode removed (light only); the real YUVA logo on the sign-in page."],
+    [REVISED, "Version 3. Manager role and two-step approvals (branch Rizwana/feature); Employee Home redesign (This week, My requests, fuller Leave card, pre-joining check-in states); all merged and updated."],
 ], [0.2, 0.8])
 story += [Spacer(1, 6), P("End of project context. This is a living baseline: update it, with docs/DECISIONS.md, whenever YUVA "
                           "Intelli Solutions approves new rules, workflows, architecture decisions or scope changes.", small)]

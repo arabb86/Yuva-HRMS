@@ -69,7 +69,7 @@ def sync_roles(db: Session) -> None:
     db.commit()
 
 
-RETIRED_ROLES = ("manager",)
+RETIRED_ROLES: tuple[str, ...] = ()
 
 
 # Starting list, all optional. HR marks the ones it needs as mandatory in Onboarding settings.

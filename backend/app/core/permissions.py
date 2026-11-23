@@ -35,6 +35,10 @@ PERMISSIONS: Final[dict[str, str]] = {
     "training.manage": "Manage training programs and assignments",
     "payroll.read": "View payroll runs and salary data",
     "payroll.manage": "Configure and run payroll",
+    # Manager (direct reports only, 20 Nov 2026)
+    "team.read": "View own team members and their work details",
+    "team.approve": "Approve leave, timesheets and attendance requests for own team",
+    "team.manage": "Add and remove people from own team",
     # Self-service
     "me.profile": "View and update own profile",
     "me.attendance": "Check in, check out and view own attendance",
@@ -79,6 +83,11 @@ ROLES: Final[dict[str, dict]] = {
         "name": "Employee",
         "description": "Self-service for own records.",
         "permissions": set(SELF_SERVICE),
+    },
+    "manager": {
+        "name": "Manager",
+        "description": "Direct reports: attendance, leave and timesheet approvals, and team management.",
+        "permissions": {"team.read", "team.approve", "team.manage"} | SELF_SERVICE,
     },
 }
 

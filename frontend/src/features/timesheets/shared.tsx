@@ -16,6 +16,7 @@ type Tone = 'good' | 'attention' | 'bad' | 'neutral' | 'brand'
 export const TS_STATUS: Record<TimesheetStatus, { label: string; tone: Tone }> = {
   draft: { label: 'Draft', tone: 'neutral' },
   submitted: { label: 'Waiting for approval', tone: 'attention' },
+  manager_approved: { label: 'Waiting for HR', tone: 'brand' },
   approved: { label: 'Approved', tone: 'good' },
   rejected: { label: 'Sent back', tone: 'bad' },
 }

@@ -7,10 +7,20 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 - **System Admin:** user accounts, roles and the audit log. No HR data, no pay.
   - Home shows what needs attention (leavers who can still sign in, locked accounts, failed invites, HR's requests), an access review (who holds which role and strong powers) and sign-in health (wrong passwords per account, unused accounts).
-- **HR Admin:** everything about employees and their work. Approves everyone's leave, timesheets and attendance requests.
+- **HR Admin:** everything about employees and their work. Approves everyone's leave, timesheets and attendance requests (step 2 if the employee has a manager, or step 1 if no manager).
+- **Manager:** built-in role for team leaders (`team.read`, `team.approve`, `team.manage`). Views own direct reports, manages team members, and approves team leave, timesheets, and attendance requests before final HR sign-off.
 - **Employee:** self-service for their own profile, attendance, leave, timesheets, payslips and training.
 - **Custom roles:** the System Admin can add roles (for example CEO or CFO) and choose exactly what each can see and do.
-- **No Manager role:** HR approves everything. HR's own requests go to one person the System Admin chooses.
+- **HR's own requests:** go to one person the System Admin chooses (System Admin by default). Managers' own requests go to their reporting manager, then HR.
+
+## Manager & Team
+
+- **My team:** direct reports list showing work details only (name, Employee ID, designation, department, joining date, contact, today's attendance status).
+- **Building a team:** managers can add active employees to their team or remove them (`team.manage`), audited with change history.
+- **Two-step approvals:** when an employee has a reporting manager, leave, timesheets, and attendance requests go to the manager first (status moves to `manager_approved`, "Waiting for HR"). HR gives the final approval. If an employee has no manager, HR approves in a single step.
+- **Data privacy:** managers see and act only on direct reports. Personal details (documents, bank info, PAN, DOB, address, emergency contacts, pay/salary, training progress) are strictly hidden on the server and never returned in API responses.
+- **Manager Home:** dedicated "My team" section showing team size, present today, on leave today, and pending approval requests.
+- **Team views:** attendance register for direct reports, team leave overview, and submitted team timesheets.
 
 ## Signing in and security
 

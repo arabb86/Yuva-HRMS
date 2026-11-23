@@ -133,6 +133,7 @@ class RequestKind(str, enum.Enum):
 
 class RequestStatus(str, enum.Enum):
     pending = "pending"
+    manager_approved = "manager_approved"
     approved = "approved"
     rejected = "rejected"
     cancelled = "cancelled"
@@ -157,5 +158,10 @@ class AttendanceRequest(UUIDPk, Timestamps, Base):
     reviewer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_note: Mapped[str | None] = mapped_column(String(500))
+
+    # Manager review step (20 Nov 2026)
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    manager_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    manager_note: Mapped[str | None] = mapped_column(String(500))
 
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

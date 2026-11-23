@@ -23,6 +23,11 @@ import { RunPage } from '@/features/payroll/Runs'
 import { EmployeeTimesheetsPage, HrTimesheetsPage, MyTimesheetsPage } from '@/features/timesheets/pages'
 import { EmployeeLeavePage, HrLeavePage, MyLeavePage } from '@/features/leave/pages'
 import { EmployeeAttendancePage, HrAttendancePage, MyAttendancePage } from '@/features/attendance/pages'
+import { TeamPage } from '@/features/team/TeamPage'
+import { TeamApprovalsPage } from '@/features/team/TeamApprovalsPage'
+import { TeamAttendancePage } from '@/features/team/TeamAttendancePage'
+import { TeamLeavePage } from '@/features/team/TeamLeavePage'
+import { TeamTimesheetsPage } from '@/features/team/TeamTimesheetsPage'
 import { NewHirePage } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
@@ -92,6 +97,11 @@ export default function App() {
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/approvals" element={<RequirePermission permission="approvals.hr_requests"><HrRequestsPage /></RequirePermission>} />
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
+                <Route path="/team" element={<RequirePermission permission="team.read"><TeamPage /></RequirePermission>} />
+                <Route path="/team/approvals" element={<RequirePermission permission="team.approve"><TeamApprovalsPage /></RequirePermission>} />
+                <Route path="/team/attendance" element={<RequirePermission permission="team.read"><TeamAttendancePage /></RequirePermission>} />
+                <Route path="/team/leave" element={<RequirePermission permission="team.read"><TeamLeavePage /></RequirePermission>} />
+                <Route path="/team/timesheets" element={<RequirePermission permission="team.read"><TeamTimesheetsPage /></RequirePermission>} />
                 <Route path="/me" element={<MySpacePage />} />
                 <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
                 {PLACEHOLDERS.map((item) => (
