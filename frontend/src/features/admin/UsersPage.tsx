@@ -13,7 +13,7 @@ import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHea
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { ROLE_LABELS } from '@/features/shell/nav'
-import { applyServerErrors } from '@/lib/forms'
+import { applyServerErrors, formatMobileInput } from '@/lib/forms'
 import { formatRelativeHours, timeAgo } from '@/lib/format'
 import { cx } from '@/lib/cx'
 
@@ -283,7 +283,10 @@ function RoleOption({ role, checked, onChange, inputProps }: {
 const createSchema = z.object({
   full_name: z.string().trim().min(2, 'Enter the full name.'),
   personal_email: z.string().trim().email('Enter a valid email address.'),
-  mobile: z.string().trim().optional(),
+  mobile: z.string().trim().optional().refine(
+    (v) => !v || /^[6-9]\d{9}$/.test(formatMobileInput(v)),
+    'Enter a 10-digit mobile number starting with 6, 7, 8 or 9.'
+  ),
   roles: z.array(z.string()).min(1, 'Choose at least one role.'),
 })
 type CreateValues = z.infer<typeof createSchema>
@@ -330,7 +333,8 @@ function CreateUserDrawer({ open, roles, onClose, onCreated }: { open: boolean; 
         {formError && <Banner kind="bad">{formError}</Banner>}
         <TextField label="Full name" autoFocus error={formState.errors.full_name?.message} {...register('full_name')} />
         <TextField label="Personal email" type="email" autoComplete="off" hint="The invite is sent here." error={formState.errors.personal_email?.message} {...register('personal_email')} />
-        <TextField label="Mobile (optional)" type="tel" error={formState.errors.mobile?.message} {...register('mobile')} />
+        <TextField label="Mobile (optional)" type="tel" maxLength={17} error={formState.errors.mobile?.message}
+          {...register('mobile', { onChange: (e) => { e.target.value = formatMobileInput(e.target.value) } })} />
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1.5 text-[13.5px] font-semibold">Role</legend>
           {roles.map((r) => <RoleOption key={r.code} role={r} inputProps={register('roles')} />)}

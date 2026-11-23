@@ -13,7 +13,7 @@ import { Avatar, Banner, Button, Card, Drawer, EmptyState, PageHeader, Select, S
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { RolePicker, useAssignableRoles } from '@/features/onboarding/RolePicker'
-import { applyServerErrors } from '@/lib/forms'
+import { applyServerErrors, formatMobileInput } from '@/lib/forms'
 import { EMPLOYMENT_TYPES, formatDate } from '@/lib/labels'
 import { cx } from '@/lib/cx'
 
@@ -245,7 +245,10 @@ const createSchema = z.object({
   full_name: z.string().trim().min(2, 'Enter the full name.'),
   personal_email: z.string().trim().email('Enter a valid email address.'),
   work_email: z.union([z.literal(''), z.string().trim().email('Enter a valid email address.')]),
-  mobile: z.string().trim().min(1, 'Enter the mobile number.'),
+  mobile: z.string().trim().min(1, 'Enter the mobile number.').refine(
+    (v) => /^[6-9]\d{9}$/.test(formatMobileInput(v)),
+    'Enter a 10-digit mobile number starting with 6, 7, 8 or 9.'
+  ),
   date_of_joining: z.string().min(1, 'Choose the joining date.'),
   employment_type: z.string().min(1, 'Choose the employment type.'),
   department_id: z.string(),
@@ -351,7 +354,8 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
           <TextField label="Personal email" type="email" hint="The invite is sent here." error={formState.errors.personal_email?.message} {...register('personal_email')} />
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField label="Work email (optional)" type="email" error={formState.errors.work_email?.message} {...register('work_email')} />
-            <TextField label="Mobile" type="tel" error={formState.errors.mobile?.message} {...register('mobile')} />
+            <TextField label="Mobile" type="tel" maxLength={17} error={formState.errors.mobile?.message}
+              {...register('mobile', { onChange: (e) => { e.target.value = formatMobileInput(e.target.value) } })} />
           </div>
         </section>
         <section className="flex flex-col gap-4 border-t border-line pt-5">

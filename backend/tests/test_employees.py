@@ -1,9 +1,11 @@
 """Phase 2: employee records, organisation lists, scoped access, documents, history."""
 
+import pytest
 from sqlalchemy import select, text
 
 from app.core.db import SessionLocal, engine
 from app.models import AuditLog, Employee
+from app.schemas.employees import _mobile
 from app.services import email as email_service
 from tests.conftest import auth, login, make_user
 
@@ -70,6 +72,19 @@ def test_mobile_is_required_when_adding_someone(client):
     for extra in ({}, {"mobile": ""}, {"mobile": "   "}):
         r = client.post("/api/v1/employees", headers=h, json={**base, **extra})
         assert r.status_code in (400, 422) and "mobile" in r.json()["details"], r.text
+
+
+def test_mobile_format_rules(client):
+    # Accepted: 9876543210, +91 9876543210
+    assert _mobile("9876543210") == "9876543210"
+    assert _mobile("+91 9876543210") == "9876543210"
+    assert _mobile("+919876543210") == "9876543210"
+    assert _mobile("09876543210") == "9876543210"
+
+    # Refused: 12345, 5876543210, 98765432101
+    for bad in ("12345", "5876543210", "98765432101"):
+        with pytest.raises(ValueError):
+            _mobile(bad)
 
 
 # ---------------------------------------------------------------- create and directory

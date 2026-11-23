@@ -4,6 +4,8 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from app.schemas.employees import _mobile as _clean_mobile
+
 T = TypeVar("T")
 
 
@@ -31,12 +33,7 @@ class UserCreateIn(BaseModel):
     @field_validator("mobile")
     @classmethod
     def _mobile(cls, v: str | None) -> str | None:
-        if v is None or not v.strip():
-            return None
-        digits = v.replace(" ", "").replace("-", "")
-        if not digits.lstrip("+").isdigit() or not 8 <= len(digits.lstrip("+")) <= 15:
-            raise ValueError("Enter a valid mobile number.")
-        return digits
+        return _clean_mobile(v)
 
 
 class UserRolesIn(BaseModel):

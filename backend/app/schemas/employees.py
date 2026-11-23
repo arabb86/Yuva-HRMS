@@ -41,8 +41,12 @@ def _mobile(v: str | None) -> str | None:
     if v is None:
         return None
     digits = v.replace(" ", "").replace("-", "")
-    if not digits.lstrip("+").isdigit() or not 8 <= len(digits.lstrip("+")) <= 15:
-        raise ValueError("Enter a valid phone number.")
+    if digits.startswith("+91"):
+        digits = digits[3:]
+    elif digits.startswith("0"):
+        digits = digits[1:]
+    if not (digits.isdigit() and len(digits) == 10 and digits[0] in "6789"):
+        raise ValueError("Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9.")
     return digits
 
 

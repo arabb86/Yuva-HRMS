@@ -60,20 +60,21 @@ const fieldBase =
   'w-full rounded-[10px] border bg-surface text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15'
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
-  label: string
+  label: ReactNode
   error?: string
   hint?: ReactNode
   inputClassName?: string
   hideLabel?: boolean
+  required?: boolean
 }
 
-function FieldShell({ id, label, hideLabel, error, hint, className, children }: {
-  id: string; label: string; hideLabel?: boolean; error?: string; hint?: ReactNode; className?: string; children: ReactNode
+function FieldShell({ id, label, hideLabel, error, hint, className, required, children }: {
+  id: string; label: ReactNode; hideLabel?: boolean; error?: string; hint?: ReactNode; className?: string; required?: boolean; children: ReactNode
 }) {
   return (
     <div className={cx('flex flex-col gap-1.5', className)}>
       <label htmlFor={id} className={cx('text-[13.5px] font-semibold text-ink', hideLabel && 'sr-only')}>
-        {label}
+        {label}{required && <span className="text-bad" aria-hidden="true"> *</span>}
       </label>
       {children}
       {hint && !error && <p id={`${id}-hint`} className="text-[13px] text-ink-3">{hint}</p>}
@@ -83,7 +84,7 @@ function FieldShell({ id, label, hideLabel, error, hint, className, children }: 
 }
 
 export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextField(
-  { label, error, hint, className, inputClassName, hideLabel, id, ...rest },
+  { label, error, hint, className, inputClassName, hideLabel, id, required, ...rest },
   ref,
 ) {
   const autoId = useId()
@@ -92,14 +93,14 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
   if (rest.type === 'date' || rest.type === 'month') {
     const { type, ...input } = rest
     return (
-      <FieldShell id={inputId} label={label} hideLabel={hideLabel} error={error} hint={hint} className={className}>
+      <FieldShell id={inputId} label={label} hideLabel={hideLabel} error={error} hint={hint} className={className} required={required}>
         <DateInput ref={ref} id={inputId} kind={type as 'date' | 'month'} invalid={!!error} describedBy={describedBy}
           clearable={typeof label === 'string' && /optional/i.test(label)} {...input} />
       </FieldShell>
     )
   }
   return (
-    <FieldShell id={inputId} label={label} hideLabel={hideLabel} error={error} hint={hint} className={className}>
+    <FieldShell id={inputId} label={label} hideLabel={hideLabel} error={error} hint={hint} className={className} required={required}>
       <input
         ref={ref}
         id={inputId}
