@@ -12,7 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import bad_request, conflict, forbidden, not_found
+from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.core.permissions import ADMIN_PERMISSIONS, PRIVILEGED_ROLES
 from app.core.security import generate_temporary_password, hash_password
 from app.models import (
@@ -56,6 +56,48 @@ def _resolve_roles(db: Session, codes: list[str], actor: User | None) -> list[Ro
 
 def _is_admin_role(role: Role) -> bool:
     return role.code in PRIVILEGED_ROLES or bool({p.code for p in role.permissions} & ADMIN_PERMISSIONS)
+
+
+# ---------------------------------------------------------------- roles HR sets during onboarding (23 Nov 2026)
+
+def hr_assignable_roles(db: Session) -> list[Role]:
+    """Every role HR may give a new hire: all of them except the System Admin role and any role that manages users or roles."""
+    return [r for r in db.scalars(select(Role).order_by(Role.name)).all() if not _is_admin_role(r)]
+
+
+def resolve_hr_roles(db: Session, codes: list[str]) -> list[Role]:
+    if not codes:
+        raise bad_request("roles_required", "Choose at least one role.", {"roles": "Choose at least one role."})
+    roles = _resolve_roles(db, codes, None)
+    if any(_is_admin_role(r) for r in roles):
+        raise AppError(403, "cannot_grant_role", "Only the System Admin can give the System Admin role or roles that manage users.",
+                       {"roles": "Only the System Admin can give this role."})
+    return roles
+
+
+def record_hr_roles(db: Session, target: User, before: list[str], actor: User, meta: RequestMeta | None) -> None:
+    """Audit entry the System Admin's access review reads (roles set by HR, not by the System Admin)."""
+    audit.record(db, "user.roles.set_by_hr", actor_id=actor.id, meta=meta, entity_type="user", entity_id=target.id,
+                 details={"employee_id": target.username, "before": before, "after": target.role_codes})
+
+
+def set_roles_in_onboarding(db: Session, emp: Employee, codes: list[str], actor: User, meta: RequestMeta) -> User:
+    """HR changes a new hire's roles. Only until onboarding is complete; after that, only the System Admin can."""
+    target = emp.user
+    if target is None:
+        raise not_found("This person has no login.")
+    if emp.onboarding_status == OnboardingStatus.active:
+        raise conflict("onboarding_complete", "This person's onboarding is complete. Only the System Admin can change their roles now.")
+    _ensure_not_self(actor, target, "change roles on")
+    roles = resolve_hr_roles(db, codes)
+    before = target.role_codes
+    if before == sorted(r.code for r in roles):
+        return target
+    target.roles = roles
+    target.token_version += 1
+    record_hr_roles(db, target, before, actor, meta)
+    db.commit()
+    return target
 
 
 def _invite_email(db: Session, user: User, temp_password: str) -> OutgoingEmail:

@@ -12,6 +12,7 @@ import type { EmployeeDetail, EmployeeListItem, EmploymentType, OrgItem } from '
 import { Avatar, Banner, Button, Card, Drawer, EmptyState, PageHeader, Select, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { RolePicker, useAssignableRoles } from '@/features/onboarding/RolePicker'
 import { applyServerErrors } from '@/lib/forms'
 import { EMPLOYMENT_TYPES, formatDate } from '@/lib/labels'
 import { cx } from '@/lib/cx'
@@ -276,13 +277,19 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const org = useOrgLists(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [existing, setExisting] = useState(false)
+  // Roles they start with (23 Nov 2026): HR's choice, Employee by default. Afterwards only the System Admin changes them.
+  const roleChoices = useAssignableRoles(open)
+  const [roles, setRoles] = useState<string[]>(['employee'])
+  const [rolesError, setRolesError] = useState<string | undefined>()
   const today = new Date().toISOString().slice(0, 10)
   const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '' }
   const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
-  const close = () => { reset(blank); setFormError(null); setExisting(false); onClose() }
+  const close = () => { reset(blank); setFormError(null); setExisting(false); setRoles(['employee']); setRolesError(undefined); onClose() }
 
   const onSubmit = handleSubmit(async (v) => {
     setFormError(null)
+    setRolesError(undefined)
+    if (roles.length === 0) { setRolesError('Choose at least one role.'); return }
     try {
       const emp = await empApi.createEmployee({
         full_name: v.full_name,
@@ -294,6 +301,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         department_id: v.department_id || null,
         designation_id: v.designation_id || null,
         skip_onboarding: !newHire && existing,
+        roles,
       })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['employees'] }),
@@ -304,8 +312,10 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       ])
       reset(blank)
       setExisting(false)
+      setRoles(['employee'])
       onCreated(emp)
     } catch (err) {
+      if (err instanceof ApiError && err.details.roles) setRolesError(err.details.roles)
       setFormError(applyServerErrors(err, setError, {
         full_name: 'full_name', personal_email: 'personal_email', work_email: 'work_email', mobile: 'mobile',
         date_of_joining: 'date_of_joining', employment_type: 'employment_type', department_id: 'department_id',
@@ -364,6 +374,19 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
             </p>
           )}
         </section>
+        {roleChoices.data && (
+          <section className="flex flex-col gap-3 border-t border-line pt-5">
+            <div>
+              <h3 className="text-[13px] font-bold text-ink-3">Role</h3>
+              <p className="mt-1 text-[13.5px] text-ink-2">
+                {existing
+                  ? 'What they can see and do. Only the System Admin can change this after you add them.'
+                  : 'What they can see and do once they’re active. You can change it until onboarding is complete; after that, only the System Admin can.'}
+              </p>
+            </div>
+            <RolePicker roles={roleChoices.data} value={roles} onChange={(r) => { setRoles(r); setRolesError(undefined) }} error={rolesError} />
+          </section>
+        )}
       </form>
     </Drawer>
   )

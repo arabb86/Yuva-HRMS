@@ -9,6 +9,16 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Mon 23 Nov 2026
+
+- **Merged into main:** the Manager role and two-step approvals (Rizwana's branch), after fixing code-style errors and an
+  out-of-date test (all tests passed on the combined code).
+- Developer setup: the database port on your own computer is 5432 unless you set `DB_PORT` in a git-ignored `.env`
+  next to `docker-compose.yml`.
+- **HR chooses a new hire's roles:** a Role section in Add employee (Employee by default; any role except System Admin),
+  and Change role on the onboarding page until onboarding is complete; after that, only the System Admin can.
+  Strong roles HR gives (for example HR Admin) show on the System Admin's Home until they click Looks right.
+
 ## Sat 21 Nov 2026
 
 - **Merged into main:** the new Employee Home (all tests passed on the combined code).

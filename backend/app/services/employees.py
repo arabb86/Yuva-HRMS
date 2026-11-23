@@ -379,12 +379,14 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     }
     if data.skip_onboarding:
         fields["onboarding_completed_at"] = datetime.now(timezone.utc)
+    codes = sorted(r.code for r in user_service.resolve_hr_roles(db, data.roles))  # checked before anything is created
     user, outgoing, _ = user_service.create_user(
         db,
-        UserCreateIn(full_name=data.full_name, personal_email=data.personal_email, mobile=data.mobile, roles=["employee"]),
+        UserCreateIn(full_name=data.full_name, personal_email=data.personal_email, mobile=data.mobile, roles=codes),
         actor, meta, employee_fields=fields,
     )
     emp = user.employee
+    user_service.record_hr_roles(db, user, [], actor, meta)
     audit.record(db, "employee.created", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "onboarding": not data.skip_onboarding})
     db.commit()

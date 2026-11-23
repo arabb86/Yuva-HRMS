@@ -6,7 +6,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 ## Who uses it
 
 - **System Admin:** user accounts, roles and the audit log. No HR data, no pay.
-  - Home shows what needs attention (leavers who can still sign in, locked accounts, failed invites, HR's requests), an access review (who holds which role and strong powers) and sign-in health (wrong passwords per account, unused accounts).
+  - Home shows what needs attention (leavers who can still sign in, strong roles HR gave during onboarding, locked accounts, failed invites, HR's requests), an access review (who holds which role and strong powers) and sign-in health (wrong passwords per account, unused accounts).
 - **HR Admin:** everything about employees and their work. Approves everyone's leave, timesheets and attendance requests (step 2 if the employee has a manager, or step 1 if no manager).
 - **Manager:** built-in role for team leaders (`team.read`, `team.approve`, `team.manage`). Views own direct reports, manages team members, and approves team leave, timesheets, and attendance requests before final HR sign-off.
 - **Employee:** self-service for their own profile, attendance, leave, timesheets, payslips and training.
@@ -51,6 +51,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 ## Onboarding
 
 - HR adds a new hire, and the system creates their Employee ID and emails the invite.
+- HR chooses the new hire's role(s) when adding them (Employee by default; any role except System Admin) and can change them until onboarding is complete. After that, only the System Admin changes roles. Strong roles HR gives (for example HR Admin) are flagged on the System Admin's Home to check.
 - The new hire fills in their details and uploads documents online, then sends it to HR.
 - HR verifies or rejects each document and sends it back with a note if anything needs fixing.
 - When everything is correct, HR releases the offer letter: emailed to the new hire as a PDF with their name and the date.

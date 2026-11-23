@@ -217,6 +217,8 @@ class EmployeeCreateIn(BaseModel):
     reporting_manager_id: uuid.UUID | None = None
     # Someone who already works here is added as active; a new hire goes through onboarding.
     skip_onboarding: bool = False
+    # Roles HR gives at the start (23 Nov 2026). Any role except the System Admin's; Employee if left out.
+    roles: list[str] = Field(default_factory=lambda: ["employee"])
 
     clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
     clean_m = field_validator("mobile")(classmethod(lambda cls, v: _required_mobile(v)))
