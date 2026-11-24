@@ -54,8 +54,18 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_ssl: bool = False
     smtp_timeout_seconds: int = 15
-    email_from: str = "YUVA HRMS <no-reply@localhost>"
+    email_from: str = "YUVA HR <no-reply@localhost>"
     email_max_attempts: int = 3
+    # How the API signs in to the SMTP server (24 Nov 2026):
+    #   password: SMTP_USERNAME + SMTP_PASSWORD (Gmail App Password, or none for Mailpit)
+    #   microsoft: Microsoft 365 with OAuth. A token is fetched for the app registered in
+    #     Microsoft Entra (MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET) and the mailbox in
+    #     SMTP_USERNAME sends. No mailbox password is used. Password sign-in for Microsoft
+    #     365 SMTP is switched off by default from the end of December 2026.
+    smtp_auth: Literal["password", "microsoft"] = "password"
+    ms_tenant_id: str | None = None
+    ms_client_id: str | None = None
+    ms_client_secret: str | None = None
 
     # --- Sensitive fields and files ----------------------------------------
     # Fernet key for encrypting ID numbers (PAN). Generate one per environment:
@@ -119,4 +129,11 @@ def get_settings() -> Settings:
             raise RuntimeError("FIELD_ENCRYPTION_KEY must be set in production")
         if settings.email_backend != "smtp":
             raise RuntimeError("EMAIL_BACKEND must be smtp in production")
+    if settings.email_backend == "smtp" and settings.smtp_auth == "microsoft":
+        missing = [name for name, value in (
+            ("SMTP_USERNAME", settings.smtp_username), ("MS_TENANT_ID", settings.ms_tenant_id),
+            ("MS_CLIENT_ID", settings.ms_client_id), ("MS_CLIENT_SECRET", settings.ms_client_secret),
+        ) if not value]
+        if missing:
+            raise RuntimeError(f"SMTP_AUTH=microsoft needs {', '.join(missing)}")
     return settings
