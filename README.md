@@ -145,12 +145,37 @@ real new joiners need the hosted address (Phase 11). Delete `backend/.env` to go
 
 ## Tests
 
+### Unit and component tests
+
 ```bash
-cd backend && pytest -q          # needs a Postgres database named yuva_hrms_test
-cd frontend && npm run lint && npm run build
+# Backend unit tests (needs a Postgres database named yuva_hrms_test)
+cd backend && pytest -q
+
+# Frontend unit and component tests (Vitest + React Testing Library)
+cd frontend && npm test
 ```
 
-CI (`.github/workflows/ci.yml`) runs both on every push and pull request.
+### Browser end-to-end tests (Playwright)
+
+Runs the 4 key business flows against the running local Docker stack (`docker compose up`):
+1. Sign-in, including wrong password rejection.
+2. New-hire onboarding: filling personal, address, emergency contact, bank details and submitting to HR.
+3. Leave application: employee applies, HR approves, and balance updates.
+4. Timesheets: employee logs daily work hours, sends for approval, and HR approves.
+
+```bash
+cd frontend
+npm run test:e2e
+```
+
+### Full local verification
+
+```bash
+cd backend && ruff check app tests && pytest -q
+cd frontend && npm run lint && npm test && npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs backend checks (`ruff`, `pytest`) and frontend checks (`lint`, `test`, `build`) on every push to `main` and pull request.
 
 ## Trying attendance locally
 
