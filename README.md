@@ -142,6 +142,16 @@ MS_CLIENT_SECRET=<the secret's Value from Entra>
 2. Send a test: `docker compose exec api python -m app.mailtest your-own@address.com`.
    If it fails, it says why in plain words (wrong secret, SMTP switched off for the mailbox, missing permission).
 
+**If the test fails with `5.7.3 Authentication unsuccessful`,** see what Microsoft put in the token (prints no secret):
+
+```
+docker compose exec api python -c "import base64,json;from app.core.config import get_settings;from app.services import ms_oauth;p=ms_oauth.get_token(get_settings()).split('.')[1];c=json.loads(base64.urlsafe_b64decode(p+'='*(-len(p)%4)));print('aud  ',c.get('aud'));print('oid  ',c.get('oid'));print('roles',c.get('roles'))"
+```
+
+It should print `aud https://outlook.office365.com`, `oid` = the Object ID used in step 4 below, and
+`roles ['SMTP.SendAsApp']`. `roles None` means admin consent wasn't granted (step 3: the permission shows
+"Not granted"); a different `oid` means the Object ID came from App registrations instead of Enterprise applications.
+
 **One-time Microsoft setup (done 20–24 Nov 2026 by admin@yuva-ai.com).** Needed again only for a new tenant or mailbox:
 
 1. Microsoft 365 admin center → Users → HR Department → Mail → Manage email apps: tick **Authenticated SMTP**.

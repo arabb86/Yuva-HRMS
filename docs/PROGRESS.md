@@ -19,6 +19,7 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
   - the test email command explains Microsoft's errors in plain words (wrong or expired secret, SMTP switched off,
     missing permission)
   - the client secret expires after 24 months and must be renewed before then
+  - tested for real: the test email arrived in a Gmail inbox (not spam) from YUVA HR <hr@yuva-ai.com>
 - Emails: the footer now says "For any questions, please contact HR." instead of "Please don't reply to it", which
   clashed with the relieving letter; the sender name is **YUVA HR**.
 - **Merged into main:** Rizwana's onboarding form fixes (all tests passed on the combined code):
