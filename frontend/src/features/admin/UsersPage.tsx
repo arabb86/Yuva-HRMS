@@ -240,7 +240,7 @@ export function UsersPage() {
 
       <CreateUserDrawer
         open={creating}
-        roles={roles.data ?? []}
+        roles={(roles.data ?? []).filter((r) => r.code !== 'employee')}
         onClose={() => setCreating(false)}
         onCreated={(u) => {
           setCreating(false)
