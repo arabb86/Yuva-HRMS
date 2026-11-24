@@ -9,6 +9,17 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Tue 24 Nov 2026
+
+- **Merged into main:** Rizwana's onboarding form fixes (all tests passed on the combined code):
+  - moving between steps saves what was typed first, so nothing is lost; saved PAN and bank account show masked
+  - required fields marked with \* on every step, and Save and continue stays on the step until they're filled
+  - PAN stops at 10 characters in capitals; mobile numbers are 10 digits starting 6–9 everywhere (+91 or 0 in front
+    is removed); bank account is digits only (9–18) with a Re-enter account number box; IFSC stops at 11 characters
+- Fixed: typing a mobile number with +91 in front, key by key, kept "91" as its first digits.
+- Timesheets: more than 24 hours in a day now says "A day can't have more than 24 hours."
+- Swagger (developer API page, not in production): the Authorize button works with a sign-in token.
+
 ## Mon 23 Nov 2026
 
 - **Merged into main:** the Manager role and two-step approvals (Rizwana's branch), after fixing code-style errors and an
