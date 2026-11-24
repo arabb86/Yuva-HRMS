@@ -296,7 +296,7 @@ def save(db: Session, user: User, d: date, data: SaveIn, meta: RequestMeta) -> N
                        else "This day is approved. Ask HR to reopen it if it needs changing.")
     total = sum(e.minutes for e in data.entries)
     if total > 24 * 60:
-        raise bad_request("too_many_hours", "That’s more than 24 hours in a day.", {"entries": "More than 24 hours."})
+        raise bad_request("too_many_hours", "A day can't have more than 24 hours.", {"entries": "A day can't have more than 24 hours."})
     projects = {p.id: p for p in db.scalars(select(Project).where(Project.id.in_([e.project_id for e in data.entries if e.project_id]))).all()}
     cats = {c.id: c for c in db.scalars(select(TaskCategory).where(TaskCategory.id.in_([e.category_id for e in data.entries]))).all()}
     for i, e in enumerate(data.entries):

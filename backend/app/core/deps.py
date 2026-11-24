@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 import jwt
 from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -22,8 +23,12 @@ from app.core.permissions import APPROVE_HR
 from app.core.security import decode_access_token
 from app.models import EmploymentStatus, OnboardingStatus, User
 
+bearer_scheme = HTTPBearer(auto_error=False)
 
-def _bearer(request: Request) -> str:
+
+def _bearer(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> str:
+    if creds and creds.credentials:
+        return creds.credentials
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token:
@@ -31,9 +36,9 @@ def _bearer(request: Request) -> str:
     return token
 
 
-def _load_user(request: Request, db: Session) -> tuple[User, dict]:
+def _load_user(token: str, db: Session) -> tuple[User, dict]:
     try:
-        payload = decode_access_token(_bearer(request))
+        payload = decode_access_token(token)
         user_id = uuid.UUID(payload["sub"])
     except (jwt.PyJWTError, ValueError, KeyError):
         raise unauthorized("invalid_token", "Your session has expired. Please sign in again.") from None
@@ -56,22 +61,25 @@ def _load_user(request: Request, db: Session) -> tuple[User, dict]:
     return user, payload
 
 
-def current_user_allowing_password_change(request: Request, db: Session = Depends(get_db)) -> User:
+def current_user_allowing_password_change(
+    token: str = Depends(_bearer), db: Session = Depends(get_db)
+) -> User:
     """For the few endpoints usable before the first password change (/me, change-password, logout)."""
-    user, _ = _load_user(request, db)
+    user, _ = _load_user(token, db)
     return user
 
 
-def current_user_onboarding(request: Request, db: Session = Depends(get_db)) -> User:
+def current_user_onboarding(
+    token: str = Depends(_bearer), db: Session = Depends(get_db)
+) -> User:
     """Signed in with their own password, whether or not onboarding is finished. Only onboarding endpoints use this."""
-    user, _ = _load_user(request, db)
+    user, _ = _load_user(token, db)
     if user.must_change_password:
         raise forbidden("password_change_required", "Please set a new password first.")
     return user
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    user = current_user_onboarding(request, db)
+def current_user(user: User = Depends(current_user_onboarding)) -> User:
     if user.employee.onboarding_status != OnboardingStatus.active:
         raise forbidden("onboarding_incomplete", "Finish your onboarding first.")
     return user

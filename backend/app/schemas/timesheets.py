@@ -64,7 +64,7 @@ class SettingsIn(BaseModel):
 class EntryIn(BaseModel):
     project_id: uuid.UUID | None = None
     category_id: uuid.UUID
-    minutes: int = Field(gt=0, le=24 * 60)
+    minutes: int = Field(gt=0)
     description: str = Field(min_length=2, max_length=1000)
 
     clean = field_validator("description")(classmethod(_strip))
@@ -72,6 +72,8 @@ class EntryIn(BaseModel):
     @field_validator("minutes")
     @classmethod
     def quarters(cls, v: int) -> int:
+        if v > 24 * 60:
+            raise ValueError("A day can't have more than 24 hours.")
         if v % 15:
             raise ValueError("Use steps of 15 minutes.")
         return v

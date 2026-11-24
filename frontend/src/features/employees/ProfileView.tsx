@@ -13,6 +13,7 @@ import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocume
 import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
 import { ExitPanel, useExitActions } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
+import { formatMobileInput, validateMobile } from '@/lib/forms'
 import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
 import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, ONBOARDING_STATUS, formatBytes, formatDate } from '@/lib/labels'
@@ -287,7 +288,10 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   }
   const [values, setValues] = useState(initial)
   const [contacts, setContacts] = useState<EmergencyContact[]>(emp.emergency_contacts?.length ? emp.emergency_contacts : [{ name: '', relationship: '', phone: '' }])
-  const set = (k: string) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [k]: e.target.value }))
+  const set = (k: string) => (e: { target: { value: string } }) => {
+    const val = k === 'mobile' ? formatMobileInput(e.target.value) : e.target.value
+    setValues((v) => ({ ...v, [k]: val }))
+  }
   const field = (k: string, label: string, props: Omit<React.ComponentProps<typeof TextField>, 'label' | 'value' | 'onChange'> = {}) => (
     <TextField label={label} value={values[k]} onChange={set(k)} error={errors[k]} {...props} />
   )
@@ -303,6 +307,20 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
   const submit = async () => {
     setErrors({})
     setFormError(null)
+    if (section === 'contact' && values.mobile) {
+      const err = validateMobile(values.mobile, false)
+      if (err) { setErrors({ mobile: err }); return }
+    }
+    if (section === 'emergency') {
+      const fieldErrors: Record<string, string> = {}
+      contacts.forEach((c, i) => {
+        if (c.phone) {
+          const err = validateMobile(c.phone, false)
+          if (err) fieldErrors[`contacts.${i}.phone`] = err
+        }
+      })
+      if (Object.keys(fieldErrors).length) { setErrors(fieldErrors); return }
+    }
     setBusy(true)
     try {
       let updated: EmployeeDetail
@@ -376,7 +394,9 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
           <>
             {FIELDS.contact.includes('work_email') && field('work_email', 'Work email', { type: 'email' })}
             {FIELDS.contact.includes('personal_email') && field('personal_email', 'Personal email', { type: 'email', hint: 'Sign-in emails and password resets go here.' })}
-            {field('mobile', 'Mobile', { type: 'tel', autoFocus: true })}
+            {field('mobile', 'Mobile', {
+              type: 'tel', autoFocus: true, maxLength: 17,
+            })}
             {isSelf && !hrEdit && <p className="text-[13.5px] text-ink-3">To change your email addresses, contact HR.</p>}
           </>
         )}
@@ -443,8 +463,8 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
                 <div className="grid gap-3 sm:grid-cols-2">
                   <TextField label="Relationship" placeholder="e.g. Mother" value={c.relationship} error={errors[`contacts.${i}.relationship`]}
                     onChange={(e) => setContacts((cs) => cs.map((x, j) => (j === i ? { ...x, relationship: e.target.value } : x)))} />
-                  <TextField label="Phone" type="tel" value={c.phone} error={errors[`contacts.${i}.phone`]}
-                    onChange={(e) => setContacts((cs) => cs.map((x, j) => (j === i ? { ...x, phone: e.target.value } : x)))} />
+                  <TextField label="Phone" type="tel" maxLength={17} value={c.phone} error={errors[`contacts.${i}.phone`]}
+                    onChange={(e) => setContacts((cs) => cs.map((x, j) => (j === i ? { ...x, phone: formatMobileInput(e.target.value) } : x)))} />
                 </div>
               </fieldset>
             ))}
