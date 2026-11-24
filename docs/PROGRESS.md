@@ -182,5 +182,5 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
-Not done yet: **Phase 11, production readiness** (hosting, real email sending, backups, monitoring, security review),
+Not done yet: **Phase 11, production readiness** (hosting, backups, monitoring, security review; real email works since 24 Nov),
 waiting on the hosting decision.
