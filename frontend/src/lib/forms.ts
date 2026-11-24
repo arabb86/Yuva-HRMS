@@ -30,15 +30,19 @@ export function applyServerErrors<T extends FieldValues>(
  * If someone types +91 or 0 in front, remove it.
  */
 export function formatMobileInput(val: string): string {
-  let s = val.trim()
-  if (s.startsWith('+91')) s = s.slice(3)
-  else if (s.startsWith('0091')) s = s.slice(4)
-  else if (s.startsWith('0')) s = s.slice(1)
-  const digits = s.replace(/\D/g, '')
-  if (digits.length === 12 && digits.startsWith('91')) {
-    return digits.slice(2, 12)
+  // Runs on every key press, so it must give the same result whether the number is typed or pasted
+  // (24 Nov 2026: typing "+91 98…" key by key used to keep "91" as the first two digits).
+  const s = val.trim()
+  let digits = s.replace(/\D/g, '')
+  if (s.startsWith('+')) {
+    // Keep the "+" while they type the country code; drop "+91" once the 10-digit number is complete.
+    if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2)
+    return '+' + digits.slice(0, 12)
   }
-  return digits.slice(0, 10)
+  if (digits.startsWith('0')) digits = digits.replace(/^0+/, '') // trunk 0 or 00 in front
+  // 91 followed by 10 more digits is the country code (typed as 0091… or 91…): allow room for it, then drop it.
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2)
+  return digits.slice(0, digits.length > 10 && digits.startsWith('91') ? 12 : 10)
 }
 
 export const MOBILE_REGEX = /^[6-9]\d{9}$/
