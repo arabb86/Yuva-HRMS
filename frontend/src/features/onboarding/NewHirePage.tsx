@@ -76,7 +76,7 @@ interface StepActions {
   validateAndSave: (isMovingForward: boolean) => Promise<boolean>
 }
 
-export function Wizard({ view }: { view: OnboardingView }) {
+function Wizard({ view }: { view: OnboardingView }) {
   const firstOpen = STEPS.find((s) => !stepDone(view, s.key))?.key ?? 'review'
   const [step, setStep] = useState<StepKey>(firstOpen)
   const stepActionsRef = useRef<StepActions | null>(null)
@@ -224,7 +224,7 @@ function StepCard({ title, description, children, footer }: { title: string; des
 const BackButton = ({ onBack }: { onBack?: () => void }) =>
   onBack ? <Button variant="ghost" onClick={onBack}><ChevronLeft aria-hidden className="size-4" /> Back</Button> : <span />
 
-export function PersonalStep({ view, onNext, registerActions }: {
+function PersonalStep({ view, onNext, registerActions }: {
   view: OnboardingView
   onNext: () => void
   registerActions: (actions: StepActions | null) => void
@@ -335,7 +335,7 @@ export function PersonalStep({ view, onNext, registerActions }: {
   )
 }
 
-export function AddressStep({ view, onNext, onBack, registerActions }: {
+function AddressStep({ view, onNext, onBack, registerActions }: {
   view: OnboardingView
   onNext: () => void
   onBack: () => void
@@ -447,7 +447,7 @@ export function AddressStep({ view, onNext, onBack, registerActions }: {
   )
 }
 
-export function EmergencyStep({ view, onNext, onBack, registerActions }: {
+function EmergencyStep({ view, onNext, onBack, registerActions }: {
   view: OnboardingView
   onNext: () => void
   onBack: () => void
@@ -566,7 +566,7 @@ export function EmergencyStep({ view, onNext, onBack, registerActions }: {
   )
 }
 
-export function BankStep({ view, onNext, onBack, registerActions }: {
+function BankStep({ view, onNext, onBack, registerActions }: {
   view: OnboardingView
   onNext: () => void
   onBack: () => void

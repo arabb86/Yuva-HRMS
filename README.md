@@ -199,7 +199,7 @@ cd frontend && npm test
 
 ### Browser end-to-end tests (Playwright)
 
-Runs the 4 key business flows against the running local Docker stack (`docker compose up`):
+Runs the 4 key business flows against the running local Docker stack (`docker compose up`); details in `frontend/e2e/README.md`:
 1. Sign-in, including wrong password rejection.
 2. New-hire onboarding: filling personal, address, emergency contact, bank details and submitting to HR.
 3. Leave application: employee applies, HR approves, and balance updates.
@@ -207,7 +207,7 @@ Runs the 4 key business flows against the running local Docker stack (`docker co
 
 ```bash
 cd frontend
-npm run test:e2e
+npx playwright test
 ```
 
 ### Full local verification
