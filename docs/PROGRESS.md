@@ -9,6 +9,15 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Wed 25 Nov 2026
+
+- **Frontend tests:** the screens now have automated tests too.
+  - Quick tests (`npm test`, 34): the form checks for mobile, PAN, bank account and IFSC, and the new hire's onboarding
+    form (required fields, saved PAN masked, nothing lost between steps). They run in GitHub's checks on every push.
+  - Browser tests (`npx playwright test`, 4 flows in Chrome): sign in, new-hire onboarding, leave applied and approved
+    with the balance going down, and a timesheet sent and approved. Run by hand against the local app; see
+    `frontend/e2e/README.md`. Test accounts are named "E2E …".
+
 ## Tue 24 Nov 2026
 
 - **Real email through Microsoft 365:** emails go out as **YUVA HR <hr@yuva-ai.com>**. The HRMS signs in to Microsoft
