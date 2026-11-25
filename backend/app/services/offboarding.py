@@ -171,7 +171,7 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         days_left=_days_left(case),
         progress_done=sum(1 for i in case.items if i.done_at),
         progress_total=len(case.items),
-        employee=emp_service.to_list_item(case.employee),
+        employee=emp_service.to_list_item(case.employee, personal=rel in ("hr", "self")),
         items=[
             ChecklistItemOut(id=i.id, title=i.title, description=i.description, done=i.done_at is not None,
                              done_at=i.done_at, done_by=names.get(i.done_by_id), note=i.note,
@@ -282,7 +282,7 @@ def _list_item(case: ExitCase) -> ExitListItem:
         id=case.id, status=case.status.value, exit_type=case.exit_type, requested_last_day=case.requested_last_day,
         last_working_day=case.last_working_day, days_left=_days_left(case),
         progress_done=sum(1 for i in case.items if i.done_at), progress_total=len(case.items), created_at=case.created_at,
-        employee=emp_service.to_list_item(case.employee), letter_released=case.letter_released_at is not None,
+        employee=emp_service.to_list_item(case.employee, personal=True), letter_released=case.letter_released_at is not None,
     )
 
 

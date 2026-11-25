@@ -65,13 +65,13 @@ def _list(db: Session, q, department_id, designation_id, location_id, employment
         employment_type=employment_type, status=status_filter, page=page, page_size=page_size, sort=sort,
         manager_id=manager_id,
     )
-    return Page(items=[svc.to_list_item(e) for e in rows], total=total, page=page, page_size=page_size)
+    return Page(items=[svc.to_list_item(e, personal=True) for e in rows], total=total, page=page, page_size=page_size)
 
 
 @router.get("/employees/managers", response_model=list[EmployeeListItem])
 def list_managers(_: User = Depends(require_any("employees.read", "employees.write")), db: Session = Depends(get_db)):
     """List all active employees who hold the Manager role."""
-    return [svc.to_list_item(e) for e in svc.list_managers(db)]
+    return [svc.to_list_item(e, personal=True) for e in svc.list_managers(db)]
 
 
 @router.get("/employees", response_model=Page[EmployeeListItem])
