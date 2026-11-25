@@ -10,7 +10,6 @@ frozen copy). Reopening needs a reason; the payslips already released stay until
 finalised again, which releases a new version.
 """
 
-import csv
 import io
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -20,7 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import crypto
+from app.core import crypto, csv_safe
 from app.core.config import get_settings
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.models import (
@@ -652,7 +651,7 @@ def register_csv(run: PayrollRun) -> str:
             if (b["code"], b["kind"]) not in cols:
                 cols.append((b["code"], b["kind"]))
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Department", "On hold", "Annual CTC", "Monthly CTC", "Period days", "Unpaid days",
                 "Paid days", *[f"{code} ({kind})" for code, kind in cols], "Gross", "Employer costs", "Deductions", "Net pay"])
     for x in lines:
@@ -668,7 +667,7 @@ def bank_csv(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> st
     if run.status != RunStatus.finalized:
         raise conflict("not_finalized", "Finalise the month first.")
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Bank", "IFSC", "Account number", "Net pay"])
     for x in sorted(run.lines, key=lambda x: x.employee.full_name):
         if x.on_hold:

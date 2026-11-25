@@ -12,7 +12,6 @@ more than the HR threshold (default 60 minutes), or when time is logged on a day
 day of leave. Flags inform the reviewer; they never block anything.
 """
 
-import csv
 import io
 import uuid
 from collections import defaultdict
@@ -21,6 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import csv_safe
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.core.permissions import APPROVE_HR
 from app.models import (
@@ -547,7 +547,7 @@ def entries_csv(db: Session, viewer: User, month: str | None) -> tuple[str, str]
         Timesheet.employee_id.in_(ids), Timesheet.work_date.between(start, end), Timesheet.status.in_(SENT))
         .order_by(Employee.full_name, Timesheet.work_date)).unique().all() if ids else []
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csv_safe.writer(out)
     w.writerow(["Date", "Employee ID", "Name", "Project", "Client", "Category", "Hours", "Description", "Status"])
     for ts in rows:
         for e in ts.entries:

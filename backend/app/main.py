@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.v1 import admin, attendance, auth, dashboard, employees, leave, offboarding, onboarding, payroll, team, timesheets, training
@@ -42,12 +43,28 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
 
+    # Largest request accepted: the biggest upload plus room for the form around it (25 Nov 2026 security review).
+    # Refused before the body is read; the web server in front should cap it too, since not every client sends a length.
+    max_body = (s.max_upload_mb + 1) * 1024 * 1024
+
     @app.middleware("http")
     async def security_headers(request, call_next):
-        response = await call_next(request)
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > max_body:
+            response = JSONResponse(status_code=413, content={
+                "code": "file_too_large", "message": "The file is too large.",
+                "details": {"file": f"Files can be up to {s.max_upload_mb} MB."}})
+        else:
+            response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        # The API only returns data and files, never pages to run: nothing may load or frame it (25 Nov 2026).
+        # The web app's own page gets its policy from the web server when hosting is set up.
+        if not request.url.path.startswith("/api/docs"):  # Swagger's page loads its own scripts (development only)
+            response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        if s.cookie_secure:  # only over HTTPS: tells browsers to never use plain HTTP for this site again
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
 
     register_error_handlers(app)

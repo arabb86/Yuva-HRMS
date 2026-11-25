@@ -14,7 +14,6 @@ Rules, in brief (defaults live in the seed and in AppSetting "attendance"):
 Statuses are worked out when read, never stored.
 """
 
-import csv
 import io
 import ipaddress
 import uuid
@@ -25,6 +24,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import csv_safe
 from app.core.client_ip import IPAddress
 from app.core.config import get_settings
 from app.core.errors import bad_request, conflict, forbidden, not_found
@@ -605,7 +605,7 @@ def report(db: Session, viewer: User, month: str | None) -> tuple[str, list[Repo
 
 def report_csv(month: str, rows: list[ReportRow]) -> str:
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Department", "Working days", "Present", "Half days", "On leave", "Absent", "Missing check-out",
                 "Late", "Left early", "Remote days", "Holidays", "Hours in office"])
     for r in rows:
