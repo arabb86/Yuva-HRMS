@@ -219,12 +219,14 @@ def _person(emp: Employee | None) -> PersonRef | None:
                      designation=emp.designation.name if emp.designation else None)
 
 
-def to_list_item(emp: Employee) -> EmployeeListItem:
+def to_list_item(emp: Employee, *, personal: bool = False) -> EmployeeListItem:
+    """A person as shown in lists and attached to requests. The personal email is left out unless the caller is HR
+    or the person themselves (personal=True): managers and others see work email and mobile only (25 Nov 2026)."""
     return EmployeeListItem(
         id=emp.id,
         employee_id=emp.employee_code,
         full_name=emp.full_name,
-        personal_email=emp.personal_email,
+        personal_email=emp.personal_email if personal else None,
         work_email=emp.work_email,
         mobile=emp.mobile,
         designation=_ref(emp.designation),
@@ -242,7 +244,7 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
     caps = viewer_caps(viewer, emp, rel)
     private = rel in ("hr", "self")
     return EmployeeDetail(
-        **to_list_item(emp).model_dump(),
+        **to_list_item(emp, personal=private).model_dump(),
         onboarding_status=emp.onboarding_status.value,
         shift=ShiftRef(id=emp.shift.id, name=emp.shift.name) if emp.shift else None,
         has_login=emp.user is not None,

@@ -65,7 +65,7 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
               {[emp.designation?.name, emp.department?.name].filter(Boolean).join(' in ') || 'No designation or department yet'}
             </p>
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[14px] text-ink-2">
-              <span className="flex items-center gap-1.5"><Mail aria-hidden className="size-4 text-ink-3" />{emp.work_email ?? emp.personal_email}</span>
+              {(emp.work_email ?? emp.personal_email) && <span className="flex items-center gap-1.5"><Mail aria-hidden className="size-4 text-ink-3" />{emp.work_email ?? emp.personal_email}</span>}
               {emp.mobile && <span className="tabular flex items-center gap-1.5"><Phone aria-hidden className="size-4 text-ink-3" />{emp.mobile}</span>}
             </div>
           </div>
@@ -181,7 +181,8 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
       <InfoCard icon={Mail} title="Contact" onEdit={v.can_edit_contact ? () => onEdit('contact') : undefined}>
         <Fields rows={[
           ['Work email', emp.work_email],
-          ['Personal email', emp.personal_email],
+          // Not sent to managers and others (25 Nov 2026), so the row is left out rather than shown as "not added".
+          ...(emp.personal_email !== null ? [['Personal email', emp.personal_email] as [string, ReactNode]] : []),
           ['Mobile', emp.mobile ? <span className="tabular">{emp.mobile}</span> : null],
         ]} />
       </InfoCard>
@@ -280,7 +281,7 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
     department_id: emp.department?.id ?? '', designation_id: emp.designation?.id ?? '',
     shift_id: emp.shift?.id ?? '', employment_type: emp.employment_type ?? 'full_time', date_of_joining: emp.date_of_joining ?? '',
     reporting_manager_id: emp.reporting_manager?.id ?? '',
-    full_name: emp.full_name, personal_email: emp.personal_email, work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
+    full_name: emp.full_name, personal_email: emp.personal_email ?? '', work_email: emp.work_email ?? '', mobile: emp.mobile ?? '',
     date_of_birth: emp.date_of_birth ?? '', gender: emp.gender ?? '', pan: '',
     address_line1: emp.address?.address_line1 ?? '', address_line2: emp.address?.address_line2 ?? '', city: emp.address?.city ?? '',
     state: emp.address?.state ?? '', postal_code: emp.address?.postal_code ?? '', country: emp.address?.country ?? 'India',

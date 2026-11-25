@@ -498,7 +498,7 @@ def list_onboarding(db: Session, *, status: str | None, q: str | None) -> list[O
         reqs = requirements(db, emp)
         items = checklist(emp, reqs)
         out.append(OnboardingListItem(
-            **emp_service.to_list_item(emp).model_dump(),
+            **emp_service.to_list_item(emp, personal=True).model_dump(),
             onboarding_status=emp.onboarding_status.value,
             progress_done=sum(1 for i in items if i.done),
             progress_total=len(items),

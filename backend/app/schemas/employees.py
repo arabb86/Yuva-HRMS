@@ -131,7 +131,8 @@ class EmployeeListItem(BaseModel):
     id: uuid.UUID
     employee_id: str
     full_name: str
-    personal_email: str
+    # Only for HR and the person themselves; empty everywhere else, e.g. for a manager (25 Nov 2026).
+    personal_email: str | None = None
     work_email: str | None
     mobile: str | None
     designation: Ref | None
