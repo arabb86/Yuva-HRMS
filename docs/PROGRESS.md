@@ -11,6 +11,13 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ## Wed 25 Nov 2026
 
+- **Security review** of the whole app (checklist in the go-live task): no high-severity findings; 3 medium and 4 low.
+- **Fixed from it** (all tests passed):
+  - sign-in and Forgot password limited per network address, so nobody can lock everyone out or try passwords on every account
+  - an unknown Employee ID answers exactly like a real one
+  - signing out cancels the sign-in token at once
+  - CSV exports are safe to open in Excel (text starting with = no longer runs as a formula)
+  - oversized uploads refused before they're read; the API sends Content-Security-Policy (and HSTS over HTTPS)
 - **Frontend tests:** the screens now have automated tests too.
   - Quick tests (`npm test`, 34): the form checks for mobile, PAN, bank account and IFSC, and the new hire's onboarding
     form (required fields, saved PAN masked, nothing lost between steps). They run in GitHub's checks on every push.

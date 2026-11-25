@@ -34,7 +34,7 @@ export function LoginPage() {
       const me = await signIn(employeeId, password)
       navigate(me.must_change_password ? '/change-password' : from, { replace: true })
     } catch (err) {
-      if (err instanceof ApiError && (err.code === 'account_locked' || err.code === 'temporary_password_expired')) {
+      if (err instanceof ApiError && (err.code === 'account_locked' || err.code === 'too_many_attempts' || err.code === 'temporary_password_expired')) {
         setFormError({ kind: 'attention', text: err.message })
       } else if (err instanceof ApiError) {
         setFormError({ kind: 'bad', text: err.message })

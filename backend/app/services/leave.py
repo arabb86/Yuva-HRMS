@@ -15,7 +15,6 @@ Workflow:
 Every balance change takes a per-person-and-type lock so two approvals can't overspend.
 """
 
-import csv
 import io
 import re
 import uuid
@@ -26,7 +25,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.core import storage
+from app.core import csv_safe, storage
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.core.permissions import APPROVE_HR
 from app.models import (
@@ -865,7 +864,7 @@ def report(db: Session, viewer: User, year: int | None) -> tuple[int, list[Repor
 
 def report_csv(rows: list[ReportRow]) -> str:
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Department", "Leave type", "Credited", "Brought forward", "Adjusted", "Used",
                 "Waiting for approval", "Balance"])
     for r in rows:

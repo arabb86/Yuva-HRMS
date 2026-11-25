@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 
 import * as authApi from '@/api/auth'
+import { ApiError } from '@/api/client'
 import { Banner, Button, PasswordField, TextField } from '@/components/ui'
 import { applyServerErrors } from '@/lib/forms'
 import { AuthCard } from './AuthLayout'
@@ -26,8 +27,9 @@ export function ForgotPasswordPage() {
     try {
       const res = await authApi.forgotPassword(employeeId)
       setSent(res.message)
-    } catch {
-      setError('Something went wrong. Try again in a minute.')
+    } catch (err) {
+      // Too many requests from this network (25 Nov 2026): show the server's message, which says how long to wait.
+      setError(err instanceof ApiError && err.code === 'too_many_attempts' ? err.message : 'Something went wrong. Try again in a minute.')
     }
   })
 

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -16,7 +16,7 @@ from app.core.security import (
     sha256,
     verify_password,
 )
-from app.models import EmploymentStatus, OnboardingStatus, PasswordResetToken, RefreshToken, User
+from app.models import AuditLog, EmploymentStatus, OnboardingStatus, PasswordResetToken, RefreshToken, User
 from app.services import audit
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
@@ -73,17 +73,52 @@ def _user_can_sign_in(user: User) -> bool:
     return user.is_active and user.employee.employment_status == EmploymentStatus.active
 
 
+# ---------------------------------------------------------------- limits per network address (25 Nov 2026)
+# Counted from the audit log, which already records every attempt with its address. Without these, one person could
+# lock out every account (Employee IDs run in order) or try a few common passwords on all of them.
+
+LOGIN_FAILURES = ("auth.login.failed", "auth.login.blocked")
+RESET_REQUESTS = ("auth.password.reset_requested", "auth.password.reset_unknown")
+
+
+def _from_address(db: Session, actions: tuple[str, ...], ip: str | None, since: datetime) -> int:
+    if not ip:
+        return 0
+    return db.scalar(select(func.count()).select_from(AuditLog)
+                     .where(AuditLog.action.in_(actions), AuditLog.ip == ip, AuditLog.occurred_at > since)) or 0
+
+
+def _too_many_from_address() -> AppError:
+    s = get_settings()
+    return AppError(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts",
+                    f"Too many attempts from your network. Try again in {s.address_window_minutes} minutes.")
+
+
+def _unknown_id_failures(db: Session, employee_id: str, since: datetime) -> int:
+    """Failed sign-ins for an Employee ID that doesn't exist, so it can 'lock' like a real one (same answers for both)."""
+    return db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "auth.login.failed", AuditLog.occurred_at > since,
+        AuditLog.details["employee_id"].astext == employee_id, AuditLog.details["reason"].astext == "unknown_id")) or 0
+
+
 def login(db: Session, employee_id: str, password: str, meta: RequestMeta) -> IssuedTokens:
     s = get_settings()
     now = _now()
+    if _from_address(db, LOGIN_FAILURES, meta.ip, now - timedelta(minutes=s.address_window_minutes)) \
+            >= s.login_max_failures_per_address:
+        audit.record(db, "auth.login.throttled", actor_id=None, meta=meta, details={"employee_id": employee_id})
+        db.commit()
+        raise _too_many_from_address()
     user = db.scalar(select(User).where(User.username == employee_id).with_for_update(of=User))
 
     if user is None:
         verify_password(password, None)  # same work as a real check
+        earlier = _unknown_id_failures(db, employee_id, now - timedelta(minutes=s.lockout_minutes))
         audit.record(db, "auth.login.failed", actor_id=None, meta=meta,
                      details={"employee_id": employee_id, "reason": "unknown_id"})
         db.commit()
-        raise INVALID_CREDENTIALS
+        # A real account locks on its 5th wrong password; answer the same way for an ID that doesn't exist.
+        raise _locked_error() if earlier + 1 >= s.login_max_attempts else INVALID_CREDENTIALS
 
     if user.locked_until and user.locked_until > now:
         audit.record(db, "auth.login.blocked", actor_id=user.id, meta=meta, entity_type="user", entity_id=user.id,
@@ -187,6 +222,11 @@ def logout(db: Session, raw_token: str | None, user: User | None, meta: RequestM
                 .where(RefreshToken.family_id == rt.family_id, RefreshToken.revoked_at.is_(None))
                 .values(revoked_at=_now())
             )
+            # The short-lived sign-in token stops working at once too (25 Nov 2026 security review). Other devices
+            # still signed in just renew theirs on their next request.
+            owner = db.get(User, rt.user_id)
+            if owner is not None:
+                owner.token_version += 1
             audit.record(db, "auth.logout", actor_id=rt.user_id, meta=meta, entity_type="user", entity_id=rt.user_id)
     db.commit()
 
@@ -228,10 +268,16 @@ def change_password(db: Session, user: User, current_password: str, new_password
 def request_password_reset(db: Session, employee_id: str, meta: RequestMeta) -> OutgoingEmail | None:
     """Always looks the same to the caller, whether or not the ID exists."""
     s = get_settings()
+    now = _now()
+    if _from_address(db, RESET_REQUESTS, meta.ip, now - timedelta(minutes=s.address_window_minutes)) \
+            >= s.reset_max_requests_per_address:
+        raise _too_many_from_address()
     user = db.scalar(select(User).where(User.username == employee_id))
     if user is None or not _user_can_sign_in(user):
+        # Recorded too, so these count towards the address limit and take about as long as a real request.
+        audit.record(db, "auth.password.reset_unknown", actor_id=None, meta=meta, details={"employee_id": employee_id})
+        db.commit()
         return None
-    now = _now()
     recent = db.scalar(
         select(PasswordResetToken).where(
             PasswordResetToken.user_id == user.id,

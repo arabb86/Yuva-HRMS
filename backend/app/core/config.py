@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     login_max_attempts: int = 5
     lockout_minutes: int = 15
     reset_token_minutes: int = 30
+    # Per network address (25 Nov 2026 security review): failed sign-ins and reset requests from one address in a
+    # window. The office shares one address, so the sign-in limit stays well above honest typos.
+    address_window_minutes: int = 15
+    login_max_failures_per_address: int = 30
+    reset_max_requests_per_address: int = 10
 
     # --- Employee IDs -----------------------------------------------------
     employee_id_prefix: str = "YIS"
