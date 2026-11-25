@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 
 // In development the API is proxied, so the browser sees one origin and the
 // refresh cookie (SameSite=Strict, path /api/v1/auth) works without CORS.
@@ -10,6 +10,8 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // Frontend tests (npm test): files named *.test.ts or *.test.tsx next to the code they check.
+  test: { include: ['src/**/*.test.{ts,tsx}'] },
   server: {
     port: 5173,
     // Docker on Windows/macOS doesn't pass file-change events into the container, so
