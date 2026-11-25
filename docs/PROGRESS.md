@@ -11,6 +11,17 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ## Tue 24 Nov 2026
 
+- **Real email through Microsoft 365:** emails go out as **YUVA HR <hr@yuva-ai.com>**. The HRMS signs in to Microsoft
+  with the YUVA HRMS Mailer app and a short-lived token instead of a password (Microsoft switches password sign-in
+  off by default from the end of December 2026). The app may send only from hr@yuva-ai.com.
+  - Microsoft setup by the admin (20–24 Nov): SMTP on for the mailbox, the app in Entra with send permission,
+    access to hr@ only, and DKIM and DMARC for yuva-ai.com so emails don't go to spam
+  - the test email command explains Microsoft's errors in plain words (wrong or expired secret, SMTP switched off,
+    missing permission)
+  - the client secret expires after 24 months and must be renewed before then
+  - tested for real: the test email arrived in a Gmail inbox (not spam) from YUVA HR <hr@yuva-ai.com>
+- Emails: the footer now says "For any questions, please contact HR." instead of "Please don't reply to it", which
+  clashed with the relieving letter; the sender name is **YUVA HR**.
 - **Merged into main:** Rizwana's onboarding form fixes (all tests passed on the combined code):
   - moving between steps saves what was typed first, so nothing is lost; saved PAN and bank account show masked
   - required fields marked with \* on every step, and Save and continue stays on the step until they're filled
@@ -171,5 +182,5 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
-Not done yet: **Phase 11, production readiness** (hosting, real email sending, backups, monitoring, security review),
+Not done yet: **Phase 11, production readiness** (hosting, backups, monitoring, security review; real email works since 24 Nov),
 waiting on the hosting decision.

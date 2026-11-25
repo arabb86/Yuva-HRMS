@@ -115,23 +115,65 @@ With `EMAIL_BACKEND=console` (the default), emails are printed to the API log in
 
 By default every email lands in Mailpit (http://localhost:8025) and nothing is really sent.
 To send real email, create `backend/.env` (private: git-ignored, never committed). It overrides `backend/docker.env`.
-For YUVA's Gmail account:
+
+### YUVA's Microsoft 365 mailbox (hr@yuva-ai.com)
+
+Emails go out as **YUVA HR <hr@yuva-ai.com>** through Microsoft 365. The API signs in with OAuth: it swaps the
+client ID and secret of the **YUVA HRMS Mailer** app (Microsoft Entra) for a short-lived token. No mailbox password is
+used, and nobody signs in by hand. (Password sign-in to Microsoft 365 SMTP is switched off by default from the end of
+December 2026.)
 
 ```
 EMAIL_BACKEND=smtp
-SMTP_HOST=smtp.gmail.com
+SMTP_AUTH=microsoft
+SMTP_HOST=smtp.office365.com
 SMTP_PORT=587
 SMTP_STARTTLS=true
 SMTP_SSL=false
-SMTP_USERNAME=yuvasolutions.info@gmail.com
-SMTP_PASSWORD=<16-letter Google App Password, no spaces>
-EMAIL_FROM=YUVA HRMS <yuvasolutions.info@gmail.com>
+SMTP_USERNAME=hr@yuva-ai.com
+SMTP_PASSWORD=
+EMAIL_FROM=YUVA HR <hr@yuva-ai.com>
+MS_TENANT_ID=6f431991-0cd2-4a53-a7be-fc0421c89cd3
+MS_CLIENT_ID=3460da79-0b6a-441a-9fa9-07b4c9068cd2
+MS_CLIENT_SECRET=<the secret's Value from Entra>
 ```
 
-1. On the Google account, turn on 2-Step Verification, then create an App Password
-   (Google Account → Security → App passwords). The normal password does not work.
-2. Restart the API so it reads the file: `docker compose up -d api`
-3. Send a test: `docker compose exec api python -m app.mailtest your-own@address.com`
+1. Restart the API so it reads the file: `docker compose up -d api`
+2. Send a test: `docker compose exec api python -m app.mailtest your-own@address.com`.
+   If it fails, it says why in plain words (wrong secret, SMTP switched off for the mailbox, missing permission).
+
+**If the test fails with `5.7.3 Authentication unsuccessful`,** see what Microsoft put in the token (prints no secret):
+
+```
+docker compose exec api python -c "import base64,json;from app.core.config import get_settings;from app.services import ms_oauth;p=ms_oauth.get_token(get_settings()).split('.')[1];c=json.loads(base64.urlsafe_b64decode(p+'='*(-len(p)%4)));print('aud  ',c.get('aud'));print('oid  ',c.get('oid'));print('roles',c.get('roles'))"
+```
+
+It should print `aud https://outlook.office365.com`, `oid` = the Object ID used in step 4 below, and
+`roles ['SMTP.SendAsApp']`. `roles None` means admin consent wasn't granted (step 3: the permission shows
+"Not granted"); a different `oid` means the Object ID came from App registrations instead of Enterprise applications.
+
+**One-time Microsoft setup (done 20–24 Nov 2026 by admin@yuva-ai.com).** Needed again only for a new tenant or mailbox:
+
+1. Microsoft 365 admin center → Users → HR Department → Mail → Manage email apps: tick **Authenticated SMTP**.
+2. Entra → App registrations → **YUVA HRMS Mailer** (single tenant, no redirect URI); a client secret (24 months).
+3. API permissions → Office 365 Exchange Online → Application → **SMTP.SendAsApp**, then **Grant admin consent**.
+4. Exchange Online PowerShell (`Connect-ExchangeOnline`), with the Object ID from Entra → *Enterprise applications*:
+   ```
+   New-ServicePrincipal -AppId <client ID> -ObjectId <Object ID> -DisplayName "YUVA HRMS Mailer"
+   Add-MailboxPermission -Identity hr@yuva-ai.com -User <Object ID> -AccessRights FullAccess
+   ```
+   The app can send only from hr@yuva-ai.com; it can't read mail (its only permission is SMTP.SendAsApp).
+5. Domain records for yuva-ai.com: SPF (Microsoft), DKIM switched on in Microsoft Defender (two CNAMEs) and DMARC
+   (`v=DMARC1; p=none; rua=mailto:admin@yuva-ai.com`), so emails aren't marked as spam.
+
+**The client secret expires** (24 months from when it was made; the date is in Entra under Certificates & secrets).
+Before then, create a new secret, put it in `MS_CLIENT_SECRET` and restart, or emails stop.
+
+### Gmail (earlier setup, 14 Nov 2026)
+
+`SMTP_AUTH=password`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_STARTTLS=true`, the Gmail address in
+`SMTP_USERNAME` and `EMAIL_FROM`, and a 16-letter Google App Password (Google Account → Security → App passwords;
+needs 2-Step Verification) in `SMTP_PASSWORD`.
 
 Links in the emails point to `FRONTEND_URL` (http://localhost:5173), which opens only on this computer;
 real new joiners need the hosted address (Phase 11). Delete `backend/.env` to go back to Mailpit.
@@ -223,7 +265,7 @@ All thresholds are environment settings (`backend/.env.example`), not confirmed 
 
 ## Production checklist (before go-live, Phase 11)
 
-- Set `ENVIRONMENT=production`, a random `JWT_SECRET` (32+ chars), `COOKIE_SECURE=true`, `EMAIL_BACKEND=smtp`.
+- Set `ENVIRONMENT=production`, a random `JWT_SECRET` (32+ chars), `COOKIE_SECURE=true`, `EMAIL_BACKEND=smtp` with the Microsoft 365 settings above (`MS_CLIENT_SECRET` in the host's secret store, not in a file), and `FRONTEND_URL` set to the hosted address.
 - Set a real `FIELD_ENCRYPTION_KEY` and back it up with the database (without it, stored PANs and bank account numbers can't be read).
 - Move document storage to cloud object storage (Google Cloud Storage) and include it in backups.
 - Serve the web app and `/api` from the same domain over HTTPS.

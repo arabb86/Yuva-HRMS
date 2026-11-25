@@ -133,6 +133,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 - Invites, password resets and onboarding emails (reminder, sent back, asked to redo, offer letter, signed copy needed again, completed), and the relieving and experience letter.
 - Leave requested, approved, rejected or cancelled; payslip ready; training assigned.
+- Sent from **YUVA HR <hr@yuva-ai.com>** (Microsoft 365), so replies reach HR.
 - Branded with the YUVA logo, colours and the company's legal name.
 
 ## Look and ease of use
@@ -145,5 +146,6 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Not yet done
 
-- **Production readiness (Phase 11):** hosting, real email sending, backups, monitoring and a security review. Waiting on the hosting decision.
+- **Production readiness (Phase 11):** hosting, backups, monitoring and a security review. Waiting on the hosting decision.
+  Real email through Microsoft 365 is set up and works from the local system; links in emails open the portal only once it's hosted.
 - **Check-in from the new office static IP:** HR adds it once ACT provides it.

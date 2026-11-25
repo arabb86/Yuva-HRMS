@@ -36,7 +36,7 @@ Short summary of how the system is built (13 Nov 2026). Features are in docs/FEA
 | Validation | Pydantic v2 |
 | Settings | Environment variables (pydantic-settings) |
 | PDF payslips | ReportLab |
-| Email | SMTP, branded HTML emails sent in the background with retries |
+| Email | SMTP, branded HTML emails sent in the background with retries. Real email: Microsoft 365 (hr@yuva-ai.com, smtp.office365.com) with OAuth sign-in (client-credentials token, XOAUTH2), no mailbox password |
 | Background jobs | Built-in hourly scheduler (onboarding reminders, leave credits, completing exits); can run separately with `python -m app.jobs` |
 | Linting | Ruff |
 
@@ -59,7 +59,7 @@ Short summary of how the system is built (13 Nov 2026). Features are in docs/FEA
 
 ## Testing
 
-- **Backend:** 82 automated tests (pytest) covering business rules and permissions for every module.
+- **Backend:** 101 automated tests (pytest) covering business rules and permissions for every module.
 - **Web app:** TypeScript checks on every build, plus browser walkthroughs of every module during development (Playwright).
 
 ## Development setup
@@ -73,4 +73,4 @@ Short summary of how the system is built (13 Nov 2026). Features are in docs/FEA
 
 ## Not decided yet (Phase 11)
 
-- Hosting, the production email provider, backups, monitoring and the security review.
+- Hosting, backups, monitoring and the security review. (Email provider decided 24 Nov 2026: Microsoft 365.)

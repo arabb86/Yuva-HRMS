@@ -11,7 +11,7 @@ def test_example_env_file_loads(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     s = Settings(_env_file=EXAMPLE)
     assert s.cors_origins == ["http://localhost:5173"]
-    assert s.email_from == "YUVA HRMS <no-reply@localhost>"
+    assert s.email_from == "YUVA HR <no-reply@localhost>"
     assert s.smtp_username in (None, "")
 
 

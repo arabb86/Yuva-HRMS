@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.models import EmailLog
+from app.services import ms_oauth
 
 log = logging.getLogger("yuva.email")
 
@@ -114,7 +115,7 @@ def _layout(body: str, s) -> str:
         f'</td></tr><tr><td style="height:4px;background:{ORANGE};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:24px 28px;font:15px/1.55 Arial,sans-serif;color:{INK}">{body}</td></tr>'
         f'<tr><td style="padding:16px 28px 22px;border-top:1px solid #e4e6ef;font:12.5px/1.5 Arial,sans-serif;color:{MUTED}">'
-        f'{escape(s.organization_name)} · This message was sent automatically by {escape(s.app_name)}. Please don’t reply to it.'
+        f'{escape(s.organization_name)} · This message was sent automatically by {escape(s.app_name)}. For any questions, please contact HR.'
         '</td></tr></table></td></tr></table></body></html>'
     )
 
@@ -151,7 +152,7 @@ ONBOARDING_EMAILS = {
     "exit_letter": lambda c, s: (
         f"Your relieving and experience letter from {s.organization_name}",
         ["Your relieving and experience letter is attached to this email as a PDF.",
-         "Please keep it safe. If anything in it needs correcting, reply to HR."],
+         "Please keep it safe. If anything in it needs correcting, please contact HR."],
     ),
     "onboarding_completed": lambda c, s: (
         f"Welcome to {s.organization_name}",
@@ -255,9 +256,28 @@ def _send(msg: EmailMessage) -> None:
     with server:
         if s.smtp_starttls and not s.smtp_ssl:
             server.starttls(context=context)
-        if s.smtp_username:
+        if s.smtp_auth == "microsoft":
+            _microsoft_login(server, s)
+        elif s.smtp_username:
             server.login(s.smtp_username, s.smtp_password or "")
         server.send_message(msg)
+
+
+def _microsoft_login(server: smtplib.SMTP, s) -> None:
+    """Sign in to Microsoft 365 with an OAuth token (see app/services/ms_oauth.py)."""
+    token = ms_oauth.get_token(s)
+    server.ehlo_or_helo_if_needed()
+
+    def answer(challenge: bytes | None = None) -> str:
+        # First call: the sign-in string. If Microsoft refuses, it sends a challenge with the
+        # reason and expects an empty reply, then fails with 535.
+        return ms_oauth.xoauth2(s.smtp_username, token) if challenge is None else ""
+
+    try:
+        server.auth("XOAUTH2", answer)
+    except smtplib.SMTPAuthenticationError:
+        ms_oauth.forget_token()  # the next attempt fetches a fresh token
+        raise
 
 
 def deliver(email: OutgoingEmail) -> None:
