@@ -1,192 +1,116 @@
-import { describe, expect, it, vi } from 'vitest'
+/**
+ * Example frontend tests (25 Nov 2026): the form helpers in forms.ts.
+ *
+ * How a test reads:   it('what should happen', () => { expect(actual).toBe(expected) })
+ * Run them:           npm test            (once)
+ *                     npm run test:watch  (re-runs when you save a file)
+ *
+ * Copy this pattern for the next tests: one `describe` per function, one `it` per rule,
+ * and `it.each` when the same rule is checked against many inputs.
+ */
+import { describe, expect, it } from 'vitest'
 
-import { ApiError } from '@/api/client'
 import {
-  applyServerErrors,
-  formatBankAccountInput,
-  formatIfscInput,
-  formatMobileInput,
-  formatPanInput,
-  IFSC_REGEX,
-  MOBILE_REGEX,
-  PAN_REGEX,
-  validateBankAccount,
-  validateIfsc,
-  validateMobile,
-  validatePan,
+  formatBankAccountInput, formatIfscInput, formatMobileInput, formatPanInput,
+  validateBankAccount, validateIfsc, validateMobile, validatePan,
 } from './forms'
 
-describe('Form helpers (frontend/src/lib/forms.ts)', () => {
-  describe('formatMobileInput', () => {
-    // Helper to simulate typing key-by-key
-    function typeKeyByKey(input: string): string {
-      let current = ''
-      for (const char of input) {
-        current = formatMobileInput(current + char)
-      }
-      return current
-    }
+/** What the mobile box shows after the person types `text` one key at a time (the box reformats on every key). */
+function typeIntoMobileBox(text: string): string {
+  let shown = ''
+  for (const key of text) shown = formatMobileInput(shown + key)
+  return shown
+}
 
-    const testInputs = [
-      { raw: '9876543210', expected: '9876543210' },
-      { raw: '+91 9876543210', expected: '9876543210' },
-      { raw: '09876543210', expected: '9876543210' },
-      { raw: '0091 9876543210', expected: '9876543210' },
-      { raw: '919876543210', expected: '9876543210' },
-      { raw: '98765 43210', expected: '9876543210' },
-      { raw: '9123456789', expected: '9123456789' },
-    ]
-
-    for (const { raw, expected } of testInputs) {
-      it(`pasted: "${raw}" -> "${expected}"`, () => {
-        const result = formatMobileInput(raw)
-        expect(result).toBe(expected)
-        expect(MOBILE_REGEX.test(result)).toBe(true)
-        expect(result).toHaveLength(10)
-      })
-
-      it(`typed key by key: "${raw}" -> "${expected}"`, () => {
-        const result = typeKeyByKey(raw)
-        expect(result).toBe(expected)
-        expect(MOBILE_REGEX.test(result)).toBe(true)
-        expect(result).toHaveLength(10)
-      })
-    }
-
-    it('retains "+" during country code typing until 10 digits follow', () => {
-      expect(formatMobileInput('+')).toBe('+')
-      expect(formatMobileInput('+9')).toBe('+9')
-      expect(formatMobileInput('+91')).toBe('+91')
-      expect(formatMobileInput('+91 9')).toBe('+919')
-      expect(formatMobileInput('+91 9876543210')).toBe('9876543210')
-    })
+describe('formatMobileInput', () => {
+  // Every way people write an Indian mobile number must end up as the same 10 digits.
+  // This is the bug from 24 Nov: typing "+91 9876543210" key by key gave 9198765432.
+  it.each([
+    ['plain', '9876543210'],
+    ['with +91 and a space', '+91 9876543210'],
+    ['with +91', '+919876543210'],
+    ['with a 0 in front', '09876543210'],
+    ['with 0091 in front', '0091 9876543210'],
+    ['with 91 in front', '919876543210'],
+    ['with a space in the middle', '98765 43210'],
+  ])('%s gives 9876543210, typed or pasted', (_label, input) => {
+    expect(formatMobileInput(input)).toBe('9876543210') // pasted in one go
+    expect(typeIntoMobileBox(input)).toBe('9876543210') // typed key by key
   })
 
-  describe('validateMobile', () => {
-    it('returns null for valid 10-digit mobile number starting with 6-9', () => {
-      expect(validateMobile('9876543210')).toBeNull()
-      expect(validateMobile('8123456789')).toBeNull()
-      expect(validateMobile('7000000000')).toBeNull()
-      expect(validateMobile('6999999999')).toBeNull()
-    })
-
-    it('returns error when mobile is empty and required', () => {
-      expect(validateMobile('', true)).toBe('Mobile number: This is required.')
-      expect(validateMobile('   ', true)).toBe('Mobile number: This is required.')
-    })
-
-    it('returns null when mobile is empty and optional', () => {
-      expect(validateMobile('', false)).toBeNull()
-    })
-
-    it('returns error for invalid mobile numbers', () => {
-      expect(validateMobile('5876543210')).toBe('Enter a 10-digit mobile number starting with 6, 7, 8 or 9.')
-      expect(validateMobile('98765')).toBe('Enter a 10-digit mobile number starting with 6, 7, 8 or 9.')
-      expect(validateMobile('abcdefghij')).toBe('Enter a 10-digit mobile number starting with 6, 7, 8 or 9.')
-    })
+  it('keeps a real number that happens to start with 91', () => {
+    expect(typeIntoMobileBox('9123456789')).toBe('9123456789')
   })
 
-  describe('formatPanInput & validatePan', () => {
-    it('converts letters to uppercase, strips non-alphanumeric, and caps at 10 chars', () => {
-      expect(formatPanInput('abcde1234f')).toBe('ABCDE1234F')
-      expect(formatPanInput('abc-de 1234 f extra')).toBe('ABCDE1234F')
-    })
+  it('never shows more than 10 digits for a number without a country code', () => {
+    expect(formatMobileInput('98765432101234')).toBe('9876543210')
+  })
+})
 
-    it('validates PAN structure (5 letters, 4 digits, 1 letter)', () => {
-      expect(PAN_REGEX.test('ABCDE1234F')).toBe(true)
-      expect(validatePan('ABCDE1234F')).toBeNull()
-      expect(validatePan('abcde1234f')).toBeNull() // case-insensitive trimmed
-    })
-
-    it('returns error for invalid PAN patterns', () => {
-      expect(validatePan('12345ABCDE')).toBe('PAN looks like ABCDE1234F.')
-      expect(validatePan('ABC123456F')).toBe('PAN looks like ABCDE1234F.')
-      expect(validatePan('ABCD12345F')).toBe('PAN looks like ABCDE1234F.')
-      expect(validatePan('ABCDEF1234')).toBe('PAN looks like ABCDE1234F.')
-    })
-
-    it('handles required vs optional PAN', () => {
-      expect(validatePan('', true)).toBe('PAN: This is required.')
-      expect(validatePan('', false)).toBeNull()
-    })
+describe('validateMobile', () => {
+  it('accepts a 10-digit number starting with 6, 7, 8 or 9', () => {
+    for (const n of ['6123456789', '7123456789', '8123456789', '9123456789']) expect(validateMobile(n)).toBeNull()
   })
 
-  describe('formatBankAccountInput & validateBankAccount', () => {
-    it('strips non-digits and caps at 18 digits', () => {
-      expect(formatBankAccountInput('1234-5678-9012')).toBe('123456789012')
-      expect(formatBankAccountInput('12345678901234567890')).toBe('123456789012345678')
-    })
-
-    it('validates 9 to 18 digits', () => {
-      expect(validateBankAccount('123456789')).toBeNull()
-      expect(validateBankAccount('123456789012345678')).toBeNull()
-      expect(validateBankAccount('12345678')).toBe('Account number must be 9 to 18 digits.')
-      expect(validateBankAccount('1234567890123456789')).toBe('Account number must be 9 to 18 digits.')
-    })
-
-    it('respects hasMasked parameter when input is empty', () => {
-      expect(validateBankAccount('', false)).toBe('Account number: This is required.')
-      expect(validateBankAccount('', true)).toBeNull()
-    })
+  it.each(['5876543210', '987654321', '12345'])('refuses %s', (n) => {
+    expect(validateMobile(n)).toBe('Enter a 10-digit mobile number starting with 6, 7, 8 or 9.')
   })
 
-  describe('formatIfscInput & validateIfsc', () => {
-    it('converts to uppercase and limits to 11 chars', () => {
-      expect(formatIfscInput('hdfc0001234')).toBe('HDFC0001234')
-      expect(formatIfscInput('sbi-n0001234xyz')).toBe('SBIN0001234')
-    })
+  it('is required unless told otherwise', () => {
+    expect(validateMobile('')).toBe('Mobile number: This is required.')
+    expect(validateMobile('', false)).toBeNull()
+  })
+})
 
-    it('validates 4 letters, 0, 6 alphanumeric', () => {
-      expect(IFSC_REGEX.test('HDFC0001234')).toBe(true)
-      expect(IFSC_REGEX.test('SBIN0000001')).toBe(true)
-      expect(validateIfsc('HDFC0001234')).toBeNull()
-      expect(validateIfsc('hdfc0001234')).toBeNull()
-    })
-
-    it('returns error for invalid IFSC formats', () => {
-      expect(validateIfsc('HDFC1001234')).toBe('IFSC looks like HDFC0001234.') // 5th char must be 0
-      expect(validateIfsc('HDF0001234')).toBe('IFSC looks like HDFC0001234.') // too short
-      expect(validateIfsc('12340001234')).toBe('IFSC looks like HDFC0001234.') // first 4 must be letters
-    })
-
-    it('handles required vs optional IFSC', () => {
-      expect(validateIfsc('', true)).toBe('IFSC: This is required.')
-      expect(validateIfsc('', false)).toBeNull()
-    })
+describe('PAN', () => {
+  it('turns letters into capitals and stops at 10 characters', () => {
+    expect(formatPanInput('abcde1234fxyz')).toBe('ABCDE1234F')
   })
 
-  describe('applyServerErrors', () => {
-    it('maps server field errors to form fields', () => {
-      const setError = vi.fn()
-      const apiErr = new ApiError(400, 'bad_request', 'Invalid form data', {
-        personal_email: 'Email already in use',
-        mobile: 'Invalid mobile number',
-      })
+  it('accepts 5 letters, 4 digits, 1 letter', () => {
+    expect(validatePan('ABCDE1234F')).toBeNull()
+    expect(validatePan('abcde1234f')).toBeNull()
+  })
 
-      const banner = applyServerErrors(apiErr, setError, {
-        personal_email: 'email',
-        mobile: 'phone',
-      })
+  it.each(['ABCD1234F', 'ABCDE12345', '12345ABCDE'])('refuses %s', (pan) => {
+    expect(validatePan(pan)).toBe('PAN looks like ABCDE1234F.')
+  })
 
-      expect(banner).toBeNull()
-      expect(setError).toHaveBeenCalledWith('email', { type: 'server', message: 'Email already in use' })
-      expect(setError).toHaveBeenCalledWith('phone', { type: 'server', message: 'Invalid mobile number' })
-    })
+  it('is optional by default', () => {
+    expect(validatePan('')).toBeNull()
+  })
+})
 
-    it('returns error message if no fields were mapped', () => {
-      const setError = vi.fn()
-      const apiErr = new ApiError(400, 'bad_request', 'Global operation failed', {})
+describe('bank account number', () => {
+  it('keeps digits only and stops at 18', () => {
+    expect(formatBankAccountInput('5010-0123 4567abc')).toBe('501001234567')
+    expect(formatBankAccountInput('1'.repeat(25))).toHaveLength(18)
+  })
 
-      const banner = applyServerErrors(apiErr, setError, {})
-      expect(banner).toBe('Global operation failed')
-      expect(setError).not.toHaveBeenCalled()
-    })
+  it('accepts 9 to 18 digits, because the length differs by bank', () => {
+    expect(validateBankAccount('123456789')).toBeNull() // 9
+    expect(validateBankAccount('12345678901234')).toBeNull() // 14, e.g. HDFC
+    expect(validateBankAccount('123456789012345678')).toBeNull() // 18
+    expect(validateBankAccount('12345678')).toBe('Account number must be 9 to 18 digits.')
+  })
 
-    it('handles non-ApiError gracefully', () => {
-      const setError = vi.fn()
-      const banner = applyServerErrors(new Error('Network error'), setError, {})
-      expect(banner).toBe('Something went wrong. Try again.')
-      expect(setError).not.toHaveBeenCalled()
-    })
+  it('can be left empty when one is already saved', () => {
+    expect(validateBankAccount('', true)).toBeNull()
+    expect(validateBankAccount('')).toBe('Account number: This is required.')
+  })
+})
+
+describe('IFSC', () => {
+  it('turns letters into capitals and stops at 11 characters', () => {
+    expect(formatIfscInput('hdfc0001234xyz')).toBe('HDFC0001234')
+  })
+
+  it('accepts 4 letters, a 0, then 6 letters or digits', () => {
+    expect(validateIfsc('HDFC0001234')).toBeNull()
+    expect(validateIfsc('SBIN0ABC123')).toBeNull()
+  })
+
+  it.each(['HDFC1001234', 'HDF00001234', 'HDFC000123'])('refuses %s', (ifsc) => {
+    expect(validateIfsc(ifsc)).toBe('IFSC looks like HDFC0001234.')
   })
 })

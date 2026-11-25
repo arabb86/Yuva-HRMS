@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
 from app.core.errors import not_found
@@ -76,7 +77,9 @@ def apply(body: ApplyIn, request: Request, background: BackgroundTasks, user: Us
 @router.post("/me/leave/requests/{req_id}/document", response_model=LeaveRequestOut)
 async def attach(req_id: uuid.UUID, file: UploadFile = File(...), user: User = Depends(me_dep), db: Session = Depends(get_db)):
     r, rel = svc.get_request(db, user, req_id)
-    svc.attach(db, user, r, await file.read(), file.filename or "")
+    # Read at most one byte past the limit, like the other uploads (25 Nov 2026 security review); attach() refuses it.
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    svc.attach(db, user, r, await file.read(limit + 1), file.filename or "")
     return svc.request_out(db, r, user, rel)
 
 

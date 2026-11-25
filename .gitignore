@@ -24,3 +24,8 @@ playwright-report/
 
 # Uploaded files in local development
 backend/storage/
+
+# Browser tests (frontend/e2e): accounts made per run, reports and traces
+frontend/e2e/.accounts.json
+frontend/test-results/
+frontend/playwright-report/

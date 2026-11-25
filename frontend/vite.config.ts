@@ -11,6 +11,8 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // Frontend tests (npm test): files named *.test.ts or *.test.tsx next to the code they check.
+  test: { include: ['src/**/*.test.{ts,tsx}'], setupFiles: ['src/test/setup.ts'] },
   server: {
     port: 5173,
     // Docker on Windows/macOS doesn't pass file-change events into the container, so
