@@ -1,0 +1,192 @@
+{
+  "status": "in_progress",
+  "editable": true,
+  "note": null,
+  "submitted_at": null,
+  "completed_at": null,
+  "flagged_at": null,
+  "reminder_sent_at": null,
+  "reminder_due_on": "2026-11-29",
+  "checklist": [
+    {
+      "key": "personal",
+      "label": "Personal details",
+      "done": false,
+      "missing": [
+        "Date of birth"
+      ]
+    },
+    {
+      "key": "contact",
+      "label": "Contact",
+      "done": true,
+      "missing": []
+    },
+    {
+      "key": "address",
+      "label": "Address",
+      "done": false,
+      "missing": [
+        "Address line 1",
+        "City",
+        "State",
+        "PIN code"
+      ]
+    },
+    {
+      "key": "emergency",
+      "label": "Emergency contact",
+      "done": false,
+      "missing": [
+        "At least one emergency contact"
+      ]
+    },
+    {
+      "key": "bank",
+      "label": "Bank details",
+      "done": false,
+      "missing": [
+        "Account number",
+        "IFSC",
+        "Bank name"
+      ]
+    },
+    {
+      "key": "documents",
+      "label": "Documents",
+      "done": true,
+      "missing": []
+    }
+  ],
+  "requirements": [
+    {
+      "type": {
+        "id": "8b65d717-35ab-40f4-9537-90cd0b07f2bf",
+        "name": "PAN card",
+        "description": "A clear copy of your PAN card.",
+        "category": "id_proof",
+        "is_mandatory": false,
+        "is_active": true
+      },
+      "status": "missing",
+      "documents": []
+    },
+    {
+      "type": {
+        "id": "d28ff203-7ef9-4acf-a216-3c5af8fd1efa",
+        "name": "Address proof",
+        "description": "A utility bill, rental agreement or passport page showing your current address.",
+        "category": "address_proof",
+        "is_mandatory": false,
+        "is_active": true
+      },
+      "status": "missing",
+      "documents": []
+    },
+    {
+      "type": {
+        "id": "d4e05a36-4b02-42cf-aa40-ca8754021fe0",
+        "name": "Education certificate",
+        "description": "Your highest degree or diploma certificate.",
+        "category": "education",
+        "is_mandatory": false,
+        "is_active": true
+      },
+      "status": "missing",
+      "documents": []
+    },
+    {
+      "type": {
+        "id": "b4e5d2bb-9177-4903-8c34-0e86b03e1447",
+        "name": "Photo",
+        "description": "A recent passport-size photo.",
+        "category": "photo",
+        "is_mandatory": false,
+        "is_active": true
+      },
+      "status": "missing",
+      "documents": []
+    },
+    {
+      "type": {
+        "id": "e62db2b2-df53-4512-adf3-b59174f83de2",
+        "name": "Previous employment letter",
+        "description": "Relieving or experience letter from your last employer, if any.",
+        "category": "experience",
+        "is_mandatory": false,
+        "is_active": true
+      },
+      "status": "missing",
+      "documents": []
+    }
+  ],
+  "progress_done": 2,
+  "progress_total": 6,
+  "can_submit": false,
+  "submit_blockers": [
+    "Personal details: Date of birth",
+    "Address: Address line 1, City, State, PIN code",
+    "Emergency contact: At least one emergency contact",
+    "Bank details: Account number, IFSC, Bank name"
+  ],
+  "can_activate": false,
+  "activate_blockers": [
+    "Release the offer letter first. The account becomes active once you approve the signed copy."
+  ],
+  "new_hire": true,
+  "offer": null,
+  "can_release_offer": false,
+  "release_blockers": [
+    "The employee hasn\u2019t submitted their onboarding yet."
+  ],
+  "can_upload_signed": false,
+  "employee": {
+    "id": "976e07af-d92b-403c-aa75-dc43d33bf407",
+    "employee_id": "YIS0005",
+    "full_name": "Tara Nair",
+    "personal_email": "tara@example.com",
+    "work_email": null,
+    "mobile": "9876543210",
+    "designation": null,
+    "department": null,
+    "location": null,
+    "employment_type": "full_time",
+    "date_of_joining": "2026-12-01",
+    "employment_status": "active",
+    "date_of_exit": null,
+    "reporting_manager": null,
+    "onboarding_status": "in_progress",
+    "shift": null,
+    "has_login": true,
+    "date_of_birth": null,
+    "gender": null,
+    "address": {
+      "address_line1": null,
+      "address_line2": null,
+      "city": null,
+      "state": null,
+      "postal_code": null,
+      "country": "India"
+    },
+    "pan_masked": null,
+    "bank_account_masked": null,
+    "bank_ifsc": null,
+    "bank_name": null,
+    "emergency_contacts": [],
+    "viewer": {
+      "relation": "self",
+      "can_edit_employment": false,
+      "can_edit_personal": false,
+      "can_edit_contact": true,
+      "can_edit_emergency": true,
+      "can_reveal_pan": true,
+      "can_view_documents": true,
+      "can_manage_documents": false,
+      "can_view_history": false,
+      "can_reveal_bank": true,
+      "can_manage_onboarding": false
+    }
+  },
+  "roles": [],
+  "can_change_roles": false
+}
