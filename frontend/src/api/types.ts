@@ -120,7 +120,7 @@ export type EmployeeListItem = {
   id: string
   employee_id: string
   full_name: string
-  personal_email: string
+  personal_email: string | null  // HR and the person themselves only (25 Nov 2026)
   work_email: string | null
   mobile: string | null
   designation: Ref | null
@@ -643,7 +643,7 @@ export type TeamMember = {
   employee_code: string
   employee_id?: string
   full_name: string
-  personal_email: string
+  personal_email: string | null  // HR and the person themselves only (25 Nov 2026)
   work_email: string | null
   mobile: string | null
   date_of_joining: string | null

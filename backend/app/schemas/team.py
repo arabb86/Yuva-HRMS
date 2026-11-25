@@ -16,7 +16,7 @@ class TeamMemberOut(BaseModel):
     employee_code: str
     employee_id: str | None = None
     full_name: str
-    personal_email: str
+    personal_email: str | None = None  # not shown to managers (25 Nov 2026)
     work_email: str | None = None
     mobile: str | None = None
     date_of_joining: date | None = None

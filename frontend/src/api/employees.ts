@@ -39,7 +39,8 @@ export const listManagers = () => api<PersonRef[]>('/employees/managers')
 
 export type EmployeeCreate = {
   full_name: string
-  personal_email: string
+  /** Only for HR and the person themselves; empty for managers and others (25 Nov 2026). */
+  personal_email: string | null
   work_email?: string | null
   mobile?: string | null
   date_of_joining: string
