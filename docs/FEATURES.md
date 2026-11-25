@@ -87,7 +87,10 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
   - Below-zero balance allowed or not; how far back people can apply
   - Proof document needed after a number of days
   - Which employment types a leave type applies to
-- Employees apply, attach documents, see balances and history, and can cancel.
+- Employees apply, attach documents and see balances and history. They can withdraw a request while it is waiting; once HR has
+  approved it only HR can cancel it (with a reason, at any time).
+- Monthly credits: no credit in the joining month, the first one on the 1st of the next month.
+- Checking in on a day of approved full-day leave gives that day back automatically; the day counts as worked.
 - HR approves or rejects, seeing:
   - the balance before and after
   - who else is away on those days

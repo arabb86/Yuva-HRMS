@@ -478,6 +478,7 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `cancelled_at` | timestamp with time zone |  |  |  |
 | `cancel_note` | character varying(500) |  |  |  |
 | `original_end_date` | date |  |  |  |
+| `worked_dates` | date[] | yes | `'{}'` | Days of this leave the person checked in on (each given back with a refund line) |
 | `document_key` | character varying(300) |  |  |  |
 | `document_name` | character varying(255) |  |  |  |
 | `document_type` | character varying(100) |  |  |  |

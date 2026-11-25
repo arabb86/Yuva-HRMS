@@ -436,11 +436,14 @@ def load_context(db: Session, emp_ids: list, start: date, end: date) -> Context:
     if emp_ids:
         from app.models import LeaveRequest, LeaveStatus
 
+        waiting = (LeaveStatus.pending, LeaveStatus.manager_approved)  # not decided by HR yet
         for lr in db.scalars(select(LeaveRequest).where(
-                LeaveRequest.employee_id.in_(emp_ids), LeaveRequest.status.in_((LeaveStatus.approved, LeaveStatus.pending)),
+                LeaveRequest.employee_id.in_(emp_ids), LeaveRequest.status.in_((LeaveStatus.approved, *waiting)),
                 LeaveRequest.start_date <= end, LeaveRequest.end_date >= start)).unique().all():
             for d in _dates(max(lr.start_date, start), min(lr.end_date, end)):
-                if lr.status == LeaveStatus.pending:
+                if d in (lr.worked_dates or ()):
+                    continue  # came to work that day after all
+                if lr.status in waiting:
                     pending.add((lr.employee_id, d))
                 else:
                     leave[(lr.employee_id, d)] = (lr.leave_type.name, lr.half_day.value if lr.half_day else None)
@@ -679,6 +682,9 @@ def check_in(db: Session, user: User, ip: IPAddress | None, meta: RequestMeta) -
     row.mode = mode
     audit.record(db, "attendance.check_in", actor_id=user.id, meta=meta, entity_type="attendance", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "network": network, "ip": row.check_in_ip})
+    from app.services import leave as leave_service  # leave imports attendance; import here to avoid a cycle
+
+    leave_service.return_on_check_in(db, user)  # checking in on an approved leave day gives the leave back
     try:
         db.commit()
     except IntegrityError:  # a second tab checked in at the same moment

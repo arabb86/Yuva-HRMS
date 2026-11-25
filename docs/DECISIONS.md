@@ -187,3 +187,15 @@ the code does not assume an answer.
 | Training reminders before the due date (today: one email on assignment, overdue shown in the app) | Any time |
 | The System Admin's own record: if they're also a member of staff, another System Admin gives their account the Employee role too (for their own leave, attendance and payslips); until then they're left out of HR's lists | Before go-live |
 | Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |
+
+## Leave rules confirmed on 25 Nov 2026
+
+| Decision | Why |
+|---|---|
+| Sick Leave is credited monthly (1.5 days a month, 18 a year), on the 1st | The owner's rule; the monthly method already existed |
+| No credit in the joining month; credit starts on the 1st of the next month | The owner's rule |
+| Credits add to the running balance (0.5 left + 1.5 on 1 Dec = 2.0); carry-forward is HR's choice per leave type | The ledger is a running total |
+| Checking in on a day of approved full-day leave gives the day back and counts it as worked | The owner's rule: coming to work cancels the leave for that day |
+| After HR approves, only HR can cancel (any time, with a reason); the employee can withdraw while waiting | The owner's rule |
+| Half-day leave is not refunded on check-in | A person on half-day leave is meant to check in and work the other half. How (or whether) to give it back is open |
+
