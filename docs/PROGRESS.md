@@ -9,6 +9,11 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Thu 26 Nov 2026
+
+- Fixed: HR's Home stopped counting a leave request once the manager approved it, although it still waits for HR's
+  final approval (found in the email testing). Timesheets and attendance requests already counted these.
+
 ## Wed 25 Nov 2026
 
 - **Security review** of the whole app (checklist in the go-live task): no high-severity findings; 3 medium and 4 low.

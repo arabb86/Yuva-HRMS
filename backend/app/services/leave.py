@@ -877,8 +877,10 @@ def report_csv(rows: list[ReportRow]) -> str:
 def summary(db: Session, viewer: User) -> LeaveSummary:
     today = att.org_today()
     pending = len(queue(db, viewer, "pending", None)) if MANAGE not in viewer.permission_codes else db.scalar(
-        select(func.count(LeaveRequest.id)).where(LeaveRequest.status == LeaveStatus.pending,
-                                                  LeaveRequest.employee_id != viewer.employee_id)) or 0
+        # HR's queue: new requests, and those a manager approved that wait for HR's final word (26 Nov 2026).
+        select(func.count(LeaveRequest.id)).where(
+            LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.manager_approved)),
+            LeaveRequest.employee_id != viewer.employee_id)) or 0
     away = db.scalar(select(func.count(func.distinct(LeaveRequest.employee_id))).where(
         LeaveRequest.status == LeaveStatus.approved, LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)) or 0
     return LeaveSummary(pending=pending, on_leave_today=away)
