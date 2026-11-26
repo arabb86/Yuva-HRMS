@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CornerDownLeft, KeyRound, LogOut, Search, UserPlus, type LucideIcon } from 'lucide-react'
+import { CornerDownLeft, KeyRound, LogOut, Search, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 import { cx } from '@/lib/cx'
@@ -44,7 +44,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         group: 'Pages',
       }))
     const actions: Command[] = [
-      ...(can('users.write') ? [{ id: 'add-user', label: 'Add a user', icon: UserPlus, run: go('/admin/users?new=1'), group: 'Actions' }] : []),
       { id: 'pw', label: 'Change my password', icon: KeyRound, run: go('/change-password'), group: 'Actions' },
       { id: 'out', label: 'Sign out', icon: LogOut, run: () => { signOut().then(() => navigate('/login')) }, group: 'Actions' },
     ]

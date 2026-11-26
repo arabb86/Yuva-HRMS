@@ -44,13 +44,6 @@ export type UserRow = {
   last_invite_status: 'queued' | 'sent' | 'failed' | null
 }
 
-export type UserCreate = {
-  full_name: string
-  personal_email: string
-  mobile?: string | null
-  roles: string[]
-}
-
 export type Role = {
   code: string
   name: string

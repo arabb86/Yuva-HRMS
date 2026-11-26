@@ -11,6 +11,10 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ## Thu 26 Nov 2026
 
+- **System Admin portal: removed user creation and resend-invite; Users renamed to User access (branch `Rizwana/feature`):**
+  - Deleted `POST /api/v1/users` and `POST /api/v1/users/{user_id}/resend-invite` from `backend/app/api/v1/admin.py` (kept `user_service.create_user` and `user_service.resend_invite` for HR's Add employee, onboarding resend-invite, and seed).
+  - Renamed the Users page and sidebar link to **User access** (`/admin/users` unchanged), removed the Add user button/drawer, `?new=1` handling, Resend invite action, Ctrl K "Add a user" shortcut, and `createUser`/`resendInvite` API helpers; updated EmployeesPage empty-state wording.
+  - Updated `backend/tests/test_admin.py` to verify `POST /api/v1/users` and `POST /api/v1/users/{id}/resend-invite` are refused for System Admin and custom `users.write` roles, while HR's Add employee with roles and onboarding resend-invite continue working end to end.
 - **In-app notifications (branch `Rizwana/feature`):**
   - Added `notifications` table (migration `0015_notifications.py`), backend module (`models/notification.py`, `schemas/notifications.py`, `services/notifications.py`, `api/v1/notifications.py`), and 90-day retention pruning in the hourly background job.
   - Hooked notifications (in the same DB transaction, without changing existing emails) into Group A events (leave requested/manager-approved/waiting-HR/decided/cancelled, payslips finalised/corrected in one bulk insert, training assigned, onboarding updates), Group B events (timesheet decisions, attendance request decisions, resignation accepted/cancelled), and Group C events (attendance requests raised, resignations submitted, onboardings/signed offers submitted; daily timesheets excluded).

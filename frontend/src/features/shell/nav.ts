@@ -126,7 +126,7 @@ export const MODULES: NavModule[] = [
   },
   {
     id: 'admin', label: 'Administration', icon: ShieldCheck, items: [
-      { to: '/admin/users', label: 'Users', icon: UserRound, permission: 'users.read' },
+      { to: '/admin/users', label: 'User access', icon: UserRound, permission: 'users.read' },
       { to: '/admin/roles', label: 'Roles', icon: ShieldCheck, permission: 'roles.read' },
       { to: '/admin/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.read' },
     ],

@@ -154,7 +154,7 @@ export function EmployeesPage() {
               <Button variant="secondary" onClick={() => { setQ(''); setParams({}, { replace: true }) }}>Clear filters</Button>
             ) : canWrite ? <Button onClick={() => setCreating(true)}>Add the first employee</Button> : undefined}
           >
-            {anyFilter ? 'Try a different search or filter.' : 'Add people here, or they appear when you create users.'}
+            {anyFilter ? 'Try a different search or filter.' : 'Add the first employee to get started.'}
           </EmptyState>
         ) : (
           <div className="overflow-x-auto">
