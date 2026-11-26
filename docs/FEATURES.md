@@ -136,6 +136,14 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 - Sent from **YUVA HR <hr@yuva-ai.com>** (Microsoft 365), so replies reach HR.
 - Branded with the YUVA logo, colours and the company's legal name.
 
+## Notifications
+
+- **In-app bell:** in the top bar for every signed-in user (Employee, Manager, HR Admin, System Admin and custom roles), showing an orange badge with the unread count (`9+` above 9). Each person sees only their own notifications.
+- **Panel & full page:** clicking the bell opens the latest 20 notifications with area icons, relative timestamps and "Mark all as read". Clicking a row marks it read and opens the page it points to. A dedicated `/notifications` page loads 50 at a time with "Load more" and an "Unread only" filter.
+- **Live toasts:** polls the unread count every 60 seconds and on window focus (no WebSockets); when new items arrive during an active session, up to 3 clickable toasts appear bottom-right (none on first sign-in).
+- **Events covered:** leave (requested, manager approved, waiting for HR, approved/rejected, cancelled), payslips ready or corrected, training assigned, onboarding updates (submitted, sent back, offer released, signed offer uploaded/returned, flagged, completed), timesheet decisions, attendance requests (created and reviewed), and offboarding (resignation submitted, accepted, cancelled). Emails stay unchanged.
+- **Privacy & retention:** no pay amounts, PAN, bank details or leave reasons appear in notification text; nobody is notified about their own action; notifications are pruned after 90 days by the hourly background job.
+
 ## Look and ease of use
 
 - YUVA brand colours (indigo and orange), YUVA logo, and fonts from yuva-ai.com. Light mode only.

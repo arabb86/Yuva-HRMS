@@ -45,6 +45,7 @@ from app.schemas.offboarding import (
 )
 from app.services import audit, exit_letter_pdf
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services.audit import RequestMeta
 from app.services.auth import revoke_all_refresh_tokens
 from app.services.email import OutgoingEmail, queue_email
@@ -349,6 +350,17 @@ def resign(db: Session, actor: User, requested_last_day: date, reason: str | Non
     db.flush()
     audit.record(db, "offboarding.resignation.submitted", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "requested_last_day": requested_last_day.isoformat()})
+    hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=emp.id)
+    notif.notify_many(
+        db,
+        [u.id for u in hr_users],
+        "resignation_submitted",
+        "offboarding",
+        f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(requested_last_day)})",
+        link=f"/hr/offboarding/{case.id}",
+        entity=("exit_case", case.id),
+        actor_id=actor.id,
+    )
     _commit_new(db)
     return case
 
@@ -381,6 +393,16 @@ def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_o
     case.employee.date_of_exit = last_day
     audit.record(db, "offboarding.resignation.accepted", actor_id=actor.id, meta=meta, entity_type="employee",
                  entity_id=case.employee_id, details={"employee_id": case.employee.employee_code, "last_working_day": last_day.isoformat()})
+    notif.notify(
+        db,
+        notif.active_user_id(case.employee),
+        "resignation_accepted",
+        "offboarding",
+        f"HR accepted your resignation; last working day {notif.short_date(last_day)}",
+        link="/me/profile",
+        entity=("exit_case", case.id),
+        actor_id=actor.id,
+    )
     db.commit()
 
 
@@ -437,6 +459,16 @@ def cancel(db: Session, case: ExitCase, rel: str, reason: str, actor: User, meta
     case.employee.date_of_exit = None
     audit.record(db, "offboarding.cancelled", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=case.employee_id,
                  details={"employee_id": case.employee.employee_code, "note": reason})
+    notif.notify(
+        db,
+        notif.active_user_id(case.employee),
+        "offboarding_cancelled",
+        "offboarding",
+        "HR cancelled your resignation" if case.exit_type == ExitType.resignation else "HR cancelled your exit",
+        link="/me/profile",
+        entity=("exit_case", case.id),
+        actor_id=actor.id,
+    )
     db.commit()
 
 

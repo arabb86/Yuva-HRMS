@@ -57,6 +57,7 @@ from app.schemas.timesheets import (
 from app.services import approvals, audit
 from app.services import attendance as att
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.staff import staff
@@ -362,6 +363,9 @@ def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str |
         and ts.status == TimesheetStatus.submitted
     )
 
+    day_str = notif.short_date(ts.work_date)
+    ts_link = f"/me/timesheets?date={ts.work_date.isoformat()}"
+
     if is_manager_step:
         ts.manager_id = viewer.id
         ts.manager_action_at = _now()
@@ -371,11 +375,31 @@ def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str |
             audit.record(db, "timesheet.manager_approved", actor_id=viewer.id, meta=meta,
                          entity_type="timesheet", entity_id=ts.id,
                          details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note})
+            notif.notify(
+                db,
+                notif.active_user_id(ts.employee),
+                "timesheet_manager_approved",
+                "timesheets",
+                f"Your timesheet for {day_str} was approved by your manager and sent to HR",
+                link=ts_link,
+                entity=("timesheet", ts.id),
+                actor_id=viewer.id,
+            )
         else:
             ts.status = TimesheetStatus.rejected
             audit.record(db, "timesheet.manager_rejected", actor_id=viewer.id, meta=meta,
                          entity_type="timesheet", entity_id=ts.id,
                          details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note})
+            notif.notify(
+                db,
+                notif.active_user_id(ts.employee),
+                "timesheet_rejected",
+                "timesheets",
+                f"Your timesheet for {day_str} was sent back: {note}",
+                link=ts_link,
+                entity=("timesheet", ts.id),
+                actor_id=viewer.id,
+            )
         return
 
     # HR step (or HR stepping in at Step 1)
@@ -390,6 +414,16 @@ def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str |
     audit.record(db, "timesheet.approved" if approve else "timesheet.rejected", actor_id=viewer.id, meta=meta,
                  entity_type="timesheet", entity_id=ts.id,
                  details={"employee_id": ts.employee.employee_code, "date": ts.work_date.isoformat(), "note": note})
+    notif.notify(
+        db,
+        notif.active_user_id(ts.employee),
+        "timesheet_approved" if approve else "timesheet_rejected",
+        "timesheets",
+        f"Your timesheet for {day_str} was approved" if approve else f"Your timesheet for {day_str} was sent back: {note}",
+        link=ts_link,
+        entity=("timesheet", ts.id),
+        actor_id=viewer.id,
+    )
 
 
 def decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str | None, meta: RequestMeta) -> None:

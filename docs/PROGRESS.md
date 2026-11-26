@@ -9,6 +9,14 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Thu 26 Nov 2026
+
+- **In-app notifications (branch `Rizwana/feature`):**
+  - Added `notifications` table (migration `0015_notifications.py`), backend module (`models/notification.py`, `schemas/notifications.py`, `services/notifications.py`, `api/v1/notifications.py`), and 90-day retention pruning in the hourly background job.
+  - Hooked notifications (in the same DB transaction, without changing existing emails) into Group A events (leave requested/manager-approved/waiting-HR/decided/cancelled, payslips finalised/corrected in one bulk insert, training assigned, onboarding updates), Group B events (timesheet decisions, attendance request decisions, resignation accepted/cancelled), and Group C events (attendance requests raised, resignations submitted, onboardings/signed offers submitted; daily timesheets excluded).
+  - Added top-bar notification bell with unread count badge (`9+` above 9), keyboard-accessible dropdown panel (latest 20, full-width on phones), clickable pop-up toasts for new notifications arriving during an active session, and `/notifications` page (50 per page with Load more and Unread only filter).
+  - Added backend tests (`tests/test_notifications.py`) covering service rules, transaction rollback, 90-day pruning, per-user isolation (404 on other users' notifications), and domain events; regenerated `docs/DATABASE_SCHEMA.md`.
+
 ## Wed 25 Nov 2026
 
 - **Security review** of the whole app (checklist in the go-live task): no high-severity findings; 3 medium and 4 low.

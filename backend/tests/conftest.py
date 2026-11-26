@@ -46,7 +46,7 @@ def _clean():
             "timesheet_entries, timesheets, projects, task_categories, leave_ledger, leave_requests, leave_types, "
             "attendance_requests, attendance_days, holidays, "
             "office_networks, shift_days, shifts, "
-            "exit_checklist_items, exit_cases, exit_checklist_template, audit_logs, email_logs, password_reset_tokens, "
+            "exit_checklist_items, exit_cases, exit_checklist_template, notifications, audit_logs, email_logs, password_reset_tokens, "
             "refresh_tokens, user_roles, users, employees, "
             "emergency_contacts, employee_documents, document_types, app_settings, departments, designations, locations, "
             "role_permissions, roles, permissions RESTART IDENTITY CASCADE; ALTER SEQUENCE employee_number_seq RESTART WITH 1;"

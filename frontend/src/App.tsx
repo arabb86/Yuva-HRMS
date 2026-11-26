@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -12,6 +12,8 @@ import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from '@/fea
 import { EmployeesPage } from '@/features/employees/EmployeesPage'
 import { EmployeeProfilePage, MyProfilePage, OrganisationPage } from '@/features/employees/pages'
 import { MySpacePage } from '@/features/myspace/MySpacePage'
+import { NotificationsPage } from '@/features/notifications/NotificationsPage'
+import { NOTIFICATION_KEYS } from '@/features/notifications/queries'
 import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
 import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
@@ -35,6 +37,12 @@ import { PLACEHOLDERS } from '@/features/shell/nav'
 import { NotFound, Placeholder } from '@/features/shell/StatusPages'
 
 const queryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: (_data, _vars, _ctx, mutation) => {
+      if (mutation.options.meta?.skipNotificationRefresh) return
+      void queryClient.invalidateQueries({ queryKey: NOTIFICATION_KEYS.unreadCount })
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,
@@ -104,6 +112,7 @@ export default function App() {
                 <Route path="/team/timesheets" element={<RequirePermission permission="team.read"><TeamTimesheetsPage /></RequirePermission>} />
                 <Route path="/me" element={<MySpacePage />} />
                 <Route path="/me/profile" element={<RequirePermission permission="me.profile"><MyProfilePage /></RequirePermission>} />
+                <Route path="/notifications" element={<NotificationsPage />} />
                 {PLACEHOLDERS.map((item) => (
                   <Route
                     key={item.to}

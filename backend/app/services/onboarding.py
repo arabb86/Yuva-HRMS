@@ -45,6 +45,7 @@ from app.schemas.onboarding import (
 )
 from app.services import audit, offer_letter_pdf
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
@@ -312,6 +313,17 @@ def submit(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> None:
     emp.onboarding_submitted_at = _now()
     audit.record(db, "onboarding.submitted", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code})
+    hr_users = notif.users_with_permission(db, "onboarding.manage", exclude_employee_id=emp.id)
+    notif.notify_many(
+        db,
+        [u.id for u in hr_users],
+        "onboarding_submitted",
+        "onboarding",
+        f"{emp.full_name} submitted their onboarding for review",
+        link=f"/hr/onboarding/{emp.id}",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     db.commit()
 
 
@@ -348,6 +360,16 @@ def return_for_changes(db: Session, emp: Employee, note: str, actor: User, meta:
     emp.onboarding_status = OnboardingStatus.returned
     emp.onboarding_note = note
     out = _email(db, emp, "onboarding_returned", note=note)
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "onboarding_returned",
+        "onboarding",
+        "HR sent your onboarding back for changes",
+        link="/onboarding",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     audit.record(db, "onboarding.returned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "note": note})
     db.commit()
@@ -385,6 +407,16 @@ def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) ->
     out = queue_email(db, to=emp.personal_email, template="offer_released",
                       context={"full_name": emp.full_name, "employee_code": emp.employee_code},
                       related_user_id=emp.user.id if emp.user else None, attachments=[(filename, pdf)])
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "offer_released",
+        "onboarding",
+        "Your offer letter is ready on your onboarding page",
+        link="/onboarding",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     audit.record(db, "onboarding.offer.released", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code})
     db.commit()
@@ -405,6 +437,17 @@ def upload_signed_offer(db: Session, emp: Employee, *, data: bytes, filename: st
     emp.onboarding_note = None
     audit.record(db, "onboarding.offer.signed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code})
+    hr_users = notif.users_with_permission(db, "onboarding.manage", exclude_employee_id=emp.id)
+    notif.notify_many(
+        db,
+        [u.id for u in hr_users],
+        "offer_signed",
+        "onboarding",
+        f"{emp.full_name} uploaded their signed offer letter",
+        link=f"/hr/onboarding/{emp.id}",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     db.commit()
 
 
@@ -419,6 +462,16 @@ def return_signed_offer(db: Session, emp: Employee, note: str, actor: User, meta
     emp.signed_offer_id = None
     emp.offer_signed_at = None
     out = _email(db, emp, "offer_signed_returned", note=note)
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "offer_signed_returned",
+        "onboarding",
+        "Please upload your signed offer letter again",
+        link="/onboarding",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     audit.record(db, "onboarding.offer.returned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "note": note})
     db.commit()
@@ -439,6 +492,16 @@ def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list
     emp.onboarding_note = None
     emp.onboarding_flagged_at = None
     out = [_email(db, emp, "onboarding_completed")]
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "onboarding_completed",
+        "onboarding",
+        "Your onboarding is complete. Welcome aboard!",
+        link="/",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     audit.record(db, "onboarding.completed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code})
     if (m := training.assign_new_joiner(db, emp, actor, meta)) is not None:
@@ -463,6 +526,16 @@ def flag(db: Session, emp: Employee, note: str | None, actor: User, meta: Reques
     emp.onboarding_submitted_at = None
     emp.onboarding_reminder_sent_at = _now()  # this email is their notice; no automatic reminder on top
     out = _email(db, emp, "onboarding_flagged", note=note)
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "onboarding_flagged",
+        "onboarding",
+        "HR asked you to update your onboarding details",
+        link="/onboarding",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     audit.record(db, "onboarding.flagged", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, **({"note": note} if note else {})})
     db.commit()

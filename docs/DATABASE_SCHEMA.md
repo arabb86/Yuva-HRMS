@@ -1,9 +1,9 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0014** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0015** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
-**43 tables, 23 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
+**44 tables, 23 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
 
 Key: **PK** primary key · **FK** foreign key (with what happens when the referenced row is deleted) · **UQ** unique · **NN** not null.
 
@@ -21,6 +21,7 @@ Regenerate after any migration: `cd backend && PYTHONPATH=. python scripts/schem
 - **Timesheets:** [`projects`](#projects), [`task_categories`](#task_categories), [`timesheet_entries`](#timesheet_entries), [`timesheets`](#timesheets)
 - **Payroll:** [`employee_salaries`](#employee_salaries), [`payroll_lines`](#payroll_lines), [`payroll_run_events`](#payroll_run_events), [`payroll_runs`](#payroll_runs), [`payslips`](#payslips), [`salary_components`](#salary_components)
 - **Training:** [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
+- **Notifications:** [`notifications`](#notifications)
 - **Settings, email and audit:** [`app_settings`](#app_settings), [`audit_logs`](#audit_logs), [`email_logs`](#email_logs)
 
 ## Accounts and access
@@ -782,6 +783,27 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
 
 - Index `ix_training_steps_program_id`: `btree (program_id)`
+
+## Notifications
+
+### notifications
+
+In-app notification for a signed-in user; unread when read_at is null.
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `user_id` | uuid | yes |  | FK → `users(id)`, on delete cascade |
+| `kind` | character varying(40) | yes |  |  |
+| `area` | character varying(20) | yes |  |  |
+| `text` | character varying(300) | yes |  |  |
+| `link` | character varying(300) |  |  |  |
+| `entity_type` | character varying(50) |  |  |  |
+| `entity_id` | character varying(64) |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `read_at` | timestamp with time zone |  |  |  |
+
+- Index `ix_notifications_user_read_created`: `btree (user_id, read_at, created_at DESC)`
 
 ## Settings, email and audit
 
