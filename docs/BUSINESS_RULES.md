@@ -421,11 +421,11 @@ Nothing here has an assumed answer. Where a recommendation was made earlier in t
 
 | ID | Item |
 | --- | --- |
-| HK-01 | Record the 25 Nov leave decisions in DECISIONS.md. They exist only in project documents. The 26 Nov System Admin decision (BR-RL-14) is also only in project documents, and the owner decision behind it must be established before it is recorded. |
+| HK-01 | The 25 Nov leave decisions are now recorded in DECISIONS.md (merged from `leave-rules-25nov`). The 26 Nov System Admin decision (BR-RL-14) is also only in project documents, and the owner decision behind it must be established before it is recorded. |
 | HK-02 | FEATURES.md still describes the two-step approval flow (line 20 and the role descriptions). |
 | HK-03 | PROJECT_CONTEXT.pdf (v2) contradicts itself on reporting managers and approval levels, and predates every decision since 21 Nov. |
 | HK-04 | DECISIONS.md says "run any time after the month" for payroll, while the code allows the current month (BR-PY-04). |
-| HK-05 | DATABASE_SCHEMA.md is at migration 0014, while two unmerged branches each add a 0015. |
+| HK-05 | DATABASE_SCHEMA.md still describes migration 0014. Both branches are now merged: 0015 (leave worked dates) and 0016 (notifications, renumbered from 0015). The schema document needs regenerating. |
 | HK-06 | Progress Log (project copy, 26 Nov) cites a commit that git shows as a different change, and the documented test counts disagree with the code. |
 | HK-07 | The 25 Nov leave document lists fixes that refer to the retired "manager approved" state (the Waiting counters and the attendance calendar). They describe two-step behaviour and become obsolete once D1 is built. |
 | HK-08 | The repo and all decisions say System Admin; the original brief and the project instructions say Super Admin. Use one name in every document (OD-33). |
