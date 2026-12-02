@@ -3,9 +3,10 @@
 import io
 import zipfile
 from datetime import timedelta
+from decimal import Decimal
 
 from app.core.db import SessionLocal
-from app.models import Employee, EmploymentStatus, OnboardingStatus, User
+from app.models import Employee, EmployeeSalary, EmploymentStatus, OnboardingStatus, User
 from app.services import attendance as att
 from app.services import email as email_service
 from tests.conftest import auth, login, make_user
@@ -227,9 +228,12 @@ def test_new_joiners_get_training_on_activation(client):
     _publish(client, h, other)
 
     _, _, uid = make_user(["employee"], "Nina Paul", "nina@example.com")
+    _, _, mgr_uid = make_user(["employee", "manager"], "Mani Boss", "mani@example.com")
     with SessionLocal() as db:
         emp = db.get(User, uid).employee
         emp.onboarding_status = OnboardingStatus.offer_signed  # a new hire: HR approves the signed offer letter (19 Nov 2026)
+        emp.reporting_manager_id = db.get(User, mgr_uid).employee_id  # required before activation (2 Dec 2026)
+        db.add(EmployeeSalary(employee_id=emp.id, effective_from=TODAY, annual_ctc=Decimal("600000")))  # likewise
         eid = str(emp.id)
         db.commit()
     email_service.OUTBOX.clear()

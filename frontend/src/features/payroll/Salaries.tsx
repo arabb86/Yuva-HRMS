@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, Trash2, Wallet } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 
 import * as payApi from '@/api/payroll'
 import type { Override, SalaryComponent, SalaryRow } from '@/api/types'
@@ -14,6 +15,17 @@ import { Breakdown, Issues, errText, money } from './shared'
 export function Salaries() {
   const q = useQuery({ queryKey: ['payroll', 'salaries'], queryFn: payApi.salaries })
   const [open, setOpen] = useState<SalaryRow | null>(null)
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get('employee')
+  // Arriving from onboarding ("Revise salary"): open that person's salary straight away.
+  useEffect(() => {
+    if (!wanted || !q.data) return
+    const row = q.data.find((r) => r.employee.id === wanted)
+    if (row) setOpen(row)
+    const n = new URLSearchParams(params)
+    n.delete('employee')
+    setParams(n, { replace: true })
+  }, [wanted, q.data]) // eslint-disable-line react-hooks/exhaustive-deps
   const [term, setTerm] = useState('')
   const rows = (q.data ?? []).filter((r) => {
     const t = term.trim().toLowerCase()

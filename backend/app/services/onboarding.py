@@ -28,6 +28,7 @@ from app.models import (
     DocumentType,
     Employee,
     EmployeeDocument,
+    EmployeeSalary,
     EmploymentStatus,
     OnboardingStatus,
     ReviewStatus,
@@ -192,6 +193,18 @@ def format_experience(emp: Employee) -> str:
     return ", ".join(parts) if parts else "0 months"
 
 
+def _has_effective_salary(db: Session, emp: Employee) -> bool:
+    """A yearly CTC that is in effect by the later of today and the joining date."""
+    on = max(org_today(), emp.date_of_joining) if emp.date_of_joining else org_today()
+    return db.scalar(
+        select(EmployeeSalary.id).where(
+            EmployeeSalary.employee_id == emp.id,
+            EmployeeSalary.effective_from <= on,
+            EmployeeSalary.annual_ctc > 0,
+        ).limit(1)
+    ) is not None
+
+
 def _has_active_reporting_manager(emp: Employee) -> bool:
     mgr = emp.reporting_manager
     if mgr is None or mgr.employment_status != EmploymentStatus.active:
@@ -250,6 +263,8 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
             activate_blockers = ["Release the offer letter first. The account becomes active once you approve the signed copy."]
         if not _has_active_reporting_manager(emp):
             activate_blockers.append("Choose a reporting manager before activating.")
+        if not _has_effective_salary(db, emp):
+            activate_blockers.append("Set the effective salary (yearly CTC) before activating.")
     offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
 
     hr_view = not is_self and emp.user is not None

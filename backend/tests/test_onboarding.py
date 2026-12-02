@@ -68,6 +68,13 @@ def _manager_id(client) -> str:
     return client.get("/api/v1/me/profile", headers=mt).json()["id"]
 
 
+def _set_salary(client, h, emp, ctc="600000"):
+    """Salary effective from the joining date (HR can set it while the hire is still onboarding)."""
+    r = client.post(f"/api/v1/payroll/salaries/{emp['id']}", headers=h,
+                    json={"effective_from": emp["date_of_joining"], "annual_ctc": ctc})
+    assert r.status_code == 201, r.text
+
+
 def _new_hire(client, h, name="Neha Joshi", joining=None, reporting_manager_id=None):
     body = {
         "full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
@@ -192,6 +199,8 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed2.pdf", PDF, "application/pdf")})
     assert up.status_code == 201 and up.json()["offer"]["signed_filename"] == "signed2.pdf"
 
+    assert client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()["can_activate"] is False  # no salary yet
+    _set_salary(client, h, emp)
     assert client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()["can_activate"] is True
     done = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
     assert done.status_code == 200 and done.json()["status"] == "active"
@@ -532,6 +541,7 @@ def test_reporting_manager_required_and_emailed_once_on_activation(client):
 
     # HR sets a reporting manager, then activates.
     assert client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"reporting_manager_id": mgr_id}).status_code == 200
+    _set_salary(client, h, emp)
     email_service.OUTBOX.clear()
     act = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
     assert act.status_code == 200, act.text
@@ -546,3 +556,33 @@ def test_reporting_manager_required_and_emailed_once_on_activation(client):
     assert "AI Engineering" in body
     assert joining.strftime("%d %b %Y") in body
     assert "Total experience:" in body
+
+
+def test_salary_required_before_activation(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    mgr_id = _manager_id(client)
+    emp = _new_hire(client, h, "Salary Check", reporting_manager_id=mgr_id)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    client.post("/api/v1/onboarding/me/submit", headers=eh)
+    client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("s.pdf", PDF, "application/pdf")})
+
+    v = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
+    assert v["can_activate"] is False
+    assert any("yearly CTC" in b for b in v["activate_blockers"])
+    r = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert r.status_code == 400 and "yearly CTC" in r.json()["details"]["onboarding"]
+
+    # A salary dated after the joining date doesn't count yet.
+    later = (date.fromisoformat(emp["date_of_joining"]) + timedelta(days=30)).isoformat()
+    client.post(f"/api/v1/payroll/salaries/{emp['id']}", headers=h, json={"effective_from": later, "annual_ctc": "500000"})
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
+
+    # Set from the joining date (still in the future today): the blocker clears and activation works.
+    _set_salary(client, h, emp)
+    v = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
+    assert v["activate_blockers"] == [] and v["can_activate"] is True
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 200

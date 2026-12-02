@@ -368,6 +368,9 @@ function Review({ view }: { view: OnboardingView }) {
                       {b.toLowerCase().includes('reporting manager') && (
                         <Link className="font-semibold underline" to={`/hr/employees/${e.id}`}>Choose reporting manager in profile</Link>
                       )}
+                      {b.toLowerCase().includes('salary') && (
+                        <Link className="font-semibold underline" to={`/hr/payroll?view=salaries&employee=${e.id}`}>Revise salary</Link>
+                      )}
                     </li>
                   ))}
                 </ul>
