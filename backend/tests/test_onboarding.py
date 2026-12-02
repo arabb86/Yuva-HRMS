@@ -278,3 +278,31 @@ def test_bank_details_are_validated_and_encrypted(client):
     assert raw and "123456789012" not in raw
     revealed = client.post(f"/api/v1/employees/{emp['id']}/bank-account/reveal", headers=h).json()
     assert revealed == {"account_number": "123456789012"}
+
+
+def test_new_hire_requires_at_least_three_days_notice(client):
+    h = _hr(client)
+    today = onboarding_service.org_today()
+    for days_ahead in (0, 1, 2):
+        r = client.post("/api/v1/employees", headers=h, json={
+            "full_name": "Too Soon",
+            "personal_email": f"soon{days_ahead}@example.com",
+            "date_of_joining": (today + timedelta(days=days_ahead)).isoformat(),
+            "employment_type": "full_time",
+            "mobile": "9876543210",
+        })
+        assert r.status_code == 400, r.text
+        body = r.json()
+        assert body["code"] == "joining_too_soon"
+        assert "3 days" in body["message"]
+        assert "date_of_joining" in body["details"]
+
+    ok = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Three Days Away",
+        "personal_email": "three@example.com",
+        "date_of_joining": (today + timedelta(days=3)).isoformat(),
+        "employment_type": "full_time",
+        "mobile": "9876543210",
+    })
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["date_of_joining"] == (today + timedelta(days=3)).isoformat()

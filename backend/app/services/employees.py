@@ -10,7 +10,7 @@ the employee, never from what the screen shows:
 
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import PurePath
 
 from sqlalchemy import func, or_, select
@@ -360,6 +360,16 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     _active_org(db, Department, data.department_id, "department_id")
     _active_org(db, Designation, data.designation_id, "designation_id")
     _active_org(db, Location, data.location_id, "location_id")
+    if not data.skip_onboarding:
+        from app.services.onboarding import org_today
+
+        earliest = org_today() + timedelta(days=3)
+        if data.date_of_joining < earliest:
+            raise bad_request(
+                "joining_too_soon",
+                f"The joining date must be at least 3 days after today ({earliest.strftime('%d %b %Y')} or later).",
+                {"date_of_joining": f"Choose {earliest.strftime('%d %b %Y')} or a later date (at least 3 days after today)."},
+            )
     if data.reporting_manager_id:
         from app.models import Role
         mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == data.reporting_manager_id, Role.code == "manager"))

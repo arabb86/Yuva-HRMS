@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
@@ -13,7 +14,7 @@ NEW_EMPLOYEE = {
     "full_name": "Priya  Sharma",
     "personal_email": "Priya.Sharma@Example.com",
     "mobile": "98765 43210",
-    "date_of_joining": "2026-11-26",
+    "date_of_joining": (date.today() + timedelta(days=7)).isoformat(),
     "employment_type": "full_time",
     "roles": ["employee", "manager"],
 }

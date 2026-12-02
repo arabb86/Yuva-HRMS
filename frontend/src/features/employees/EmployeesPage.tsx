@@ -275,6 +275,15 @@ export function OrgSelect({ label, items, error, ...rest }: { label: string; ite
   )
 }
 
+function localDatePlusDays(days: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }: { open: boolean; onClose: () => void; onCreated: (e: EmployeeDetail) => void; newHire?: boolean }) {
   const queryClient = useQueryClient()
   const org = useOrgLists(true)
@@ -284,8 +293,8 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const roleChoices = useAssignableRoles(open)
   const [roles, setRoles] = useState<string[]>(['employee'])
   const [rolesError, setRolesError] = useState<string | undefined>()
-  const today = new Date().toISOString().slice(0, 10)
-  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '' }
+  const minJoiningDate = localDatePlusDays(3)
+  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: minJoiningDate, employment_type: 'full_time', department_id: '', designation_id: '' }
   const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
   const close = () => { reset(blank); setFormError(null); setExisting(false); setRoles(['employee']); setRolesError(undefined); onClose() }
 
@@ -361,7 +370,14 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         <section className="flex flex-col gap-4 border-t border-line pt-5">
           <h3 className="text-[13px] font-bold text-ink-3">Employment</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <TextField label="Joining date" type="date" error={formState.errors.date_of_joining?.message} {...register('date_of_joining')} />
+            <TextField
+              label="Joining date"
+              type="date"
+              min={newHire || !existing ? minJoiningDate : undefined}
+              hint={newHire || !existing ? 'At least 3 days after today.' : undefined}
+              error={formState.errors.date_of_joining?.message}
+              {...register('date_of_joining')}
+            />
             <div className="flex flex-col gap-1.5">
               <label htmlFor="sel-type" className="text-[13.5px] font-semibold">Employment type</label>
               <select id="sel-type" className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15" {...register('employment_type')}>
