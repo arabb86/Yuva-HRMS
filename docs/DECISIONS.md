@@ -187,3 +187,58 @@ the code does not assume an answer.
 | Training reminders before the due date (today: one email on assignment, overdue shown in the app) | Any time |
 | The System Admin's own record: if they're also a member of staff, another System Admin gives their account the Employee role too (for their own leave, attendance and payslips); until then they're left out of HR's lists | Before go-live |
 | Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |
+
+## Approval workflow, post-approval actions and payroll adjustments (26 Nov 2026)
+
+Added after the documentation review. Everything above this heading is unchanged. Where a decision below replaces or narrows an older entry, the last column names it, and the older entry stands as history. The business behaviour these decisions produce is described in [BUSINESS_RULES.md](BUSINESS_RULES.md). The D and PA tables record decisions confirmed by YUVA (status **Confirmed**). The safeguards table at the end has its own statuses.
+
+### Approval workflow and post-approval actions
+
+| ID | Date | Decision | Status | Replaces or affects |
+| --- | --- | --- | --- | --- |
+| D1 | 26 Nov 2026 | **Single-level approval with parallel approvers.** For leave, attendance requests and timesheets, the reporting manager (in scope, with `team.approve`) and the HR-level approvers (holders of `leave.manage`, `timesheets.manage` or `attendance.manage`, including custom roles such as CEO or CTO) are parallel approvers, and either can approve or reject. If the employee has no reporting manager, HR-level approvers decide directly. | Confirmed | Replaces "HR approves everything" (11 Nov), "Leave: one approval level; HR approves", and the two-step flow in "Manager role and two-step approvals" (20 Nov: manager approved, Waiting for HR, Skipped by HR). The Manager role, reporting manager, team building and privacy parts of that row stand. |
+| D2 | 26 Nov 2026 | **First decision wins.** The first valid approval or rejection decides the request. The other approver cannot change or override it, including when both act at the same moment. | Confirmed | Replaces "rejection at either step ends it" and "HR can step in" in the 20 Nov row. |
+| D3 | 26 Nov 2026 | **Same validations for both approvers.** The manager and HR run the same mandatory business validations. Only the scope of authority differs. | Confirmed | |
+| D4 | 26 Nov 2026 | **Notifications for approvers and employees.** On submission both approvers are notified. The employee is notified when the request is approved or rejected. The other approver is notified once the request has been actioned. | Confirmed | |
+| D5 | 26 Nov 2026 | **HR employees' own requests.** HR-level employees never approve their own requests. Their requests go to the designated approver only. | Confirmed | Retains "HR's own requests" (an undated row in the Confirmed table). |
+| D6 | 26 Nov 2026 | **Existing "manager approved" records.** They are audited first, read-only. Nothing is automatically converted, approved, modified or deleted without explicit approval. | Confirmed | Affects records created under the 20 Nov two-step flow. |
+| D7 | 26 Nov 2026 | **Notification channels.** In-app notifications for Leave, Attendance and Timesheets. Existing email rules are preserved. No new emails for daily timesheet submissions. Notifications for the retired two-step states are retired. Employees get an in-app notification when an approved record changes through a post-approval action. | Confirmed | Retires the manager-approved and waiting-for-HR notices (FEATURES, "Leave emails"). |
+| D8 | 26 Nov 2026 | **Notification recipients.** Everyone who holds the module's HR-level approval permission is notified (permission-based, including custom roles such as CEO and CTO). For an HR employee's own request, only the designated approver is notified. | Confirmed | |
+| D9 | 26 Nov 2026 | **Post-approval actions.** The reporting manager (in scope) and HR-level users can: cancel or shorten approved leave, including after the leave dates have passed; correct or reverse approved attendance records; reopen approved timesheets. These are separate actions, not approval stages. Each needs a mandatory reason and an audit entry (actor, timestamp, action, reason). A new separate permission is required, and `team.approve` is not reused. If the leave falls in a finalised payroll period, the manager cannot change it directly: HR reopens payroll, authorises the correction, and payroll is recalculated and finalised again. | Confirmed (the finalised-payroll sentence is narrowed by PA10) | Extends "Cancelling leave", "HR corrections" and the timesheet "reopen" rule, which were HR-only. Refined by PA10 for finalised periods only; every other permission, reason, audit and notification requirement stands unchanged. |
+| D10 | 26 Nov 2026 | **Waiving a required leave document.** The reporting manager (in scope) and HR-level users have equal authority to waive it, with a mandatory justification. It is stored as the audit event `leave.document_waived`. HR has a report of waivers. No new database columns unless the investigation shows a genuine need. The waiver never bypasses any other validation. | Confirmed | Replaces "approving without it needs a note" (DEC: Documents, leave). |
+
+### Payroll: historical corrections and adjustments
+
+All of PA1–PA10 were confirmed on 26 Nov 2026. (1 Dec 2026 was the date of the documentation review, not a decision date.) PA1–PA9 are the nine confirmed decisions. PA10 holds the core requirement, the integration rules and the reopening ruling (Option C).
+
+| ID | Date | Decision | Status | Replaces or affects |
+| --- | --- | --- | --- | --- |
+| PA1 | 26 Nov 2026 | **Automatic calculation.** After an approved historical leave or attendance correction, the system calculates the financial difference automatically. HR does not calculate or enter the amount. | Confirmed | |
+| PA2 | 26 Nov 2026 | **Original salary structure.** The adjustment uses the salary structure, payroll rules and calculation basis of the original affected payroll month, not the employee's current salary structure. | Confirmed | |
+| PA3 | 26 Nov 2026 | **Mandatory HR approval.** Every calculated adjustment needs HR review and approval before it can affect payroll. HR approves or rejects the whole adjustment; partial approval is not allowed. If the calculation is wrong, HR requests a correction and a fresh calculation and does not change the amount manually. Pending or rejected adjustments never affect payroll. | Confirmed | Refines "No separate approval step" (10 Nov): runs still have none; adjustments do. |
+| PA4 | 26 Nov 2026 | **Insufficient salary for a deduction.** Net pay is never negative. Only what can be recovered in the cycle is deducted, and the rest carries forward to the next available cycle until the balance is settled. | Confirmed | |
+| PA5 | 26 Nov 2026 | **Employee exit and Full and Final settlement.** Outstanding positive and negative adjustments are considered in F&F settlement, with recoveries and payments subject to applicable employment and payroll law. Each adjustment is shown separately in the F&F statement. Nothing is silently written off. | Confirmed | Extends "Final settlement" (Proposed). |
+| PA6 | 26 Nov 2026 | **Multiple adjustments and netting.** With several approved positive and negative adjustments, the system calculates their net effect and may settle the net amount in payroll, while keeping every individual record with its original month, reason, amount and approval history. Only approved adjustments take part. | Confirmed | |
+| PA7 | 26 Nov 2026 | **No automatic expiry.** Outstanding adjustments carry forward indefinitely until settled. They are never automatically expired, deleted or written off. HR can view outstanding balances. | Confirmed | |
+| PA8 | 26 Nov 2026 | **Employee visibility.** Employees see their own adjustments, read-only: original payroll month, reason, amount added or deducted, approval status, amount already settled, outstanding balance and the month in which it was settled. Only authorised HR users review and approve. | Confirmed | |
+| PA9 | 26 Nov 2026 | **Payslip transparency.** Every settled adjustment is clearly identifiable on the payslip, with the amount, original payroll month, reason and a reference to the underlying leave or attendance correction. It is never silently merged into ordinary salary components. | Confirmed | |
+| PA10 | 26 Nov 2026 | **How historical corrections reach payroll (Option C).** When an approved leave or attendance correction affects a finalised payroll period, the original payroll is not silently modified. The difference is carried forward as an adjustment (PA1 to PA9). Reopening a finalised month is reserved for genuine payroll-run errors and remains an HR action. Managers cannot independently change records affecting a finalised period, and HR authorisation remains mandatory. The original finalised payroll stays historically traceable. No correction and no reopening may result in a duplicate financial adjustment. D9 is otherwise unchanged: for periods that are not finalised, and for every reason, audit and notification requirement, it stands as written. | Confirmed | Refines the finalised-payroll sentence in D9: the reopen-and-refinalise route is replaced for historical corrections, while the manager restriction, reason, audit and notification requirements stay. The "Corrections: reopen" entry (Proposed) stands for genuine payroll-run errors only. |
+
+### Safeguards stated with PA1–PA9
+
+These were given to be assessed. They were not approved mechanism by mechanism, so they are classified item by item. "Open" means undecided (PENDING in BUSINESS_RULES.md).
+
+| Item | Status |
+| --- | --- |
+| No duplicate financial adjustment for one correction | Confirmed (a business principle, also in PA10) |
+| The original, approved, settled and outstanding amounts tracked for every adjustment | Confirmed (a business principle, with PA3, PA4, PA6 and PA8) |
+| Corrections, calculations, approvals, rejections and settlements of adjustments can be audited | Confirmed (a business principle) |
+| Concurrency protection, so one adjustment cannot be settled twice | Proposed technical requirement |
+| Enforcement of an immutable audit trail (the system, not convention, prevents changes) | Proposed technical requirement |
+| Safeguards so recalculation or reopening never duplicates a settled adjustment (the principle is confirmed in PA10) | Proposed technical requirement |
+| Changes of salary, department or designation after the original month do not alter the adjustment | Proposed technical requirement |
+| Whole-rupee, half-up rounding of adjustments | Proposed technical requirement |
+| Handling of adjustments when employment status changes, beyond the F&F statement PA5 requires | Open |
+| Statutory deduction logic, Indian payroll requirements and recovery limits for adjustments | Open (accountant or counsel) |
+
+The proposed designs are in BUSINESS_RULES.md section 7.6.
