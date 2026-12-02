@@ -48,6 +48,9 @@ def _month_start(d: date, back: int = 0) -> date:
     while m < 1:
         m += 12
         y -= 1
+    while m > 12:  # looking forward (back < 0) from December rolls into next year
+        m -= 12
+        y += 1
     return date(y, m, 1)
 
 

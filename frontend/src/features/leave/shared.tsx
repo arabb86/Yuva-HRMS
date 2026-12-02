@@ -77,7 +77,9 @@ export function BalanceCards({ balances }: { balances: LeaveBalance[] }) {
             <p className="mt-2 text-[12.5px] leading-snug text-ink-3">
               {num(b.used)} used
               {Number(b.booked) > 0 && <> · {num(b.booked)} waiting</>}
-              {t.credit_method === 'none' ? ' · granted by HR' : b.year_total && <> · {num(b.year_total)} a year{t.credit_method === 'monthly' ? ', monthly' : ''}</>}
+              {t.credit_method === 'none' ? ' · granted by HR' : b.year_total && (t.credit_method === 'monthly'
+                ? <> · {num(Number(b.year_total) / 12)} a month</>
+                : <> · {num(b.year_total)} a year</>)}
               {Number(b.carried) !== 0 && <> · {num(b.carried)} brought forward</>}
               {!t.is_paid && ' · unpaid'}
             </p>
@@ -427,7 +429,7 @@ export function LeaveCalendar({ month, rows, onOpen }: { month: string; rows: Ca
 /* ---------------------------------------------------------------- ledger */
 
 const KIND: Record<LedgerLine['kind'], string> = {
-  credit: 'Credit', carry_forward: 'Brought forward', lapse: 'Lapsed', adjustment: 'HR adjustment', leave: 'Leave taken', refund: 'Returned',
+  credit: 'Credit', carry_forward: 'Brought forward', lapse: 'Lapsed', adjustment: 'HR adjustment', leave: 'Leave booked', refund: 'Returned',
 }
 
 export function Ledger({ lines }: { lines: LedgerLine[] }) {
@@ -446,7 +448,10 @@ export function Ledger({ lines }: { lines: LedgerLine[] }) {
             <tr key={l.id} className="border-t border-line">
               <td className="py-2 pr-3 whitespace-nowrap text-ink-2">{formatDate(l.created_at.slice(0, 10))}</td>
               <td className="py-2 pr-3">{l.leave_type}</td>
-              <td className="py-2 pr-3">{KIND[l.kind]}{l.note && <span className="text-ink-3"> · {l.note}</span>}{l.by && <span className="text-ink-3"> · {l.by}</span>}</td>
+              <td className="py-2 pr-3">
+                {l.kind === 'credit' ? (l.note ?? KIND.credit) : <>{KIND[l.kind]}{l.note && <span className="text-ink-3"> · {l.note}</span>}</>}
+                {l.by && <span className="text-ink-3"> · {l.by}</span>}
+              </td>
               <td className={cx('tabular py-2 text-right font-semibold', Number(l.days) < 0 ? 'text-bad' : 'text-good')}>{Number(l.days) > 0 ? '+' : ''}{num(l.days)}</td>
             </tr>
           ))}

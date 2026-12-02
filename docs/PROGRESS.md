@@ -16,13 +16,24 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
   - Renamed the Users page and sidebar link to **User access** (`/admin/users` unchanged), removed the Add user button/drawer, `?new=1` handling, Resend invite action, Ctrl K "Add a user" shortcut, and `createUser`/`resendInvite` API helpers; updated EmployeesPage empty-state wording.
   - Updated `backend/tests/test_admin.py` to verify `POST /api/v1/users` and `POST /api/v1/users/{id}/resend-invite` are refused for System Admin and custom `users.write` roles, while HR's Add employee with roles and onboarding resend-invite continue working end to end.
 - **In-app notifications (branch `Rizwana/feature`):**
-  - Added `notifications` table (migration `0015_notifications.py`), backend module (`models/notification.py`, `schemas/notifications.py`, `services/notifications.py`, `api/v1/notifications.py`), and 90-day retention pruning in the hourly background job.
+  - Added `notifications` table (migration `0016_notifications.py`), backend module (`models/notification.py`, `schemas/notifications.py`, `services/notifications.py`, `api/v1/notifications.py`), and 90-day retention pruning in the hourly background job.
   - Hooked notifications (in the same DB transaction, without changing existing emails) into Group A events (leave requested/manager-approved/waiting-HR/decided/cancelled, payslips finalised/corrected in one bulk insert, training assigned, onboarding updates), Group B events (timesheet decisions, attendance request decisions, resignation accepted/cancelled), and Group C events (attendance requests raised, resignations submitted, onboardings/signed offers submitted; daily timesheets excluded).
   - Added top-bar notification bell with unread count badge (`9+` above 9), keyboard-accessible dropdown panel (latest 20, full-width on phones), clickable pop-up toasts for new notifications arriving during an active session, and `/notifications` page (50 per page with Load more and Unread only filter).
   - Added backend tests (`tests/test_notifications.py`) covering service rules, transaction rollback, 90-day pruning, per-user isolation (404 on other users' notifications), and domain events; regenerated `docs/DATABASE_SCHEMA.md`.
 
 ## Wed 25 Nov 2026
 
+- **Leave rules (owner decisions of 25 Nov):**
+  - Monthly credit: nothing in the month someone joins, the first credit on the 1st of the next month; a monthly credit never
+    stacks on a full yearly credit already posted for the year.
+  - Checking in on a day of approved full-day leave gives that day back (refund line, day counts as worked; attendance and
+    payroll follow). Half-day leave is not refunded automatically.
+  - After HR approves, the employee can no longer cancel; HR can, at any time, with a reason. A waiting request can still be
+    withdrawn by the employee.
+  - Wording: credits read "Monthly credit · Dec 2026" (no yearly or pro-rated text), the card says "1.5 a month", and an approved
+    leave's ledger line says "Leave booked".
+  - Fixes: HR's "Waiting for a decision" and the Requests count now include requests the manager approved; the attendance calendar
+    shows manager-approved leave as waiting.
 - **Security review** of the whole app (checklist in the go-live task): no high-severity findings; 3 medium and 4 low.
 - **Fixed from it** (all tests passed):
   - sign-in and Forgot password limited per network address, so nobody can lock everyone out or try passwords on every account

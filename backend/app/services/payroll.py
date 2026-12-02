@@ -372,7 +372,8 @@ def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, 
                 LeaveRequest.start_date <= last, LeaveRequest.end_date >= first)).unique().all():
             if lr.leave_type.is_paid:
                 continue
-            unpaid += leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last), lr.half_day)
+            unpaid += leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last), lr.half_day,
+                                               skip=lr.worked_dates)
         if settings.get("absent_as_unpaid"):
             ctx = att.load_context(db, [emp.id], first, min(last, att.org_today()))
             for d in _days(first, min(last, att.org_today() - timedelta(days=1))):
