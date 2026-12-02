@@ -114,6 +114,38 @@ def _types(client, h):
     return {t["name"]: t["id"] for t in client.get("/api/v1/document-types", headers=h).json()}
 
 
+def _upload_mandatory_docs(client, eh, exclude_names: set[str] | None = None):
+    exclude = exclude_names or set()
+    v = client.get("/api/v1/onboarding/me", headers=eh).json()
+    for r in v["requirements"]:
+        if r["type"]["is_mandatory"] and r["type"]["name"] not in exclude and r["status"] in ("missing", "rejected"):
+            up = client.post(
+                "/api/v1/onboarding/me/documents",
+                headers=eh,
+                data={"document_type_id": r["type"]["id"]},
+                files={"file": (f"{r['type']['name'][:12]}.pdf", PDF, "application/pdf")},
+            )
+            assert up.status_code == 201, up.text
+            v = up.json()
+    return v
+
+
+def _verify_all_pending(client, h, emp_id: str, exclude_doc_ids: set[str] | None = None):
+    exclude = exclude_doc_ids or set()
+    v = client.get(f"/api/v1/onboarding/{emp_id}", headers=h).json()
+    for r in v["requirements"]:
+        for d in r["documents"]:
+            if d["review_status"] == "pending" and d["id"] not in exclude:
+                res = client.post(
+                    f"/api/v1/onboarding/{emp_id}/documents/{d['id']}/review",
+                    headers=h,
+                    json={"status": "verified"},
+                )
+                assert res.status_code == 200, res.text
+                v = res.json()
+    return v
+
+
 # ---------------------------------------------------------------- the whole journey
 
 def test_new_hire_completes_onboarding_and_hr_activates(client):
@@ -141,6 +173,8 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     early = client.post("/api/v1/onboarding/me/submit", headers=eh)
     assert early.status_code == 400 and "PAN card" in early.json()["details"]["onboarding"]
 
+    # Upload all mandatory documents except PAN card first, then PAN card last.
+    _upload_mandatory_docs(client, eh, exclude_names={"PAN card"})
     up = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["PAN card"]},
                      files={"file": ("pan.pdf", PDF, "application/pdf")})
     assert up.status_code == 201, up.text
@@ -152,15 +186,15 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     assert sub.status_code == 200 and sub.json()["status"] == "submitted" and sub.json()["editable"] is False
     assert client.patch("/api/v1/onboarding/me", headers=eh, json={"city": "Mysuru"}).status_code == 409
 
-    # HR sees it waiting, can't activate until the document is reviewed.
+    # HR sees it waiting, can't activate until the documents are reviewed.
     listed = client.get("/api/v1/onboarding", headers=h, params={"status": "submitted"}).json()
-    assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] == 1
+    assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] >= 1
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["submitted"] == 1
     no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
-    assert no.status_code == 400 and "Review 1 uploaded document" in no.json()["details"]["onboarding"]
+    assert no.status_code == 400 and "uploaded document" in no.json()["details"]["onboarding"]
 
-    doc_id = pan_req["documents"][0]["id"]
-    ok = client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h, json={"status": "verified"})
+    _verify_all_pending(client, h, emp["id"])
+    ok = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h)
     # A new hire isn't activated straight away: HR releases the offer letter first (19 Nov 2026).
     assert ok.json()["can_release_offer"] is True and ok.json()["can_activate"] is False and ok.json()["new_hire"] is True
     assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
@@ -218,13 +252,11 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
 def test_hr_returns_with_note_and_rejected_documents_must_be_replaced(client):
     h = _hr(client)
     types = _types(client, h)
-    client.patch(f"/api/v1/document-types/{types['Photo']}", headers=h, json={"is_mandatory": True})
     emp = _new_hire(client, h)
     eh = _sign_in_first_time(client, emp)
     _fill_everything(client, eh)
-    v = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["Photo"]},
-                    files={"file": ("me.pdf", PDF, "application/pdf")}).json()
-    doc_id = next(r for r in v["requirements"] if r["type"]["name"] == "Photo")["documents"][0]["id"]
+    v = _upload_mandatory_docs(client, eh)
+    doc_id = next(r for r in v["requirements"] if r["type"]["name"] == "Passport-size photograph")["documents"][0]["id"]
     client.post("/api/v1/onboarding/me/submit", headers=eh)
 
     no_note = client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h, json={"status": "rejected"})
@@ -237,10 +269,10 @@ def test_hr_returns_with_note_and_rejected_documents_must_be_replaced(client):
 
     mine = client.get("/api/v1/onboarding/me", headers=eh).json()
     assert mine["editable"] and mine["note"] == "Please upload a clearer photo."
-    photo = next(r for r in mine["requirements"] if r["type"]["name"] == "Photo")
+    photo = next(r for r in mine["requirements"] if r["type"]["name"] == "Passport-size photograph")
     assert photo["status"] == "rejected" and photo["documents"][0]["review_note"] == "Photo is blurry"
     assert mine["can_submit"] is False  # a rejected mandatory document counts as missing
-    client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["Photo"]},
+    client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["Passport-size photograph"]},
                 files={"file": ("clear.pdf", PDF, "application/pdf")})
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).json()["status"] == "submitted"
 
@@ -383,7 +415,9 @@ def test_director_signature_printed_on_offer_letter_pdf(client):
     emp1 = _new_hire(client, h, "Asha Nair")
     eh1 = _sign_in_first_time(client, emp1)
     _fill_everything(client, eh1)
+    _upload_mandatory_docs(client, eh1)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh1).status_code == 200
+    _verify_all_pending(client, h, emp1["id"])
 
     # Until HR uploads the Director's signature once, offer release is blocked.
     before = client.get(f"/api/v1/onboarding/{emp1['id']}", headers=h).json()
@@ -418,7 +452,9 @@ def test_director_signature_printed_on_offer_letter_pdf(client):
     emp2 = _new_hire(client, h, "Rohan Verma")
     eh2 = _sign_in_first_time(client, emp2)
     _fill_everything(client, eh2)
+    _upload_mandatory_docs(client, eh2)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh2).status_code == 200
+    _verify_all_pending(client, h, emp2["id"])
     assert client.post(f"/api/v1/onboarding/{emp2['id']}/release-offer", headers=h).status_code == 200
     mail2 = next(m for m in reversed(email_service.OUTBOX) if m["To"] == "rohan@example.com" and m["Subject"].startswith("Your offer letter"))
     pdf2 = [p for p in mail2.iter_attachments() if p.get_content_type() == "application/pdf"][0].get_content()
@@ -440,7 +476,9 @@ def test_change_joining_date_voids_offer_and_cancel_closes_account(client):
     emp = _new_hire(client, h, "Meera Kulkarni", joining=today + timedelta(days=5))
     eh = _sign_in_first_time(client, emp)
     _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
     assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
                        files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
@@ -526,7 +564,9 @@ def test_reporting_manager_required_and_emailed_once_on_activation(client):
 
     eh = _sign_in_first_time(client, emp)
     _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
     assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
                        files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
@@ -566,8 +606,10 @@ def test_salary_required_before_activation(client):
     emp = _new_hire(client, h, "Salary Check", reporting_manager_id=mgr_id)
     eh = _sign_in_first_time(client, emp)
     _fill_everything(client, eh)
-    client.post("/api/v1/onboarding/me/submit", headers=eh)
-    client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    _upload_mandatory_docs(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
     client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("s.pdf", PDF, "application/pdf")})
 
     v = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
@@ -603,7 +645,9 @@ def test_training_and_bank_details_required_before_activation(client):
     _set_salary(client, h, emp)
     eh = _sign_in_first_time(client, emp)
     _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
     assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
 
     # Uploading the signed offer assigns the new-joiner training right away.
@@ -675,3 +719,78 @@ def test_probation_end_date_and_hr_reminder_seven_days_before(client):
         assert onboarding_service.send_due_probation_reminders(db, date(2027, 4, 8)) == []
         assert onboarding_service.send_due_probation_reminders(db, date(2027, 4, 9)) == []
         assert db.scalar(select(AuditLog.id).where(AuditLog.action == "onboarding.probation_reminder.sent")) is not None
+
+
+def test_fresher_and_experienced_required_documents_and_address_differs(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    mgr_id = _manager_id(client)
+    types = _types(client, h)
+
+    # Confirm the 14 required/optional types are seeded, without medical fitness or police verification.
+    assert len(types) == 14
+    assert not any("medical" in name.lower() or "police" in name.lower() for name in types)
+
+    # 1. Fresher skips the three Experienced-only documents.
+    fresher = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Fresher Priya",
+        "personal_email": "fresher.priya@example.com",
+        "date_of_joining": (onboarding_service.org_today() + timedelta(days=5)).isoformat(),
+        "employment_type": "full_time",
+        "mobile": "9876543210",
+        "reporting_manager_id": mgr_id,
+        "is_fresher": True,
+    }).json()
+    ef = _sign_in_first_time(client, fresher)
+    vf = _fill_everything(client, ef)
+    req_names_fresher = {r["type"]["name"] for r in vf["requirements"]}
+    exp_only = {
+        "Previous company offer / appointment letter",
+        "Previous company relieving and experience letter",
+        "Last 3 months' payslips",
+    }
+    assert exp_only.isdisjoint(req_names_fresher)
+    # Address proof is optional when address_differs_from_aadhaar is False.
+    addr_req = next(r for r in vf["requirements"] if r["type"]["name"] == "Address proof (only if different from Aadhaar)")
+    assert addr_req["type"]["is_mandatory"] is False
+
+    _upload_mandatory_docs(client, ef)
+    sub_f = client.post("/api/v1/onboarding/me/submit", headers=ef)
+    assert sub_f.status_code == 200, sub_f.text
+
+    # 2. Experienced hire must upload the three Experienced-only documents, and address proof when address differs.
+    exp_emp = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Experienced Raj",
+        "personal_email": "exp.raj@example.com",
+        "date_of_joining": (onboarding_service.org_today() + timedelta(days=5)).isoformat(),
+        "employment_type": "full_time",
+        "mobile": "9876543210",
+        "reporting_manager_id": mgr_id,
+        "is_fresher": False,
+        "experience_years": 3,
+        "experience_months": 6,
+    }).json()
+    _set_salary(client, h, exp_emp)
+    ee = _sign_in_first_time(client, exp_emp)
+    _fill_everything(client, ee)
+    # Mark address as differing from Aadhaar -> Address proof becomes mandatory.
+    ve = client.patch("/api/v1/onboarding/me", headers=ee, json={"address_differs_from_aadhaar": True}).json()
+    assert next(r for r in ve["requirements"] if r["type"]["name"] == "Address proof (only if different from Aadhaar)")["type"]["is_mandatory"] is True
+    assert exp_only <= {r["type"]["name"] for r in ve["requirements"] if r["type"]["is_mandatory"]}
+
+    # Uploading without the 3 Experienced-only docs blocks submission.
+    _upload_mandatory_docs(client, ee, exclude_names=exp_only)
+    bad_sub = client.post("/api/v1/onboarding/me/submit", headers=ee)
+    assert bad_sub.status_code == 400
+    assert "Last 3 months' payslips" in bad_sub.json()["details"]["onboarding"]
+
+    # Upload the 3 Experienced-only docs -> submission succeeds, and manager activation email includes total experience.
+    _upload_mandatory_docs(client, ee)
+    assert client.post("/api/v1/onboarding/me/submit", headers=ee).status_code == 200
+    _verify_all_pending(client, h, exp_emp["id"])
+    assert client.post(f"/api/v1/onboarding/{exp_emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post("/api/v1/onboarding/me/signed-offer", headers=ee, files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/onboarding/{exp_emp['id']}/activate", headers=h).status_code == 200
+    mgr_mail = next(m for m in email_service.OUTBOX if m["To"] == "manoj.mgr@example.com")
+    assert "3 years, 6 months" in mgr_mail.get_body(("plain",)).get_content()

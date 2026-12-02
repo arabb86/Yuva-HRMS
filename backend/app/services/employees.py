@@ -65,7 +65,10 @@ from app.services.staff import staff
 ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
 ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
 
-EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "shift_id", "reporting_manager_id"}
+EMPLOYMENT_FIELDS = {
+    "employment_type", "date_of_joining", "department_id", "designation_id", "location_id",
+    "shift_id", "reporting_manager_id", "is_fresher", "experience_years", "experience_months",
+}
 SELF_FIELDS = {"mobile", "address_line1", "address_line2", "city", "state", "postal_code", "country"}
 
 FIELD_LABELS = {
@@ -89,6 +92,10 @@ FIELD_LABELS = {
     "location_id": "Work location",
     "shift_id": "Shift",
     "reporting_manager_id": "Reporting manager",
+    "is_fresher": "Fresher",
+    "experience_years": "Experience (years)",
+    "experience_months": "Experience (months)",
+    "address_differs_from_aadhaar": "Address differs from Aadhaar",
     "emergency_contacts": "Emergency contacts",
     "bank_account_number": "Bank account number",
     "bank_ifsc": "IFSC",
@@ -261,6 +268,10 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
         **to_list_item(emp, personal=private).model_dump(),
         onboarding_status=emp.onboarding_status.value,
         probation_end_date=emp.probation_end_date,
+        is_fresher=emp.is_fresher,
+        experience_years=emp.experience_years,
+        experience_months=emp.experience_months,
+        address_differs_from_aadhaar=emp.address_differs_from_aadhaar,
         shift=ShiftRef(id=emp.shift.id, name=emp.shift.name) if emp.shift else None,
         has_login=emp.user is not None,
         date_of_birth=emp.date_of_birth if private else None,
@@ -394,6 +405,8 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
                 "Only people with the Manager role can be someone's manager.",
                 {"reporting_manager_id": "Must have Manager role."},
             )
+    exp_years = None if data.is_fresher else data.experience_years
+    exp_months = None if data.is_fresher else data.experience_months
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
@@ -403,6 +416,9 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
         "designation_id": data.designation_id,
         "location_id": data.location_id,
         "reporting_manager_id": data.reporting_manager_id,
+        "is_fresher": data.is_fresher,
+        "experience_years": exp_years,
+        "experience_months": exp_months,
         "onboarding_status": OnboardingStatus.active if data.skip_onboarding else OnboardingStatus.invited,
     }
     if data.skip_onboarding:
@@ -481,6 +497,9 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         sh = db.get(Shift, values["shift_id"])
         if sh is None or not sh.is_active:
             raise bad_request("invalid_shift", "Choose an active shift.", {"shift_id": "Choose an active shift."})
+    if values.get("is_fresher") is True:
+        values["experience_years"] = None
+        values["experience_months"] = None
     _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
     joining_changed_in_onboarding = (
         "date_of_joining" in values
@@ -521,6 +540,9 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
 
 def update_self(db: Session, emp: Employee, data: SelfUpdateIn, actor: User, meta: RequestMeta) -> Employee:
     values = {k: v for k, v in data.model_dump(include=data.model_fields_set).items() if k in SELF_FIELDS}
+    if values.get("is_fresher") is True:
+        values["experience_years"] = None
+        values["experience_months"] = None
     _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
     return _save(db, emp, values, actor, meta, self_service=True)
 

@@ -154,6 +154,10 @@ export type EmergencyContact = { name: string; relationship: string; phone: stri
 export type EmployeeDetail = EmployeeListItem & {
   onboarding_status: OnboardingStatus
   probation_end_date?: string | null
+  is_fresher?: boolean
+  experience_years?: number | null
+  experience_months?: number | null
+  address_differs_from_aadhaar?: boolean
   shift: { id: string; name: string } | null
   has_login: boolean
   date_of_birth: string | null
@@ -200,6 +204,8 @@ export type DocumentType = {
   description: string | null
   category: DocumentCategory
   is_mandatory: boolean
+  experienced_only?: boolean
+  mandatory_when_address_differs?: boolean
   is_active: boolean
 }
 

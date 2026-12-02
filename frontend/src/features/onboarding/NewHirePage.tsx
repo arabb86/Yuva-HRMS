@@ -352,6 +352,7 @@ function AddressStep({ view, onNext, onBack, registerActions }: {
   const initial = useRef({
     mobile: e.mobile ?? '', address_line1: a?.address_line1 ?? '', address_line2: a?.address_line2 ?? '', city: a?.city ?? '',
     state: a?.state ?? '', postal_code: a?.postal_code ?? '', country: a?.country ?? 'India',
+    address_differs_from_aadhaar: !!e.address_differs_from_aadhaar,
   })
   const [values, setValues] = useState(() => initial.current)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -448,6 +449,18 @@ function AddressStep({ view, onNext, onBack, registerActions }: {
         <TextField label="Country" autoComplete="country-name"
           value={values.country} onChange={(e) => setValues((v) => ({ ...v, country: e.target.value }))} error={errors.country} />
       </div>
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 px-3.5 py-3 hover:bg-surface-2 has-[:checked]:border-brand has-[:checked]:bg-brand-soft">
+        <input
+          type="checkbox"
+          checked={values.address_differs_from_aadhaar}
+          onChange={(ev) => setValues((v) => ({ ...v, address_differs_from_aadhaar: ev.target.checked }))}
+          className="mt-0.5 size-[18px] accent-[var(--brand)]"
+        />
+        <span className="text-[14px]">
+          <span className="block font-semibold">Current address is different from Aadhaar</span>
+          <span className="block text-[13px] text-ink-2">If checked, you’ll need to upload a current address proof in the Documents step.</span>
+        </span>
+      </label>
     </StepCard>
   )
 }

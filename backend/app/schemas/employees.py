@@ -178,6 +178,10 @@ class ShiftRef(BaseModel):
 class EmployeeDetail(EmployeeListItem):
     onboarding_status: str
     probation_end_date: date | None = None
+    is_fresher: bool = False
+    experience_years: int | None = None
+    experience_months: int | None = None
+    address_differs_from_aadhaar: bool = False
     shift: ShiftRef | None = None  # empty = the default shift
     has_login: bool
     # Present only for HR and the employee themselves:
@@ -221,6 +225,9 @@ class EmployeeCreateIn(BaseModel):
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
+    is_fresher: bool = False
+    experience_years: int | None = Field(default=None, ge=0, le=50)
+    experience_months: int | None = Field(default=None, ge=0, le=11)
     # Someone who already works here is added as active; a new hire goes through onboarding.
     skip_onboarding: bool = False
     # Roles HR gives at the start (23 Nov 2026). Any role except the System Admin's; Employee if left out.
@@ -247,6 +254,10 @@ class EmployeeUpdateIn(_AddressFields):
     location_id: uuid.UUID | None = None
     shift_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
+    is_fresher: bool | None = None
+    experience_years: int | None = Field(default=None, ge=0, le=50)
+    experience_months: int | None = Field(default=None, ge=0, le=11)
+    address_differs_from_aadhaar: bool | None = None
     bank_account_number: str | None = Field(default=None, max_length=24)
     bank_ifsc: str | None = Field(default=None, max_length=11)
     bank_name: str | None = Field(default=None, max_length=120)

@@ -290,6 +290,9 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const org = useOrgLists(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [existing, setExisting] = useState(false)
+  const [isFresher, setIsFresher] = useState(false)
+  const [expYears, setExpYears] = useState('0')
+  const [expMonths, setExpMonths] = useState('0')
   // Roles they start with (23 Nov 2026): HR's choice, Employee by default. Afterwards only the System Admin changes them.
   const roleChoices = useAssignableRoles(open)
   const managers = useQuery({ queryKey: ['employees', 'managers'], queryFn: empApi.listManagers, enabled: open })
@@ -298,7 +301,10 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const minJoiningDate = localDatePlusDays(3)
   const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: minJoiningDate, employment_type: 'full_time', department_id: '', designation_id: '', reporting_manager_id: '' }
   const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
-  const close = () => { reset(blank); setFormError(null); setExisting(false); setRoles(['employee']); setRolesError(undefined); onClose() }
+  const close = () => {
+    reset(blank); setFormError(null); setExisting(false); setIsFresher(false); setExpYears('0'); setExpMonths('0')
+    setRoles(['employee']); setRolesError(undefined); onClose()
+  }
 
   const onSubmit = handleSubmit(async (v) => {
     setFormError(null)
@@ -315,6 +321,9 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         department_id: v.department_id || null,
         designation_id: v.designation_id || null,
         reporting_manager_id: v.reporting_manager_id || null,
+        is_fresher: isFresher,
+        experience_years: isFresher ? null : Number(expYears || 0),
+        experience_months: isFresher ? null : Number(expMonths || 0),
         skip_onboarding: !newHire && existing,
         roles,
       })
@@ -327,6 +336,9 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       ])
       reset(blank)
       setExisting(false)
+      setIsFresher(false)
+      setExpYears('0')
+      setExpMonths('0')
       setRoles(['employee'])
       onCreated(emp)
     } catch (err) {
@@ -405,6 +417,37 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
               })}
             </select>
             {formState.errors.reporting_manager_id && <p className="text-[13px] font-medium text-bad">{formState.errors.reporting_manager_id.message}</p>}
+          </div>
+          <div className="flex flex-col gap-2">
+            <span className="text-[13.5px] font-semibold">Experience</span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setIsFresher(true)}
+                className={cx(
+                  'h-10 rounded-[10px] border text-[14px] font-semibold transition-colors',
+                  isFresher ? 'border-brand bg-brand-soft text-brand-ink' : 'border-line-2 bg-surface text-ink-2 hover:bg-surface-2',
+                )}
+              >
+                Fresher
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsFresher(false)}
+                className={cx(
+                  'h-10 rounded-[10px] border text-[14px] font-semibold transition-colors',
+                  !isFresher ? 'border-brand bg-brand-soft text-brand-ink' : 'border-line-2 bg-surface text-ink-2 hover:bg-surface-2',
+                )}
+              >
+                Experienced
+              </button>
+            </div>
+            {!isFresher && (
+              <div className="mt-1 grid grid-cols-2 gap-3">
+                <TextField label="Years" type="number" min={0} max={50} value={expYears} onChange={(e) => setExpYears(e.target.value)} inputClassName="tabular" />
+                <TextField label="Months" type="number" min={0} max={11} value={expMonths} onChange={(e) => setExpMonths(e.target.value)} inputClassName="tabular" />
+              </div>
+            )}
           </div>
           {org.departments.length === 0 && (
             <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">

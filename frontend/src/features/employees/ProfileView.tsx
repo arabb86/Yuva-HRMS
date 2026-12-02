@@ -175,6 +175,9 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
           [emp.date_of_joining && emp.date_of_joining > new Date().toLocaleDateString('en-CA') ? 'Joining' : 'Joined',
             emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
           ['Probation ends', emp.probation_end_date ? formatDate(emp.probation_end_date) : null],
+          ['Experience', emp.is_fresher ? 'Fresher' : (emp.experience_years != null || emp.experience_months != null)
+            ? `${emp.experience_years ?? 0} yr ${emp.experience_months ?? 0} mo`
+            : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
       </InfoCard>

@@ -25,6 +25,8 @@ class DocumentTypeIn(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     category: DocumentCategory = DocumentCategory.other
     is_mandatory: bool = False
+    experienced_only: bool = False
+    mandatory_when_address_differs: bool = False
 
     clean = field_validator("name", "description")(classmethod(lambda cls, v: _clean(v)))
 
@@ -33,6 +35,8 @@ class DocumentTypePatch(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=300)
     is_mandatory: bool | None = None
+    experienced_only: bool | None = None
+    mandatory_when_address_differs: bool | None = None
     is_active: bool | None = None
 
     clean = field_validator("name", "description")(classmethod(lambda cls, v: _clean(v)))
@@ -44,6 +48,8 @@ class DocumentTypeOut(BaseModel):
     description: str | None
     category: DocumentCategory
     is_mandatory: bool
+    experienced_only: bool = False
+    mandatory_when_address_differs: bool = False
     is_active: bool
 
 
@@ -74,6 +80,7 @@ class OnboardingSelfIn(_AddressFields):
     bank_account_number: str | None = Field(default=None, max_length=24)
     bank_ifsc: str | None = Field(default=None, max_length=11)
     bank_name: str | None = Field(default=None, max_length=120)
+    address_differs_from_aadhaar: bool | None = None
 
     clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
     clean_b = field_validator("bank_name")(classmethod(lambda cls, v: _clean(v)))

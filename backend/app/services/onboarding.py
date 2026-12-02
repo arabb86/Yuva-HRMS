@@ -74,9 +74,17 @@ def _now() -> datetime:
 
 # ---------------------------------------------------------------- document types
 
-def _type_out(t: DocumentType) -> DocumentTypeOut:
-    return DocumentTypeOut(id=t.id, name=t.name, description=t.description, category=t.category,
-                           is_mandatory=t.is_mandatory, is_active=t.is_active)
+def _type_out(t: DocumentType, *, effective_mandatory: bool | None = None) -> DocumentTypeOut:
+    return DocumentTypeOut(
+        id=t.id,
+        name=t.name,
+        description=t.description,
+        category=t.category,
+        is_mandatory=effective_mandatory if effective_mandatory is not None else t.is_mandatory,
+        experienced_only=t.experienced_only,
+        mandatory_when_address_differs=t.mandatory_when_address_differs,
+        is_active=t.is_active,
+    )
 
 
 def list_document_types(db: Session, *, active_only: bool = False) -> list[DocumentTypeOut]:
@@ -97,8 +105,15 @@ def create_document_type(db: Session, data: DocumentTypeIn, actor: User, meta: R
     if _name_taken(db, data.name):
         raise conflict("name_taken", "That document type already exists.", {"name": "Already in the list."})
     position = (db.scalar(select(func.max(DocumentType.position))) or 0) + 1
-    t = DocumentType(name=data.name, description=data.description, category=data.category,
-                     is_mandatory=data.is_mandatory, position=position)
+    t = DocumentType(
+        name=data.name,
+        description=data.description,
+        category=data.category,
+        is_mandatory=data.is_mandatory,
+        experienced_only=data.experienced_only,
+        mandatory_when_address_differs=data.mandatory_when_address_differs,
+        position=position,
+    )
     db.add(t)
     db.flush()
     audit.record(db, "onboarding.document_type.created", actor_id=actor.id, meta=meta, entity_type="document_type",
@@ -112,13 +127,13 @@ def patch_document_type(db: Session, type_id: uuid.UUID, data: DocumentTypePatch
     if t is None:
         raise not_found("Document type not found.")
     changes = {}
-    for field in ("name", "description", "is_mandatory", "is_active"):
+    for field in ("name", "description", "is_mandatory", "experienced_only", "mandatory_when_address_differs", "is_active"):
         if field not in data.model_fields_set:
             continue
         new = getattr(data, field)
         if field == "name" and (new is None or _name_taken(db, new, exclude=t.id)):
             raise conflict("name_taken", "That document type already exists.", {"name": "Already in the list."})
-        if field in ("is_mandatory", "is_active") and new is None:
+        if field in ("is_mandatory", "experienced_only", "mandatory_when_address_differs", "is_active") and new is None:
             continue
         if getattr(t, field) != new:
             changes[field] = [getattr(t, field), new]
@@ -147,6 +162,9 @@ def requirements(db: Session, emp: Employee) -> list[DocumentRequirement]:
     out = []
     for t in db.scalars(select(DocumentType).where(DocumentType.is_active.is_(True))
                         .order_by(DocumentType.position, func.lower(DocumentType.name))).all():
+        if t.experienced_only and emp.is_fresher:
+            continue
+        effective_mandatory = t.is_mandatory or (t.mandatory_when_address_differs and emp.address_differs_from_aadhaar)
         items = by_type.get(t.id, [])
         states = {d.review_status for d, _ in items}
         if ReviewStatus.verified in states:
@@ -157,7 +175,7 @@ def requirements(db: Session, emp: Employee) -> list[DocumentRequirement]:
             status = "rejected"
         else:
             status = "missing"
-        out.append(DocumentRequirement(type=_type_out(t), status=status,
+        out.append(DocumentRequirement(type=_type_out(t, effective_mandatory=effective_mandatory), status=status,
                                        documents=[emp_service.document_out(d, n) for d, n in items]))
     return out
 
