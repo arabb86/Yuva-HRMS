@@ -1,14 +1,15 @@
 """Phase 3: onboarding from HR adding a new hire to the employee being verified and active."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import re
 import struct
 import zlib
 
 from sqlalchemy import select
 
+from app.core import storage
 from app.core.db import SessionLocal
-from app.models import AuditLog, Employee
+from app.models import AuditLog, Employee, EmployeeDocument
 from app.seed import ensure_document_types
 from app.services import email as email_service
 from app.services import onboarding as onboarding_service
@@ -794,3 +795,68 @@ def test_fresher_and_experienced_required_documents_and_address_differs(client):
     assert client.post(f"/api/v1/onboarding/{exp_emp['id']}/activate", headers=h).status_code == 200
     mgr_mail = next(m for m in email_service.OUTBOX if m["To"] == "manoj.mgr@example.com")
     assert "3 years, 6 months" in mgr_mail.get_body(("plain",)).get_content()
+
+
+def test_cancelled_onboarding_warns_hr_at_day_5_and_deletes_docs_at_day_7(client):
+    h = _hr(client)
+    _types(client, h)
+    emp = _new_hire(client, h, "Devika Nair", joining=date(2027, 3, 15))
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+
+    # Cancel onboarding and pin onboarding_cancelled_at to 1 Mar 2027 (IST noon = 06:30 UTC).
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/cancel", headers=h, json={"note": "Joined another firm"}).status_code == 200
+    with SessionLocal() as db:
+        row = db.get(Employee, emp["id"])
+        row.onboarding_cancelled_at = datetime(2027, 3, 1, 6, 30, tzinfo=timezone.utc)
+        db.commit()
+        keys = [d.storage_key for d in db.scalars(select(EmployeeDocument).where(EmployeeDocument.employee_id == emp["id"])).all()]
+    assert len(keys) > 0
+    for k in keys:
+        assert storage.read(k) == PDF
+
+    # On 5 Mar 2027 (4 days after cancel): no warning and no deletion yet.
+    email_service.OUTBOX.clear()
+    with SessionLocal() as db:
+        warns, purged = onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 3, 5))
+    assert warns == [] and purged == 0
+
+    # On 6 Mar 2027 (2 days before 8 Mar deletion): HR gets one warning email.
+    with SessionLocal() as db:
+        warns, purged = onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 3, 6))
+    assert len(warns) == 1 and purged == 0
+    assert warns[0].message["To"] == "hema@example.com"
+    assert emp["employee_id"] in warns[0].message["Subject"]
+    assert "08 Mar 2027" in warns[0].message.get_body(("plain",)).get_content()
+
+    # Running again on 6 Mar or 7 Mar does not re-warn or delete early.
+    with SessionLocal() as db:
+        assert onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 3, 6)) == ([], 0)
+        assert onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 3, 7)) == ([], 0)
+
+    # On 8 Mar 2027 (7 days after 1 Mar cancel): files are gone, record & Employee ID kept, deletion in audit log.
+    with SessionLocal() as db:
+        warns, purged = onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 3, 8))
+    assert warns == [] and purged == 1
+    for k in keys:
+        try:
+            storage.read(k)
+            raise AssertionError(f"expected {k} to be deleted")
+        except FileNotFoundError:
+            pass
+
+    with SessionLocal() as db:
+        kept = db.get(Employee, emp["id"])
+        assert kept is not None
+        assert kept.full_name == "Devika Nair"
+        assert kept.employee_code == emp["employee_id"]
+        assert kept.onboarding_cancel_reason == "Joined another firm"
+        assert kept.onboarding_docs_purged_at is not None
+        actions = {a.action for a in db.scalars(select(AuditLog).where(AuditLog.entity_type == "employee", AuditLog.entity_id == emp["id"])).all()}
+        assert {"onboarding.documents.purge_warned", "onboarding.documents.purged"} <= actions
+
+    # Next new hire gets the next sequential Employee ID; the cancelled Employee ID is never reused.
+    nxt = _new_hire(client, h, "Next Candidate", joining=date(2027, 3, 20))
+    assert nxt["employee_id"] != emp["employee_id"]

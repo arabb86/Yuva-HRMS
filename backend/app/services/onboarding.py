@@ -934,6 +934,112 @@ def summary(db: Session) -> OnboardingSummary:
     )
 
 
+def _org_date_of(dt: datetime) -> date:
+    offset = timedelta(minutes=get_settings().org_utc_offset_minutes)
+    return (dt.astimezone(timezone.utc) + offset).date()
+
+
+def process_cancelled_onboarding_retention(db: Session, today: date | None = None) -> tuple[list[OutgoingEmail], int]:
+    """For cancelled onboardings: warn HR 2 days before (day 5) and delete uploaded documents 7 days after cancel.
+    The Employee record (name, Employee ID, cancel reason, audit log) is kept so the Employee ID is never reused."""
+    today = today or org_today()
+    warn_emails: list[OutgoingEmail] = []
+    purged_count = 0
+
+    candidates = db.scalars(
+        select(Employee.id).where(
+            Employee.onboarding_status == OnboardingStatus.cancelled,
+            Employee.onboarding_cancelled_at.is_not(None),
+            Employee.onboarding_docs_purged_at.is_(None),
+        )
+    ).all()
+
+    for emp_id in candidates:
+        emp = db.scalar(select(Employee).where(Employee.id == emp_id).with_for_update(skip_locked=True, of=Employee))
+        if (
+            emp is None
+            or emp.onboarding_status != OnboardingStatus.cancelled
+            or emp.onboarding_cancelled_at is None
+            or emp.onboarding_docs_purged_at is not None
+        ):
+            db.rollback()
+            continue
+
+        cancel_day = _org_date_of(emp.onboarding_cancelled_at)
+        warn_day = cancel_day + timedelta(days=5)
+        purge_day = cancel_day + timedelta(days=7)
+
+        docs = db.scalars(
+            select(EmployeeDocument).where(EmployeeDocument.employee_id == emp.id)
+        ).all()
+        active_docs = [d for d in docs if d.deleted_at is None]
+
+        if today >= purge_day:
+            keys_to_delete = [d.storage_key for d in docs if d.storage_key]
+            now = _now()
+            for d in active_docs:
+                d.deleted_at = now
+            emp.onboarding_docs_purged_at = now
+            audit.record(
+                db,
+                "onboarding.documents.purged",
+                actor_id=None,
+                entity_type="employee",
+                entity_id=emp.id,
+                details={
+                    "employee_id": emp.employee_code,
+                    "deleted_count": len(keys_to_delete),
+                    "cancelled_on": cancel_day.isoformat(),
+                },
+            )
+            db.commit()
+            for key in keys_to_delete:
+                storage.delete(key)
+            purged_count += 1
+        elif today >= warn_day and emp.onboarding_docs_warned_at is None and active_docs:
+            hr_users = notif.users_with_permission(db, "onboarding.manage", exclude_employee_id=emp.id)
+            if not hr_users:
+                db.rollback()
+                continue
+            emp.onboarding_docs_warned_at = _now()
+            for hr_user in hr_users:
+                hr_emp = hr_user.employee
+                warn_emails.append(
+                    queue_email(
+                        db,
+                        to=hr_emp.work_email or hr_emp.personal_email,
+                        template="onboarding_docs_purge_warning",
+                        context={
+                            "full_name": hr_emp.full_name,
+                            "employee_name": emp.full_name,
+                            "employee_code": emp.employee_code,
+                            "cancelled_date": cancel_day.strftime("%d %b %Y"),
+                            "purge_date": purge_day.strftime("%d %b %Y"),
+                            "reason": emp.onboarding_cancel_reason or "Not specified",
+                            "link": f"{get_settings().frontend_url}/hr/onboarding/{emp.id}",
+                        },
+                        related_user_id=hr_user.id,
+                    )
+                )
+            audit.record(
+                db,
+                "onboarding.documents.purge_warned",
+                actor_id=None,
+                entity_type="employee",
+                entity_id=emp.id,
+                details={
+                    "employee_id": emp.employee_code,
+                    "purge_on": purge_day.isoformat(),
+                    "document_count": len(active_docs),
+                },
+            )
+            db.commit()
+        else:
+            db.rollback()
+
+    return warn_emails, purged_count
+
+
 # ---------------------------------------------------------------- the single reminder
 
 def send_due_reminders(db: Session, today: date | None = None) -> list[OutgoingEmail]:

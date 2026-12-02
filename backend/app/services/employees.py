@@ -700,6 +700,8 @@ _HISTORY_NOTES = {
     "onboarding.reminder.sent": "Onboarding reminder emailed",
     "onboarding.joining_date_changed": "Onboarding joining date changed",
     "onboarding.cancelled": "Onboarding cancelled",
+    "onboarding.documents.purge_warned": "Cancelled onboarding document deletion warning emailed to HR",
+    "onboarding.documents.purged": "Cancelled onboarding documents deleted after 7 days",
     "onboarding.offer.released": "Offer letter released",
     "onboarding.offer.signed": "Signed offer letter uploaded",
     "onboarding.offer.returned": "Signed offer letter sent back",

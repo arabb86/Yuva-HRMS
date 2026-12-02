@@ -160,6 +160,8 @@ class Employee(UUIDPk, Timestamps, Base):
     offer_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     onboarding_cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     onboarding_cancel_reason: Mapped[str | None] = mapped_column(Text)
+    onboarding_docs_warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_docs_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped["User"] = relationship(back_populates="employee", uselist=False)  # noqa: F821
     department: Mapped[Department | None] = relationship(lazy="joined")

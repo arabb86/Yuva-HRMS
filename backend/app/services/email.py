@@ -175,6 +175,13 @@ ONBOARDING_EMAILS = {
          f"Joining date: {c['joining_date']}",
          "Please review their progress and confirm their employment."],
     ),
+    "onboarding_docs_purge_warning": lambda c, s: (
+        f"Documents for cancelled onboarding {c['employee_name']} ({c['employee_code']}) will be deleted on {c['purge_date']}",
+        [f"{c['employee_name']} ({c['employee_code']})’s onboarding was cancelled on {c['cancelled_date']}.",
+         f"Reason: {c['reason']}",
+         f"Their uploaded documents will be permanently deleted on {c['purge_date']} (7 days after cancellation). "
+         "The employee record, Employee ID, cancel reason and audit log will be kept."],
+    ),
 }
 
 
