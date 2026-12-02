@@ -11,6 +11,17 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ## Wed 25 Nov 2026
 
+- **Leave rules (owner decisions of 25 Nov):**
+  - Monthly credit: nothing in the month someone joins, the first credit on the 1st of the next month; a monthly credit never
+    stacks on a full yearly credit already posted for the year.
+  - Checking in on a day of approved full-day leave gives that day back (refund line, day counts as worked; attendance and
+    payroll follow). Half-day leave is not refunded automatically.
+  - After HR approves, the employee can no longer cancel; HR can, at any time, with a reason. A waiting request can still be
+    withdrawn by the employee.
+  - Wording: credits read "Monthly credit · Dec 2026" (no yearly or pro-rated text), the card says "1.5 a month", and an approved
+    leave's ledger line says "Leave booked".
+  - Fixes: HR's "Waiting for a decision" and the Requests count now include requests the manager approved; the attendance calendar
+    shows manager-approved leave as waiting.
 - **Security review** of the whole app (checklist in the go-live task): no high-severity findings; 3 medium and 4 low.
 - **Fixed from it** (all tests passed):
   - sign-in and Forgot password limited per network address, so nobody can lock everyone out or try passwords on every account

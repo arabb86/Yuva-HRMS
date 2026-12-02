@@ -293,6 +293,18 @@ def _effective_month(d: date) -> date:
     return first if d.day <= 15 else (first.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
+def _next_month(d: date) -> date:
+    return (d.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def _full_yearly_credit(db: Session, emp: Employee, lt: LeaveType, y: int, annual: Decimal) -> bool:
+    """True when a whole year's credit was already posted (the yearly method) for this leave year."""
+    posted = db.scalar(select(LeaveLedger.days).where(
+        LeaveLedger.employee_id == emp.id, LeaveLedger.leave_type_id == lt.id, LeaveLedger.kind == LedgerKind.credit,
+        LeaveLedger.period == str(y)))
+    return posted is not None and _d(posted) >= annual
+
+
 def _carry(db: Session, emp: Employee, lt: LeaveType, y: int) -> None:
     prev = y - 1
     has_prev = db.scalar(select(LeaveLedger.id).where(LeaveLedger.employee_id == emp.id, LeaveLedger.leave_type_id == lt.id,
@@ -345,8 +357,14 @@ def ensure_credits(db: Session, emp: Employee, today: date | None = None, types:
                 note = "Yearly credit" if first == ystart else f"Yearly credit, pro-rated for {months} months"
                 _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, amount, str(y), note)
         else:
+            # Monthly: nothing in the month someone joins; the first credit is on the 1st of the next month.
+            # A full yearly credit already posted for this leave year (the type was switched to monthly part-way
+            # through) is not stacked on.
+            if _full_yearly_credit(db, emp, lt, y, annual):
+                continue
             per_month = (annual / 12).quantize(Decimal("0.01"))
-            for m in _months(first, min(today, last_month)):
+            from_month = max(ystart, _next_month(emp.date_of_joining)) if emp.date_of_joining else ystart
+            for m in _months(from_month, min(today, last_month)):
                 _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, per_month, m.strftime("%Y-%m"),
                           f"Monthly credit, {m.strftime('%b %Y')}")
 
@@ -409,8 +427,22 @@ def ledger(db: Session, emp: Employee, y: int | None = None, limit: int = 200) -
     rows = db.execute(q.order_by(LeaveLedger.created_at.desc(), LeaveLedger.period.desc().nulls_last(), LeaveLedger.id)
                       .limit(limit)).all()
     names = _names(db, {r.created_by_id for r, _ in rows})
-    return [LedgerOut(id=r.id, leave_type=n, leave_year=r.leave_year, kind=r.kind, days=_d(r.days), note=r.note,
-                      by=names.get(r.created_by_id), created_at=r.created_at) for r, n in rows]
+    methods = dict(db.execute(select(LeaveType.id, LeaveType.credit_method)).all())
+    return [LedgerOut(id=r.id, leave_type=n, leave_year=r.leave_year, kind=r.kind, days=_d(r.days),
+                      note=_ledger_note(r, methods.get(r.leave_type_id)), by=names.get(r.created_by_id), created_at=r.created_at)
+            for r, n in rows]
+
+
+def _ledger_note(r: LeaveLedger, method: CreditMethod | None) -> str | None:
+    """What people see for a line. Credits read 'Monthly credit · Dec 2026': how the days were worked out (yearly,
+    pro-rated…) stays in the audit trail, not on the employee's screen."""
+    if r.kind != LedgerKind.credit:
+        return r.note
+    if r.period and re.fullmatch(r"\d{4}-\d{2}", r.period):
+        return "Monthly credit · " + date(int(r.period[:4]), int(r.period[5:]), 1).strftime("%b %Y")
+    if method == CreditMethod.monthly and r.created_at:  # a yearly-style credit on a type that is now monthly
+        return "Monthly credit · " + r.created_at.strftime("%b %Y")
+    return "Leave credit"
 
 
 def _names(db: Session, user_ids: set) -> dict:
@@ -439,13 +471,16 @@ def adjust(db: Session, actor: User, emp: Employee, data: AdjustIn, meta: Reques
 
 # ---------------------------------------------------------------- counting days
 
-def count_days(db: Session, emp: Employee, lt: LeaveType, start: date, end: date, half: HalfDay | None) -> Decimal:
+def count_days(db: Session, emp: Employee, lt: LeaveType, start: date, end: date, half: HalfDay | None,
+               skip: set | list | None = None) -> Decimal:
+    """Days a leave counts for. `skip` are dates the person came to work after all (see return_on_check_in)."""
     shift = att.shift_for(emp, att.default_shift(db))
     holidays = set(db.scalars(select(Holiday.date).where(Holiday.date.between(start, end))).all())
+    skip = set(skip or ())
     n = 0
     d = start
     while d <= end:
-        if lt.count_non_working_days or (d not in holidays and att.rules_on(shift, d) is not None):
+        if d not in skip and (lt.count_non_working_days or (d not in holidays and att.rules_on(shift, d) is not None)):
             n += 1
         d += timedelta(days=1)
     days = Decimal(n)
@@ -620,16 +655,18 @@ def can_review(db: Session, viewer: User, r: LeaveRequest) -> bool:
 
 
 def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
-    """(can cancel, only the remaining days)."""
+    """(can cancel, only the remaining days).
+
+    The employee can withdraw a request that is still waiting. Once HR has approved it, only HR can cancel it, at
+    any time (the person simply checking in on a leave day gives the day back by itself, see return_on_check_in).
+    A leave that is under way is cancelled from a chosen date; one that is over or hasn't started is cancelled whole.
+    """
     today = att.org_today()
     if r.status in (LeaveStatus.pending, LeaveStatus.manager_approved):
         return rel == "self", False
-    if r.status != LeaveStatus.approved or r.end_date < today:
+    if r.status != LeaveStatus.approved or rel == "self":
         return False, False
-    started = r.start_date <= today
-    if rel == "self":
-        return not started, False
-    return rel in ("hr", "approver"), started
+    return rel in ("hr", "approver"), r.start_date <= today <= r.end_date
 
 
 def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = None) -> LeaveRequestOut:
@@ -749,8 +786,9 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
            meta: RequestMeta) -> list[OutgoingEmail]:
     can, remaining = _cancel_rule(viewer, r, rel)
     if not can:
-        if rel == "self" and r.status == LeaveStatus.approved and r.start_date <= att.org_today():
-            raise forbidden("leave_started", "This leave has started. Ask HR to cancel the remaining days.")
+        if rel == "self" and r.status == LeaveStatus.approved:
+            raise forbidden("leave_approved", "HR has approved this leave. If you come to work that day, the leave is given "
+                            "back automatically; otherwise ask HR to cancel it.")
         raise conflict("cannot_cancel", "This leave can’t be cancelled.")
     if rel != "self" and not note:
         raise bad_request("note_required", "Say why you’re cancelling it.", {"note": "Add a short reason."})
@@ -764,7 +802,7 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
         if cut is not None and cut > r.end_date:
             raise bad_request("invalid_date", "That’s after the leave ends.", {"from_date": "After the leave ends."})
         if cut is not None and cut > r.start_date:
-            new_days = count_days(db, r.employee, lt, r.start_date, cut - timedelta(days=1), None)
+            new_days = count_days(db, r.employee, lt, r.start_date, cut - timedelta(days=1), None, skip=r.worked_dates)
             refund = _d(r.days) - new_days
             r.original_end_date = r.original_end_date or r.end_date
             r.end_date = cut - timedelta(days=1)
@@ -791,6 +829,39 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
                             partial="the remaining days of " if partial else ""))
     db.commit()
     return emails
+
+
+def return_on_check_in(db: Session, user: User) -> None:
+    """Coming to work on a day of approved full-day leave gives that day back.
+
+    The day counts as worked, the days deducted for it return to the balance (a refund line), and attendance and
+    payroll stop treating it as leave. A leave that only covered that one day ends up cancelled. Half-day leave is not
+    touched: the person is meant to work the other half. Called from check-in, in the same transaction.
+    """
+    emp = user.employee
+    today = att.org_today()
+    reqs = db.scalars(select(LeaveRequest).where(
+        LeaveRequest.employee_id == emp.id, LeaveRequest.status == LeaveStatus.approved, LeaveRequest.half_day.is_(None),
+        LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)).unique().all()
+    for r in reqs:
+        if today in (r.worked_dates or []):
+            continue
+        lt = r.leave_type
+        _lock(db, emp.id, lt.id)
+        day = count_days(db, emp, lt, today, today, None)  # 0 when today is a weekly off or holiday for this type
+        if day == 0:
+            continue
+        db.add(LeaveLedger(employee_id=emp.id, leave_type_id=lt.id, leave_year=r.leave_year, kind=LedgerKind.refund, days=day,
+                           leave_request_id=r.id, note=f"Came to work, {today.strftime('%a %d %b')}", created_by_id=user.id))
+        r.worked_dates = [*(r.worked_dates or []), today]
+        r.days = _d(r.days) - day
+        if r.days <= 0:
+            r.status = LeaveStatus.cancelled
+            r.cancelled_by_id = user.id
+            r.cancelled_at = _now()
+            r.cancel_note = "Came to work on the leave day"
+        audit.record(db, "leave.returned_on_check_in", actor_id=user.id, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "leave_type": lt.name, "date": today.isoformat(), "days": str(day)})
 
 
 # ---------------------------------------------------------------- lists
@@ -876,8 +947,9 @@ def report_csv(rows: list[ReportRow]) -> str:
 
 def summary(db: Session, viewer: User) -> LeaveSummary:
     today = att.org_today()
+    # The same two statuses the Waiting list shows, so the number and the list always agree.
     pending = len(queue(db, viewer, "pending", None)) if MANAGE not in viewer.permission_codes else db.scalar(
-        select(func.count(LeaveRequest.id)).where(LeaveRequest.status == LeaveStatus.pending,
+        select(func.count(LeaveRequest.id)).where(LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.manager_approved)),
                                                   LeaveRequest.employee_id != viewer.employee_id)) or 0
     away = db.scalar(select(func.count(func.distinct(LeaveRequest.employee_id))).where(
         LeaveRequest.status == LeaveStatus.approved, LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)) or 0

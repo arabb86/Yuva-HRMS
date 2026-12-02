@@ -286,11 +286,18 @@ def test_cancelling_and_refunds(client):
     assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["status"] == "cancelled"
     assert bal()["available"] == "12.00"
 
-    # Approved and not started: the employee cancels, the days come back.
+    # Approved and not started: the employee can no longer cancel; HR can, with a reason, and the days come back.
     r = _apply(client, s["emp"], cl["id"], _weekday(TODAY + timedelta(days=10), 2)).json()
     client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["hr2"], json={})
     assert bal()["balance"] == "11.00"
-    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["status"] == "cancelled"
+    mine = next(x for x in client.get("/api/v1/me/leave/requests", headers=s["emp"]).json() if x["id"] == r["id"])
+    assert mine["can_cancel"] is False
+    denied = client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={})
+    assert denied.status_code == 403 and denied.json()["code"] == "leave_approved"
+    assert bal()["balance"] == "11.00"
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["hr2"], json={}).json()["code"] == "note_required"
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["hr2"],
+                       json={"note": "Plans changed"}).json()["status"] == "cancelled"
     assert bal()["balance"] == "12.00"
 
     # Started: only HR, and only the remaining days.
@@ -299,7 +306,7 @@ def test_cancelling_and_refunds(client):
     r = _apply(client, s["emp"], cl["id"], start, end).json()
     client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["hr2"], json={})
     used = Decimal(bal()["used"])
-    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["code"] == "leave_started"
+    assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["emp"], json={}).json()["code"] == "leave_approved"
     assert client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["hr2"], json={}).json()["code"] == "note_required"
     email_service.OUTBOX.clear()
     out = client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["hr2"],
@@ -378,3 +385,161 @@ def _default_shift():
 def _outbox():
     email_service.OUTBOX.clear()
     yield
+
+
+# ---------------------------------------------------------------- 25 Nov 2026 rules
+
+def test_monthly_credit_starts_the_month_after_joining(client):
+    s = _setup(client, year_from_month=False)  # January to December
+    sick = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="monthly", annual_days=18)
+    with SessionLocal() as db:
+        lt = db.get(LeaveType, sick["id"])
+        emp = db.get(Employee, s["ids"]["solo"])
+        emp.date_of_joining = date(2025, 11, 10)  # even before the 15th: nothing for November
+        db.flush()
+        svc.ensure_credits(db, emp, date(2025, 11, 30))
+        db.commit()
+        assert svc.balance_for(db, emp, lt, 2025).balance == Decimal("0.00")
+        for _ in range(2):  # 1 December: 1.5, and only once
+            svc.ensure_credits(db, emp, date(2025, 12, 1))
+        db.commit()
+        assert svc.balance_for(db, emp, lt, 2025).balance == Decimal("1.50")
+        # Someone who joined on the last day of a month starts the month after, too.
+        emp.date_of_joining = date(2025, 10, 31)
+        db.flush()
+        assert svc._next_month(emp.date_of_joining) == date(2025, 11, 1)
+
+
+def test_switching_to_monthly_does_not_stack_on_a_full_yearly_credit(client):
+    s = _setup(client, year_from_month=False)
+    t = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="yearly", annual_days=18)
+    with SessionLocal() as db:
+        lt = db.get(LeaveType, t["id"])
+        emp = db.get(Employee, s["ids"]["emp"])
+        svc.ensure_credits(db, emp, date(2025, 3, 5))
+        db.commit()
+        assert svc.balance_for(db, emp, lt, 2025).balance == Decimal("18.00")
+        lt.credit_method = svc.CreditMethod.monthly
+        db.flush()
+        svc.ensure_credits(db, emp, date(2025, 11, 10))
+        db.commit()
+        assert svc.balance_for(db, emp, lt, 2025).balance == Decimal("18.00")
+
+
+def test_ledger_shows_monthly_credit_without_yearly_or_prorated_wording(client):
+    s = _setup(client, year_from_month=False)
+    sick = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="yearly", annual_days=18)
+    with SessionLocal() as db:
+        lt = db.get(LeaveType, sick["id"])
+        emp = db.get(Employee, s["ids"]["solo"])
+        emp.date_of_joining = date(2025, 11, 23)
+        db.flush()
+        svc.ensure_credits(db, emp, date(2025, 11, 23))  # yearly, pro-rated: the old wording in the stored note
+        db.commit()
+        stored = db.query(svc.LeaveLedger).filter_by(employee_id=emp.id, kind=svc.LedgerKind.credit, leave_year=2025).one()
+        assert "pro-rated" in stored.note  # the stored note keeps the detail; people don't see it
+        lt.credit_method = svc.CreditMethod.monthly
+        db.commit()
+        credit = next(x for x in svc.ledger(db, emp, 2025) if x.kind == svc.LedgerKind.credit)
+        assert credit.note == "Monthly credit · " + stored.created_at.strftime("%b %Y")
+        # An ordinary monthly credit reads the same way.
+        svc.ensure_credits(db, db.get(Employee, s["ids"]["emp"]), date(2025, 3, 2))
+        db.commit()
+        notes = [x.note for x in svc.ledger(db, db.get(Employee, s["ids"]["emp"]), 2025) if x.kind == svc.LedgerKind.credit]
+        assert "Monthly credit · Mar 2025" in notes
+    assert not any(w in n.lower() for n in notes + [credit.note] for w in ("yearly", "pro-rated"))
+
+
+def test_hr_counter_includes_requests_the_manager_has_approved(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"], backdate_days=10)
+    r = _apply(client, s["emp"], cl["id"], _weekday(TODAY + timedelta(days=5), 1)).json()
+    with SessionLocal() as db:
+        db.get(svc.LeaveRequest, r["id"]).status = svc.LeaveStatus.manager_approved
+        db.commit()
+    listed = client.get("/api/v1/leave/requests?status=pending", headers=s["hr"]).json()
+    assert len(listed) == 1
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 1
+
+
+def test_hr_can_cancel_an_approved_leave_after_it_ended(client):
+    s = _setup(client)
+    cl = _type(client, s["hr"], backdate_days=10)
+    d = TODAY - timedelta(days=5)
+    while att.rules_on(_default_shift(), d) is None:
+        d -= timedelta(days=1)
+    r = _apply(client, s["emp"], cl["id"], d).json()
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["hr2"], json={})
+    bal = lambda: next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"])  # noqa: E731
+    assert bal()["balance"] == "11.00"
+    out = client.post(f"/api/v1/leave/requests/{r['id']}/cancel", headers=s["hr2"], json={"note": "Was at work"}).json()
+    assert out["status"] == "cancelled" and bal()["balance"] == "12.00"
+
+
+def _on_a_weekday(monkeypatch):
+    """Pretend today is the latest working day, so the check-in tests don't depend on the day they run."""
+    d = TODAY
+    while att.rules_on(_default_shift(), d) is None:
+        d -= timedelta(days=1)
+    monkeypatch.setattr(att, "org_today", lambda: d)
+    return d
+
+
+def test_checking_in_on_a_leave_day_gives_the_day_back(client, monkeypatch):
+    from tests.test_attendance import OFFICE, at  # noqa: F401  (the fixture comes from test_attendance)
+    s = _setup(client)
+    day = _on_a_weekday(monkeypatch)
+    cl = _type(client, s["hr"], backdate_days=10)
+    r = _apply(client, s["emp"], cl["id"], day).json()
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["hr2"], json={})
+    bal = lambda: next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"])  # noqa: E731
+    assert bal()["balance"] == "11.00"
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    with TestClient(app, base_url="http://testserver", client=(OFFICE, 50000)) as office:
+        assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 200
+        assert bal()["balance"] == "12.00"
+        mine = next(x for x in client.get("/api/v1/me/leave/requests", headers=s["emp"]).json() if x["id"] == r["id"])
+        assert mine["status"] == "cancelled" and mine["days"] == "0.00"
+        ledger = client.get("/api/v1/me/leave/ledger", headers=s["emp"]).json()
+        assert any(x["kind"] == "refund" and x["days"] == "1.00" for x in ledger)
+        # The day is no longer shown as leave, and checking in twice can't refund twice.
+        assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).json()["code"] == "already_checked_in"
+        assert bal()["balance"] == "12.00"
+
+
+def test_check_in_gives_back_one_day_of_a_longer_leave_and_attendance_follows(client, monkeypatch):
+    from tests.test_attendance import OFFICE
+    s = _setup(client)
+    day = _on_a_weekday(monkeypatch)
+    cl = _type(client, s["hr"], backdate_days=10)
+    r = _apply(client, s["emp"], cl["id"], day, day + timedelta(days=2)).json()  # a few days from today
+    days = Decimal(r["days"])
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["hr2"], json={})
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    with TestClient(app, base_url="http://testserver", client=(OFFICE, 50000)) as office:
+        assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 200
+    after = next(x for x in client.get("/api/v1/me/leave/requests", headers=s["emp"]).json() if x["id"] == r["id"])
+    assert after["status"] == "approved" and Decimal(after["days"]) == days - 1
+    month = client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={day.strftime('%Y-%m')}", headers=s["hr"]).json()
+    assert next(x for x in month["days"] if x["date"] == day.isoformat())["leave"] is None
+
+
+def test_half_day_leave_is_not_refunded_by_checking_in(client, monkeypatch):
+    from tests.test_attendance import OFFICE
+    s = _setup(client)
+    day = _on_a_weekday(monkeypatch)
+    cl = _type(client, s["hr"], backdate_days=10)
+    r = _apply(client, s["emp"], cl["id"], day, half="first").json()
+    client.post(f"/api/v1/leave/requests/{r['id']}/approve", headers=s["hr2"], json={})
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    with TestClient(app, base_url="http://testserver", client=(OFFICE, 50000)) as office:
+        assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 200
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"])
+    assert bal["balance"] == "11.50"

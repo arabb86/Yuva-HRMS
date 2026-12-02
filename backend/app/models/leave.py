@@ -156,6 +156,8 @@ class LeaveRequest(UUIDPk, Timestamps, Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_note: Mapped[str | None] = mapped_column(String(500))
     original_end_date: Mapped[date | None] = mapped_column(Date)  # set when the remaining days of a leave were cancelled
+    # Days of this leave the person came to work after all (checked in); each was given back with a refund line.
+    worked_dates: Mapped[list[date]] = mapped_column(ARRAY(Date), nullable=False, server_default=text("'{}'"))
 
     # Optional supporting document (e.g. a medical certificate). The bytes live in file storage.
     document_key: Mapped[str | None] = mapped_column(String(300))
