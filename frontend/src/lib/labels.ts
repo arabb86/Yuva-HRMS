@@ -47,6 +47,7 @@ export const ONBOARDING_STATUS: Record<OnboardingStatus, { label: string; tone: 
   offer_signed: { label: 'Signed offer to approve', tone: 'attention' },
   returned: { label: 'Sent back', tone: 'bad' },
   active: { label: 'Complete', tone: 'good' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
 }
 
 export const EXIT_TYPES: Record<import('@/api/types').ExitType, string> = {

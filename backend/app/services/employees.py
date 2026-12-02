@@ -466,7 +466,38 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         if sh is None or not sh.is_active:
             raise bad_request("invalid_shift", "Choose an active shift.", {"shift_id": "Choose an active shift."})
     _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
-    return _save(db, emp, values, actor, meta, self_service=False)
+    joining_changed_in_onboarding = (
+        "date_of_joining" in values
+        and values["date_of_joining"] != emp.date_of_joining
+        and emp.onboarding_status not in (OnboardingStatus.active, OnboardingStatus.cancelled)
+    )
+    old_joining = emp.date_of_joining
+    changes = _apply(db, emp, values)
+    if joining_changed_in_onboarding:
+        from app.services.onboarding import void_offer_if_any
+
+        voided = void_offer_if_any(emp)
+        audit.record(
+            db,
+            "onboarding.joining_date_changed",
+            actor_id=actor.id,
+            meta=meta,
+            entity_type="employee",
+            entity_id=emp.id,
+            details={
+                "employee_id": emp.employee_code,
+                "before": old_joining.isoformat() if old_joining else None,
+                "after": emp.date_of_joining.isoformat() if emp.date_of_joining else None,
+                "offer_voided": voided,
+            },
+        )
+    if changes:
+        audit.record(db, "employee.updated", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "self_service": False,
+                              "changes": [c.model_dump() for c in changes]})
+    db.commit()
+    db.refresh(emp)
+    return emp
 
 
 def update_self(db: Session, emp: Employee, data: SelfUpdateIn, actor: User, meta: RequestMeta) -> Employee:
@@ -626,6 +657,11 @@ _HISTORY_NOTES = {
     "onboarding.completed": "Onboarding verified and completed",
     "onboarding.flagged": "Asked to complete onboarding",
     "onboarding.reminder.sent": "Onboarding reminder emailed",
+    "onboarding.joining_date_changed": "Onboarding joining date changed",
+    "onboarding.cancelled": "Onboarding cancelled",
+    "onboarding.offer.released": "Offer letter released",
+    "onboarding.offer.signed": "Signed offer letter uploaded",
+    "onboarding.offer.returned": "Signed offer letter sent back",
     "onboarding.document.verified": "Document verified",
     "onboarding.document.rejected": "Document rejected",
     "employee.document.uploaded": "Document uploaded",

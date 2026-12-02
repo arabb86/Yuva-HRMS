@@ -38,6 +38,7 @@ class OnboardingStatus(str, enum.Enum):
     offer_signed = "offer_signed"  # the new hire uploaded the signed offer letter; HR approves it to finish
     returned = "returned"
     active = "active"
+    cancelled = "cancelled"  # candidate did not join; temporary account closed (2 Dec 2026)
 
 
 class EmploymentStatus(str, enum.Enum):
@@ -151,6 +152,8 @@ class Employee(UUIDPk, Timestamps, Base):
         UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL", name="fk_employees_signed_offer"))
     offer_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     offer_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_cancel_reason: Mapped[str | None] = mapped_column(Text)
 
     user: Mapped["User"] = relationship(back_populates="employee", uselist=False)  # noqa: F821
     department: Mapped[Department | None] = relationship(lazy="joined")

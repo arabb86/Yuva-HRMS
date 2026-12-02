@@ -113,6 +113,13 @@ class OptionalNoteIn(BaseModel):
     clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
 
 
+class JoiningDateIn(BaseModel):
+    date_of_joining: date
+    note: str | None = Field(default=None, max_length=500)
+
+    clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
+
+
 class DocumentReviewIn(BaseModel):
     status: Literal["verified", "rejected"]
     note: str | None = Field(default=None, max_length=500)
@@ -165,6 +172,8 @@ class OnboardingView(BaseModel):
     submitted_at: datetime | None
     completed_at: datetime | None
     flagged_at: datetime | None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
     reminder_sent_at: datetime | None
     reminder_due_on: date | None
     checklist: list[ChecklistItem]
@@ -204,3 +213,4 @@ class OnboardingSummary(BaseModel):
     offer_signed: int
     returned: int
     overdue: int
+    cancelled: int = 0

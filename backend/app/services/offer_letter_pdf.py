@@ -55,6 +55,7 @@ def render(
     *,
     name: str,
     released_on: date,
+    joining_date: date | None = None,
     director_name: str | None = None,
     director_designation: str | None = None,
     signature_bytes: bytes | None = None,
@@ -80,6 +81,7 @@ def render(
                      ("LINEBELOW", (0, 0), (-1, 0), 1.5, BRAND), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]),
         Spacer(1, 14),
         Paragraph(f"Date: {released_on.strftime('%-d %B %Y')}", body),
+        *([Paragraph(f"Joining date: {joining_date.strftime('%-d %B %Y')}", body)] if joining_date else []),
         Spacer(1, 4),
         Paragraph("Offer of employment", title),
     ]

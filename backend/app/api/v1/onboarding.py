@@ -15,6 +15,7 @@ from app.schemas.onboarding import (
     DocumentTypeIn,
     DocumentTypeOut,
     DocumentTypePatch,
+    JoiningDateIn,
     NoteIn,
     OfferSignatoryOut,
     OnboardingListItem,
@@ -123,7 +124,8 @@ async def upload_my_signed_offer(request: Request, file: UploadFile = File(...),
 @router.get("/onboarding", response_model=list[OnboardingListItem])
 def onboarding_list(
     status_filter: str | None = Query(
-        default=None, alias="status", pattern="^(invited|in_progress|submitted|offer_released|offer_signed|returned|overdue)$"),
+        default=None, alias="status",
+        pattern="^(invited|in_progress|submitted|offer_released|offer_signed|returned|overdue|cancelled)$"),
     q: str | None = Query(default=None, max_length=100),
     _: User = Depends(require("onboarding.manage")),
     db: Session = Depends(get_db),
@@ -285,4 +287,20 @@ def resend_onboarding_invite(employee_id: uuid.UUID, request: Request, backgroun
                              actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
     emp, rel = _hr_target(db, actor, employee_id)
     background.add_task(deliver, svc.resend_invite(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/change-joining-date", response_model=OnboardingView)
+def change_joining_date(employee_id: uuid.UUID, body: JoiningDateIn, request: Request,
+                        actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    svc.change_joining_date(db, emp, body.date_of_joining, body.note, actor, RequestMeta.from_request(request))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/cancel", response_model=OnboardingView)
+def cancel_onboarding(employee_id: uuid.UUID, body: NoteIn, request: Request,
+                      actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    svc.cancel_onboarding(db, emp, body.note, actor, RequestMeta.from_request(request))
     return svc.view(db, emp, actor, rel)

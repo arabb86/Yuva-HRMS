@@ -404,3 +404,79 @@ def test_director_signature_printed_on_offer_letter_pdf(client):
     text2 = _pdf_streams_text(pdf2)
     assert "Dr. Vikram Reddy" in text2 and "Managing Director" in text2
     assert len(re.findall(rb"/Subtype\s*/Image", pdf2)) >= 2
+
+
+def test_change_joining_date_voids_offer_and_cancel_closes_account(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    today = onboarding_service.org_today()
+
+    # Non-HR cannot change joining date or cancel onboarding.
+    emp_code, _, _ = make_user(["employee"], "Plain Staff", "plain@example.com")
+    sh = auth(login(client, emp_code)["access_token"])
+
+    emp = _new_hire(client, h, "Meera Kulkarni", joining=today + timedelta(days=5))
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
+                       files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
+
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/change-joining-date", headers=sh,
+                       json={"date_of_joining": (today + timedelta(days=12)).isoformat()}).status_code == 403
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/cancel", headers=sh,
+                       json={"note": "Not authorized"}).status_code == 403
+
+    # HR changes the joining date -> voids the old offer and signed copy; old signed copy can't be approved.
+    new_joining = (today + timedelta(days=15)).isoformat()
+    changed = client.post(
+        f"/api/v1/onboarding/{emp['id']}/change-joining-date",
+        headers=h,
+        json={"date_of_joining": new_joining, "note": "Notice period extended"},
+    )
+    assert changed.status_code == 200, changed.text
+    v = changed.json()
+    assert v["employee"]["date_of_joining"] == new_joining
+    assert v["status"] == "submitted"
+    assert v["offer"] is None
+    assert v["can_activate"] is False
+    assert v["can_release_offer"] is True
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
+
+    # HR can issue a new offer letter with the new joining date for the candidate to sign again.
+    rel2 = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    assert rel2.status_code == 200 and rel2.json()["status"] == "offer_released"
+    assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
+                       files={"file": ("signed_new.pdf", PDF, "application/pdf")}).status_code == 201
+
+    # Cancel onboarding requires a reason, closes the temporary account, and blocks sign-in and existing tokens.
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/cancel", headers=h, json={"note": "x"}).status_code == 422
+    cancelled = client.post(
+        f"/api/v1/onboarding/{emp['id']}/cancel",
+        headers=h,
+        json={"note": "Candidate declined offer to pursue higher studies"},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["cancel_reason"] == "Candidate declined offer to pursue higher studies"
+
+    # Existing session token no longer works, and login with password fails.
+    assert client.get("/api/v1/onboarding/me", headers=eh).status_code == 401
+    bad_login = client.post("/api/v1/auth/login", json={"employee_id": emp["employee_id"], "password": NEW_PW})
+    assert bad_login.status_code == 401
+
+    # Cancelled onboarding shows under status=cancelled and summary, not in active employee directory.
+    assert client.get("/api/v1/onboarding/summary", headers=h).json()["cancelled"] == 1
+    assert [i["id"] for i in client.get("/api/v1/onboarding", headers=h, params={"status": "cancelled"}).json()] == [emp["id"]]
+    assert emp["id"] not in [e["id"] for e in client.get("/api/v1/employees", headers=h).json()["items"]]
+
+    # Both actions are recorded in the audit log.
+    with SessionLocal() as db:
+        actions = {
+            a.action
+            for a in db.scalars(select(AuditLog).where(AuditLog.entity_type == "employee", AuditLog.entity_id == emp["id"])).all()
+        }
+    assert "onboarding.joining_date_changed" in actions
+    assert "onboarding.cancelled" in actions

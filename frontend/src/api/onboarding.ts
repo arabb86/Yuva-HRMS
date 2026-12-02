@@ -30,7 +30,7 @@ export const returnSignedOffer = (id: string, note: string) =>
   api<OnboardingView>(`/onboarding/${id}/return-signed-offer`, { method: 'POST', body: { note } })
 
 /* HR */
-export type OnboardingFilter = '' | 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'overdue'
+export type OnboardingFilter = '' | 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'overdue' | 'cancelled'
 export const list = (status: OnboardingFilter, q?: string) => api<OnboardingListItem[]>('/onboarding', { query: { status, q } })
 export const summary = () => api<OnboardingSummary>('/onboarding/summary')
 export const get = (id: string) => api<OnboardingView>(`/onboarding/${id}`)
@@ -42,6 +42,10 @@ export const setRoles = (id: string, roles: string[]) => api<OnboardingView>(`/o
 export const activate = (id: string) => api<OnboardingView>(`/onboarding/${id}/activate`, { method: 'POST' })
 export const flag = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/flag`, { method: 'POST', body: { note: note || null } })
 export const resendInvite = (id: string) => api<OnboardingView>(`/onboarding/${id}/resend-invite`, { method: 'POST' })
+export const changeJoiningDate = (id: string, date_of_joining: string, note?: string) =>
+  api<OnboardingView>(`/onboarding/${id}/change-joining-date`, { method: 'POST', body: { date_of_joining, note: note || null } })
+export const cancelOnboarding = (id: string, note: string) =>
+  api<OnboardingView>(`/onboarding/${id}/cancel`, { method: 'POST', body: { note } })
 
 /* Settings */
 export const getSettings = () => api<{ reminder_offset_days: number }>('/onboarding/settings')

@@ -86,8 +86,8 @@ def set_roles_in_onboarding(db: Session, emp: Employee, codes: list[str], actor:
     target = emp.user
     if target is None:
         raise not_found("This person has no login.")
-    if emp.onboarding_status == OnboardingStatus.active:
-        raise conflict("onboarding_complete", "This person's onboarding is complete. Only the System Admin can change their roles now.")
+    if emp.onboarding_status in (OnboardingStatus.active, OnboardingStatus.cancelled):
+        raise conflict("onboarding_complete", "This person's onboarding is closed. Only the System Admin can change their roles now.")
     _ensure_not_self(actor, target, "change roles on")
     roles = resolve_hr_roles(db, codes)
     before = target.role_codes

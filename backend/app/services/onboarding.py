@@ -53,6 +53,7 @@ from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
+from app.services.auth import revoke_all_refresh_tokens
 from app.services.email import OutgoingEmail, queue_email
 
 EDITABLE = {OnboardingStatus.in_progress, OnboardingStatus.returned}
@@ -205,7 +206,10 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
     # to update their details don't.
     new_hire = is_new_hire(emp)
     st = emp.onboarding_status
-    if not new_hire:
+    if st == OnboardingStatus.cancelled:
+        release_blockers = ["This onboarding has been cancelled."]
+        activate_blockers = ["This onboarding has been cancelled."]
+    elif not new_hire:
         release_blockers = ["Only new hires get an offer letter."]
         activate_blockers = review_blockers
     else:
@@ -226,13 +230,15 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
     roles = [RoleChoice(code=r.code, name=r.name, description=r.description) for r in sorted(emp.user.roles, key=lambda r: r.name)] if hr_view else []
     return OnboardingView(
         roles=roles,
-        can_change_roles=hr_view and emp.onboarding_status != OnboardingStatus.active,
+        can_change_roles=hr_view and emp.onboarding_status not in (OnboardingStatus.active, OnboardingStatus.cancelled),
         status=emp.onboarding_status.value,
         editable=editable,
         note=emp.onboarding_note,
         submitted_at=emp.onboarding_submitted_at,
         completed_at=emp.onboarding_completed_at,
         flagged_at=emp.onboarding_flagged_at,
+        cancelled_at=emp.onboarding_cancelled_at,
+        cancel_reason=emp.onboarding_cancel_reason,
         reminder_sent_at=emp.onboarding_reminder_sent_at,
         reminder_due_on=_reminder_due_on(emp, offset) if emp.onboarding_status in UNFINISHED else None,
         checklist=items,
@@ -495,6 +501,7 @@ def preview_offer(db: Session, emp: Employee) -> tuple[bytes, str]:
     pdf = offer_letter_pdf.render(
         name=emp.full_name,
         released_on=org_today(),
+        joining_date=emp.date_of_joining,
         director_name=(sig.get("director_name") or "").strip() or None,
         director_designation=(sig.get("director_designation") or "").strip() or None,
         signature_bytes=sig_bytes,
@@ -656,9 +663,110 @@ def flag(db: Session, emp: Employee, note: str | None, actor: User, meta: Reques
 
 
 def resend_invite(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    if emp.onboarding_status == OnboardingStatus.cancelled:
+        raise conflict("onboarding_cancelled", "This onboarding has been cancelled.")
     if emp.user is None:
         raise not_found("This person has no sign-in.")
     return user_service.resend_invite(db, emp.user, actor, meta)
+
+
+def void_offer_if_any(emp: Employee) -> bool:
+    """Clears an existing offer letter and any signed copy so HR can issue a fresh offer letter."""
+    had = (
+        emp.offer_letter_id is not None
+        or emp.signed_offer_id is not None
+        or emp.onboarding_status in (OnboardingStatus.offer_released, OnboardingStatus.offer_signed)
+    )
+    emp.offer_letter_id = None
+    emp.signed_offer_id = None
+    emp.offer_released_at = None
+    emp.offer_signed_at = None
+    if emp.onboarding_status in (OnboardingStatus.offer_released, OnboardingStatus.offer_signed):
+        emp.onboarding_status = OnboardingStatus.submitted
+    return had
+
+
+def change_joining_date(
+    db: Session,
+    emp: Employee,
+    new_date: date,
+    note: str | None,
+    actor: User,
+    meta: RequestMeta,
+) -> None:
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t change your own onboarding.")
+    if emp.onboarding_status in (OnboardingStatus.active, OnboardingStatus.cancelled):
+        raise conflict("onboarding_closed", "The joining date can only be changed on an onboarding that isn’t yet active.")
+    if new_date < org_today():
+        raise bad_request("past_date", "Choose today or a future joining date.",
+                          {"date_of_joining": "Choose today or a later date."})
+    if new_date == emp.date_of_joining:
+        raise bad_request("same_date", "Choose a new joining date.",
+                          {"date_of_joining": "That is already their joining date."})
+    old_date = emp.date_of_joining
+    emp.date_of_joining = new_date
+    voided = void_offer_if_any(emp)
+    if voided:
+        notif.notify(
+            db,
+            notif.active_user_id(emp),
+            "onboarding_joining_date_changed",
+            "onboarding",
+            f"Your joining date is now {new_date.strftime('%d %b %Y')}. HR will send a revised offer letter.",
+            link="/onboarding",
+            entity=("employee", emp.id),
+            actor_id=actor.id,
+        )
+    audit.record(
+        db,
+        "onboarding.joining_date_changed",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="employee",
+        entity_id=emp.id,
+        details={
+            "employee_id": emp.employee_code,
+            "before": old_date.isoformat() if old_date else None,
+            "after": new_date.isoformat(),
+            "offer_voided": voided,
+            "changes": [{"field": "Joining date", "before": old_date.isoformat() if old_date else None, "after": new_date.isoformat()}],
+            **({"note": note} if note else {}),
+        },
+    )
+    db.commit()
+
+
+def cancel_onboarding(db: Session, emp: Employee, reason: str, actor: User, meta: RequestMeta) -> None:
+    if actor.employee_id == emp.id:
+        raise forbidden("self_change_not_allowed", "You can’t cancel your own onboarding.")
+    if emp.onboarding_status == OnboardingStatus.active:
+        raise conflict("already_active", "This person is already active. Start an exit instead.")
+    if emp.onboarding_status == OnboardingStatus.cancelled:
+        raise conflict("already_cancelled", "This onboarding has already been cancelled.")
+    emp.offer_letter_id = None
+    emp.signed_offer_id = None
+    emp.offer_released_at = None
+    emp.offer_signed_at = None
+    emp.onboarding_status = OnboardingStatus.cancelled
+    emp.employment_status = EmploymentStatus.exited
+    emp.date_of_exit = None
+    emp.onboarding_cancelled_at = _now()
+    emp.onboarding_cancel_reason = reason
+    if emp.user is not None:
+        emp.user.is_active = False
+        emp.user.token_version += 1
+        revoke_all_refresh_tokens(db, emp.user.id)
+    audit.record(
+        db,
+        "onboarding.cancelled",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="employee",
+        entity_id=emp.id,
+        details={"employee_id": emp.employee_code, "reason": reason, "note": reason},
+    )
+    db.commit()
 
 
 # ---------------------------------------------------------------- lists
@@ -668,12 +776,17 @@ def _is_overdue(emp: Employee, today: date) -> bool:
 
 
 def list_onboarding(db: Session, *, status: str | None, q: str | None) -> list[OnboardingListItem]:
-    stmt = select(Employee).where(Employee.employment_status == EmploymentStatus.active,
-                                  Employee.onboarding_status != OnboardingStatus.active)
-    if status == "overdue":
-        stmt = stmt.where(Employee.onboarding_status.in_(UNFINISHED), Employee.date_of_joining < org_today())
-    elif status:
-        stmt = stmt.where(Employee.onboarding_status == OnboardingStatus(status))
+    if status == "cancelled":
+        stmt = select(Employee).where(Employee.onboarding_status == OnboardingStatus.cancelled)
+    else:
+        stmt = select(Employee).where(
+            Employee.employment_status == EmploymentStatus.active,
+            Employee.onboarding_status.not_in((OnboardingStatus.active, OnboardingStatus.cancelled)),
+        )
+        if status == "overdue":
+            stmt = stmt.where(Employee.onboarding_status.in_(UNFINISHED), Employee.date_of_joining < org_today())
+        elif status:
+            stmt = stmt.where(Employee.onboarding_status == OnboardingStatus(status))
     if q:
         like = f"%{q.strip().lower()}%"
         stmt = stmt.where(or_(func.lower(Employee.full_name).like(like), func.lower(Employee.employee_code).like(like)))
@@ -699,6 +812,7 @@ def list_onboarding(db: Session, *, status: str | None, q: str | None) -> list[O
 def summary(db: Session) -> OnboardingSummary:
     base = select(func.count(Employee.id)).where(Employee.employment_status == EmploymentStatus.active)
     count = lambda *w: db.scalar(base.where(*w)) or 0  # noqa: E731
+    cancelled_count = db.scalar(select(func.count(Employee.id)).where(Employee.onboarding_status == OnboardingStatus.cancelled)) or 0
     return OnboardingSummary(
         invited=count(Employee.onboarding_status == OnboardingStatus.invited),
         in_progress=count(Employee.onboarding_status == OnboardingStatus.in_progress),
@@ -707,6 +821,7 @@ def summary(db: Session) -> OnboardingSummary:
         offer_signed=count(Employee.onboarding_status == OnboardingStatus.offer_signed),
         returned=count(Employee.onboarding_status == OnboardingStatus.returned),
         overdue=count(Employee.onboarding_status.in_(UNFINISHED), Employee.date_of_joining < org_today()),
+        cancelled=cancelled_count,
     )
 
 

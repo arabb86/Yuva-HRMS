@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
+  ArrowLeft, Ban, BellRing, CalendarClock, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
   Send, ShieldCheck, Upload, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -80,6 +80,7 @@ export function OnboardingListPage() {
                 { value: 'invited', label: 'Invited', count: s?.invited },
                 { value: 'returned', label: 'Sent back', count: s?.returned },
                 { value: 'overdue', label: 'Past joining date', count: s?.overdue },
+                { value: 'cancelled', label: 'Cancelled', count: s?.cancelled },
                 { value: '', label: 'All' },
               ]}
             />
@@ -248,6 +249,31 @@ function Review({ view }: { view: OnboardingView }) {
     onSuccess: async (v) => { await apply(v); setChangingRoles(false); toast('good', `Role updated for ${e.full_name}.`) },
     onError: fail,
   })
+  const [changingJoining, setChangingJoining] = useState(false)
+  const [newJoiningDate, setNewJoiningDate] = useState('')
+  const [joiningNote, setJoiningNote] = useState('')
+  const changeJoining = useMutation({
+    mutationFn: () => onbApi.changeJoiningDate(e.id, newJoiningDate, joiningNote.trim() || undefined),
+    onSuccess: async (v) => {
+      await apply(v)
+      setChangingJoining(false)
+      setJoiningNote('')
+      toast('good', 'Joining date updated. Any previous offer letter was voided so you can issue a new one.')
+    },
+    onError: fail,
+  })
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelReason, setCancelReason] = useState('')
+  const cancelOnb = useMutation({
+    mutationFn: () => onbApi.cancelOnboarding(e.id, cancelReason.trim()),
+    onSuccess: async (v) => {
+      await apply(v)
+      setCancelling(false)
+      setCancelReason('')
+      toast('good', `Onboarding cancelled for ${e.full_name}. Their temporary sign-in has been closed.`)
+    },
+    onError: fail,
+  })
   const done = (key: string) => view.checklist.find((i) => i.key === key)?.done
   const a = e.address
   const download = async (docId: string) => {
@@ -304,6 +330,24 @@ function Review({ view }: { view: OnboardingView }) {
                 </Button>
               </>
             )}
+            {view.status !== 'active' && view.status !== 'cancelled' && view.new_hire && (
+              <Menu
+                label="More onboarding actions"
+                items={[
+                  {
+                    label: 'Change joining date',
+                    icon: CalendarClock,
+                    onSelect: () => { setNewJoiningDate(e.date_of_joining ?? ''); setJoiningNote(''); setChangingJoining(true) },
+                  },
+                  {
+                    label: 'Cancel onboarding',
+                    icon: Ban,
+                    onSelect: () => { setCancelReason(''); setCancelling(true) },
+                  },
+                ]}
+                trigger={(p) => <Button {...p} variant="secondary"><MoreHorizontal aria-hidden className="size-4" /> More</Button>}
+              />
+            )}
           </div>
         </div>
         {view.status === 'submitted' && !view.new_hire && view.activate_blockers.length > 0 && (
@@ -359,6 +403,13 @@ function Review({ view }: { view: OnboardingView }) {
         {view.status === 'active' && (
           <div className="mt-5"><Banner kind="good" title="Onboarding complete">
             {view.completed_at ? `Verified ${formatDateTime(view.completed_at)}. ` : ''}<Link className="font-semibold underline" to={`/hr/employees/${e.id}`}>Open their profile</Link>
+          </Banner></div>
+        )}
+        {view.status === 'cancelled' && (
+          <div className="mt-5"><Banner kind="bad" title="Onboarding cancelled">
+            {view.cancelled_at ? `Cancelled ${formatDateTime(view.cancelled_at)}. ` : ''}
+            {view.cancel_reason ? `Reason: “${view.cancel_reason}”. ` : ''}
+            Temporary sign-in has been closed.
           </Banner></div>
         )}
       </Card>
@@ -473,6 +524,27 @@ function Review({ view }: { view: OnboardingView }) {
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setRejecting(null)}>Cancel</Button>
             <Button type="submit" variant="danger" busy={review.isPending} disabled={!note.trim()}>Reject</Button>
+          </div>
+        </form>
+      </Dialog>
+      <Dialog open={changingJoining} onClose={() => setChangingJoining(false)} title="Change joining date?"
+        description="Updates their joining date. Any previously released or signed offer letter is voided so you can release a fresh offer letter for them to sign again.">
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (newJoiningDate && newJoiningDate !== e.date_of_joining) changeJoining.mutate() }}>
+          <TextField label="New joining date" type="date" value={newJoiningDate} onChange={(ev) => setNewJoiningDate(ev.target.value)} required autoFocus />
+          <TextField label="Note (optional)" value={joiningNote} onChange={(ev) => setJoiningNote(ev.target.value)} placeholder="e.g. Notice period extended at previous company" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setChangingJoining(false)}>Cancel</Button>
+            <Button type="submit" busy={changeJoining.isPending} disabled={!newJoiningDate || newJoiningDate === e.date_of_joining}>Update joining date</Button>
+          </div>
+        </form>
+      </Dialog>
+      <Dialog open={cancelling} onClose={() => setCancelling(false)} title={`Cancel onboarding for ${e.full_name}?`}
+        description="Closes their temporary sign-in immediately. Their record and Employee ID are kept for audit, and uploaded documents are deleted after 7 days.">
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (cancelReason.trim().length >= 3) cancelOnb.mutate() }}>
+          <TextField label="Reason" value={cancelReason} onChange={(ev) => setCancelReason(ev.target.value)} autoFocus required placeholder="e.g. Candidate declined the offer" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setCancelling(false)}>Keep open</Button>
+            <Button type="submit" variant="danger" busy={cancelOnb.isPending} disabled={cancelReason.trim().length < 3}>Cancel onboarding</Button>
           </div>
         </form>
       </Dialog>

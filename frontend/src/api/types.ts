@@ -1,6 +1,6 @@
 /** Types mirror the backend schemas (backend/app/schemas). Keep them in sync. */
 
-export type OnboardingStatus = 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'active'
+export type OnboardingStatus = 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'active' | 'cancelled'
 
 export type TokenOut = {
   access_token: string
@@ -222,6 +222,8 @@ export type OnboardingView = {
   submitted_at: string | null
   completed_at: string | null
   flagged_at: string | null
+  cancelled_at?: string | null
+  cancel_reason?: string | null
   reminder_sent_at: string | null
   reminder_due_on: string | null
   checklist: ChecklistItem[]
@@ -271,7 +273,7 @@ export type OnboardingListItem = EmployeeListItem & {
   overdue: boolean
 }
 
-export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; offer_released: number; offer_signed: number; returned: number; overdue: number }
+export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; offer_released: number; offer_signed: number; returned: number; overdue: number; cancelled?: number }
 
 /* ---------------- Offboarding ---------------- */
 
