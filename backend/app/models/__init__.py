@@ -38,6 +38,7 @@ from app.models.leave import (
     LeaveType,
     LedgerKind,
 )
+from app.models.notification import Notification
 from app.models.offboarding import ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
 from app.models.payroll import (
     ComponentKind,
@@ -121,6 +122,7 @@ __all__ = [
     "ExitType",
     "Gender",
     "Location",
+    "Notification",
     "OnboardingStatus",
     "ReviewStatus",
     "PasswordResetToken",

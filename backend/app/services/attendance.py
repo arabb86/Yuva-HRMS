@@ -70,6 +70,7 @@ from app.schemas.attendance import (
 )
 from app.services import approvals, audit
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.staff import staff
@@ -785,6 +786,26 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     audit.record(db, "attendance.request.created", actor_id=user.id, meta=meta, entity_type="attendance", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "kind": data.kind.value, "from": data.start_date.isoformat(),
                           "to": data.end_date.isoformat()})
+    kind_label = KIND_LABELS[data.kind].lower()
+    when = notif.short_date_range(data.start_date, data.end_date)
+    named = approvals.goes_to_named(db, emp, MANAGE)
+    for approver_user in approvals.deciders(db, emp, MANAGE):
+        if named:
+            link = "/approvals"
+        elif approver_user.employee_id == emp.reporting_manager_id and MANAGE not in approver_user.permission_codes:
+            link = "/team/approvals"
+        else:
+            link = "/hr/attendance"
+        notif.notify(
+            db,
+            approver_user.id,
+            "attendance_request_created",
+            "attendance",
+            f"{emp.full_name} requested {kind_label} for {when}",
+            link=link,
+            entity=("attendance_request", req.id),
+            actor_id=user.id,
+        )
     db.commit()
     db.refresh(req)
     return req
@@ -860,6 +881,9 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
         and req.status == RequestStatus.pending
     )
 
+    kind_label = KIND_LABELS[req.kind].lower()
+    when = notif.short_date_range(req.start_date, req.end_date)
+
     if is_manager_step:
         req.manager_id = viewer.id
         req.manager_action_at = _now_utc()
@@ -870,12 +894,45 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
                          entity_type="attendance", entity_id=req.employee_id,
                          details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
                                   "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
+            notif.notify(
+                db,
+                notif.active_user_id(req.employee),
+                "attendance_request_manager_approved",
+                "attendance",
+                f"Your {kind_label} request for {when} was approved by your manager and sent to HR",
+                link="/me/attendance",
+                entity=("attendance_request", req.id),
+                actor_id=viewer.id,
+            )
+            named = approvals.goes_to_named(db, req.employee, MANAGE)
+            hr_link = "/approvals" if named else "/hr/attendance"
+            for hr_u in approvals.hr_deciders(db, req.employee, MANAGE):
+                notif.notify(
+                    db,
+                    hr_u.id,
+                    "attendance_request_waiting_hr",
+                    "attendance",
+                    f"{req.employee.full_name}'s {kind_label} request for {when} is waiting for your final approval",
+                    link=hr_link,
+                    entity=("attendance_request", req.id),
+                    actor_id=viewer.id,
+                )
         else:
             req.status = RequestStatus.rejected
             audit.record(db, "attendance.request.manager_rejected", actor_id=viewer.id, meta=meta,
                          entity_type="attendance", entity_id=req.employee_id,
                          details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
                                   "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
+            notif.notify(
+                db,
+                notif.active_user_id(req.employee),
+                "attendance_request_rejected",
+                "attendance",
+                f"Your {kind_label} request for {when} was not approved",
+                link="/me/attendance",
+                entity=("attendance_request", req.id),
+                actor_id=viewer.id,
+            )
         db.commit()
         return
 
@@ -896,6 +953,16 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
                  entity_type="attendance", entity_id=req.employee_id,
                  details={"employee_id": req.employee.employee_code, "kind": req.kind.value, "from": req.start_date.isoformat(),
                           "to": req.end_date.isoformat(), "note": note})
+    notif.notify(
+        db,
+        notif.active_user_id(req.employee),
+        "attendance_request_approved" if approve else "attendance_request_rejected",
+        "attendance",
+        f"Your {kind_label} request for {when} was {'approved' if approve else 'not approved'}",
+        link="/me/attendance",
+        entity=("attendance_request", req.id),
+        actor_id=viewer.id,
+    )
     db.commit()
 
 

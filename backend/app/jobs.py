@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.services.email import deliver
 from app.services.leave import credit_everyone
+from app.services.notifications import prune_old
 from app.services.offboarding import complete_due_exits
 from app.services.onboarding import send_due_reminders
 
@@ -25,6 +26,10 @@ def run_once() -> int:
         log.info("completed %s exit(s) whose last working day has passed", exits)
     with SessionLocal() as db:
         credit_everyone(db)  # leave credits, carry forward and lapses that have become due
+    with SessionLocal() as db:
+        pruned = prune_old(db)
+    if pruned:
+        log.info("pruned %s old notification(s)", pruned)
     with SessionLocal() as db:
         emails = send_due_reminders(db)
     for email in emails:

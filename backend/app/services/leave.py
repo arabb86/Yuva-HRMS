@@ -66,6 +66,7 @@ from app.schemas.leave import (
 from app.services import approvals, audit
 from app.services import attendance as att
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
@@ -582,6 +583,25 @@ def apply(db: Session, user: User, data: ApplyIn, meta: RequestMeta) -> tuple[Le
                  details={"employee_id": emp.employee_code, "leave_type": lt.name, "from": data.start_date.isoformat(),
                           "to": data.end_date.isoformat(), "days": str(days)})
     emails = [_mail(db, a, "leave_requested", r) for a in _approvers(db, emp)]
+    when = notif.short_date_range(r.start_date, r.end_date)
+    named = approvals.goes_to_named(db, emp, MANAGE)
+    for approver_user in approvals.deciders(db, emp, MANAGE):
+        if named:
+            link = "/approvals"
+        elif approver_user.employee_id == emp.reporting_manager_id and MANAGE not in approver_user.permission_codes:
+            link = "/team/approvals"
+        else:
+            link = f"/hr/leave?request={r.id}"
+        notif.notify(
+            db,
+            approver_user.id,
+            "leave_requested",
+            "leave",
+            f"{emp.full_name} asked for {lt.name}, {when}",
+            link=link,
+            entity=("leave_request", r.id),
+            actor_id=user.id,
+        )
     db.commit()
     return r, emails
 
@@ -732,6 +752,7 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
         r.manager_id = viewer.id
         r.manager_action_at = _now()
         r.manager_note = note
+        when = notif.short_date_range(r.start_date, r.end_date)
         if approve:
             r.status = LeaveStatus.manager_approved
             audit.record(db, "leave.manager_approved", actor_id=viewer.id, meta=meta, entity_type="employee",
@@ -739,9 +760,31 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
                                                            "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
                                                            "days": str(_d(r.days)), "note": note})
             emails = [_mail(db, r.employee, "leave_manager_approved", r, reviewer=reviewer, note=note or "")]
+            notif.notify(
+                db,
+                notif.active_user_id(r.employee),
+                "leave_manager_approved",
+                "leave",
+                f"Your {lt.name} for {when} was approved by your manager and sent to HR",
+                link=f"/me/leave?request={r.id}",
+                entity=("leave_request", r.id),
+                actor_id=viewer.id,
+            )
+            named = approvals.goes_to_named(db, r.employee, MANAGE)
+            hr_link = "/approvals" if named else f"/hr/leave?request={r.id}"
             for hr_u in approvals.hr_deciders(db, r.employee, MANAGE):
                 if hr_u.employee and hr_u.employee.personal_email:
                     emails.append(_mail(db, hr_u.employee, "leave_waiting_hr", r, reviewer=reviewer, note=note or ""))
+                notif.notify(
+                    db,
+                    hr_u.id,
+                    "leave_waiting_hr",
+                    "leave",
+                    f"{r.employee.full_name}'s {lt.name} for {when} is waiting for your final approval",
+                    link=hr_link,
+                    entity=("leave_request", r.id),
+                    actor_id=viewer.id,
+                )
         else:
             r.status = LeaveStatus.rejected
             audit.record(db, "leave.manager_rejected", actor_id=viewer.id, meta=meta, entity_type="employee",
@@ -749,6 +792,16 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
                                                            "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
                                                            "days": str(_d(r.days)), "note": note})
             emails = [_mail(db, r.employee, "leave_rejected", r, reviewer=reviewer, note=note or "")]
+            notif.notify(
+                db,
+                notif.active_user_id(r.employee),
+                "leave_rejected",
+                "leave",
+                f"Your {lt.name} for {when} was not approved",
+                link=f"/me/leave?request={r.id}",
+                entity=("leave_request", r.id),
+                actor_id=viewer.id,
+            )
         db.commit()
         return emails
 
@@ -778,6 +831,17 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
                                                    "days": str(_d(r.days)), "note": note})
     reviewer = viewer.employee.full_name if viewer.employee else "HR"
     emails = [_mail(db, r.employee, "leave_approved" if approve else "leave_rejected", r, reviewer=reviewer, note=note or "")]
+    when = notif.short_date_range(r.start_date, r.end_date)
+    notif.notify(
+        db,
+        notif.active_user_id(r.employee),
+        "leave_approved" if approve else "leave_rejected",
+        "leave",
+        f"Your {lt.name} for {when} was {'approved' if approve else 'not approved'}",
+        link=f"/me/leave?request={r.id}",
+        entity=("leave_request", r.id),
+        actor_id=viewer.id,
+    )
     db.commit()
     return emails
 
@@ -827,6 +891,18 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
         who = viewer.employee.full_name if viewer.employee else "HR"
         emails.append(_mail(db, r.employee, "leave_cancelled", r, reviewer=who, note=note or "",
                             partial="the remaining days of " if partial else ""))
+        when = notif.short_date_range(r.start_date, r.end_date)
+        text = f"The remaining days of your {lt.name} were cancelled" if partial else f"Your {lt.name} for {when} was cancelled"
+        notif.notify(
+            db,
+            notif.active_user_id(r.employee),
+            "leave_cancelled",
+            "leave",
+            text,
+            link=f"/me/leave?request={r.id}",
+            entity=("leave_request", r.id),
+            actor_id=viewer.id,
+        )
     db.commit()
     return emails
 

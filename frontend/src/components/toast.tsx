@@ -7,17 +7,18 @@ import { cx } from '@/lib/cx'
 const GOOD = 'bg-[#fffcf6] ring-[#ff9e01]/25 shadow-[0_10px_28px_-6px_rgb(255_158_1/0.25),0_2px_6px_rgb(26_28_46/0.05)]'
 const BAD = 'bg-surface ring-bad/20 shadow-[0_10px_28px_-6px_rgb(196_43_43/0.18),0_2px_6px_rgb(26_28_46/0.05)]'
 
-type Toast = { id: number; kind: 'good' | 'bad'; text: string }
-const ToastContext = createContext<((kind: Toast['kind'], text: string) => void) | null>(null)
+type ToastOptions = { onClick?: () => void }
+type Toast = { id: number; kind: 'good' | 'bad'; text: string; onClick?: () => void }
+const ToastContext = createContext<((kind: Toast['kind'], text: string, opts?: ToastOptions) => void) | null>(null)
 
 /** Short confirmations ("User added") that disappear on their own. Announced to screen readers. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
   const push = useCallback(
-    (kind: Toast['kind'], text: string) => {
+    (kind: Toast['kind'], text: string, opts?: ToastOptions) => {
       const id = Date.now() + Math.random()
-      setToasts((t) => [...t.slice(-2), { id, kind, text }])
+      setToasts((t) => [...t.slice(-3), { id, kind, text, onClick: opts?.onClick }])
       setTimeout(() => dismiss(id), 6000)
     },
     [dismiss],
@@ -33,7 +34,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <span aria-hidden className={cx('grid size-7 shrink-0 place-items-center rounded-full', t.kind === 'good' ? 'bg-good-soft text-good' : 'bg-bad-soft text-bad')}>
               {t.kind === 'good' ? <CheckCircle2 className="size-[17px]" /> : <XCircle className="size-[17px]" />}
             </span>
-            <p className="flex-1 self-center text-ink">{t.text}</p>
+            {t.onClick ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const handler = t.onClick
+                  dismiss(t.id)
+                  handler?.()
+                }}
+                className="flex-1 self-center text-left text-ink hover:underline"
+              >
+                {t.text}
+              </button>
+            ) : (
+              <p className="flex-1 self-center text-ink">{t.text}</p>
+            )}
             <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 self-center rounded p-0.5 text-ink-3 hover:text-ink">
               <X aria-hidden className="size-4" />
             </button>

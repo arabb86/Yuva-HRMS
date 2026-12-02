@@ -60,6 +60,7 @@ from app.schemas.payroll import (
 from app.services import attendance as att
 from app.services import audit
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
@@ -551,14 +552,32 @@ def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> li
     run.finalized_by_id = actor.id
     run.finalized_at = _now()
     emails = []
+    recipient_ids: list[uuid.UUID] = []
+    month_label = run.month.strftime("%B %Y")
     for line in paid:
         db.add(Payslip(run_id=run.id, employee_id=line.employee_id, month=run.month, version=run.version, data=_line_data(line)))
         emp = line.employee
         if emp.user is not None and emp.user.is_active:
             emails.append(queue_email(db, to=emp.work_email or emp.personal_email, template="payslip_ready",
                                       related_user_id=emp.user.id,
-                                      context={"full_name": emp.full_name, "month": run.month.strftime("%B %Y"),
+                                      context={"full_name": emp.full_name, "month": month_label,
                                                "corrected": run.version > 1}))
+            recipient_ids.append(emp.user.id)
+    notif_text = (
+        f"Your corrected payslip for {month_label} is ready"
+        if run.version > 1
+        else f"Your payslip for {month_label} is ready"
+    )
+    notif.notify_many(
+        db,
+        recipient_ids,
+        "payslip_ready",
+        "payroll",
+        notif_text,
+        link="/me/payslips",
+        entity=("payroll_run", run.id),
+        actor_id=actor.id,
+    )
     _event(db, run, "finalized", actor, f"Version {run.version}")
     audit.record(db, "payroll.run.finalized", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat(), "version": run.version, "people": len(paid),

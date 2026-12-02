@@ -4,6 +4,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Avatar, Menu } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { CommandPalette } from './CommandPalette'
 import { roleNames } from './nav'
 import { Sidebar } from './Sidebar'
@@ -101,7 +102,8 @@ export function AppShell() {
             <kbd className="hidden rounded-md bg-surface-2 px-1.5 py-0.5 text-[12px] font-semibold sm:inline">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
 
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1.5">
+            <NotificationBell />
             {me && (
               <Menu
                 label="Account"

@@ -196,6 +196,14 @@ def test_duplicate_personal_email_is_refused(client):
     assert again.status_code == 409 and "personal_email" in again.json()["details"]
 
 
+def test_employee_role_refused_when_creating_user_from_admin(client):
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    t = login(client, admin)["access_token"]
+    r = client.post("/api/v1/users", headers=auth(t), json={**NEW_HIRE, "roles": ["employee"]})
+    assert r.status_code == 400
+    assert r.json()["code"] == "employee_role_not_allowed"
+
+
 def test_validation_errors_have_field_details(client):
     admin, _, _ = make_user(["super_admin"], "Admin One")
     t = login(client, admin)["access_token"]

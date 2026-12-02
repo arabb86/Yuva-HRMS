@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.db import get_db
 from app.core.deps import require
+from app.core.errors import bad_request
 from app.core.permissions import PERMISSIONS
 from app.models import AuditLog, EmailLog, Employee, User
 from app.schemas.admin import (
@@ -54,6 +55,12 @@ def create_user(
     actor: User = Depends(require("users.write")),
     db: Session = Depends(get_db),
 ):
+    if "employee" in body.roles:
+        raise bad_request(
+            "employee_role_not_allowed",
+            "The Employee role cannot be assigned when creating a user from System Admin. Please add employees through HR onboarding.",
+            {"roles": "The Employee role cannot be assigned here."},
+        )
     user, outgoing, _ = user_service.create_user(db, body, actor, RequestMeta.from_request(request))
     if outgoing is not None:
         background.add_task(deliver, outgoing)

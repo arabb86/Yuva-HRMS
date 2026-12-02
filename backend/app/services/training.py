@@ -49,6 +49,7 @@ from app.schemas.training import (
 )
 from app.services import audit
 from app.services import employees as emp_service
+from app.services import notifications as notif
 from app.services.attendance import org_today
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
@@ -437,6 +438,17 @@ def assign(db: Session, p: TrainingProgram, data: AssignIn, actor: User, meta: R
         if (m := _assign_email(db, e, [p.title], due)) is not None:
             emails.append(m)
     if added:
+        due_part = f", due {notif.short_date(due)}" if due else ""
+        notif.notify_many(
+            db,
+            [notif.active_user_id(e) for e in added],
+            "training_assigned",
+            "training",
+            f"New training: {p.title}{due_part}",
+            link="/me/training",
+            entity=("training_program", p.id),
+            actor_id=actor.id,
+        )
         audit.record(db, "training.assigned", actor_id=actor.id, meta=meta, entity_type="training_program", entity_id=p.id,
                      details={"title": p.title, "people": len(added), "employee_ids": [e.employee_code for e in added][:50],
                               **({"due_date": due.isoformat()} if due else {})})
@@ -464,6 +476,18 @@ def assign_new_joiner(db: Session, emp: Employee, actor: User, meta: RequestMeta
     audit.record(db, "training.assigned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "new_joiner": True, "titles": [p.title for p in new]})
     earliest = min((d for d in dues if d), default=None)
+    due_part = f", due {notif.short_date(earliest)}" if earliest else ""
+    text = f"New training: {new[0].title}{due_part}" if len(new) == 1 else f"New training assigned: {len(new)} programs{due_part}"
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "training_assigned",
+        "training",
+        text,
+        link="/me/training",
+        entity=("employee", emp.id),
+        actor_id=actor.id,
+    )
     return _assign_email(db, emp, [p.title for p in new], earliest)
 
 

@@ -85,7 +85,7 @@ groups = [
 seen = set(sum((g[1] for g in groups), []))
 prefixes = [("Onboarding", "onboarding"), ("Offboarding", "exit"), ("Attendance", ("attendance", "shift", "holiday", "office", "regularization", "remote")),
             ("Leave", "leave"), ("Timesheets", ("timesheet", "project", "task")), ("Payroll", ("pay", "salary", "employee_salaries", "component", "tax", "statutory")),
-            ("Training", "training"), ("Settings, email and audit", ("setting", "outgoing", "email", "audit", "app_"))]
+            ("Training", "training"), ("Notifications", "notification"), ("Settings, email and audit", ("setting", "outgoing", "email", "audit", "app_"))]
 rest = [t for t in tables if t not in seen]
 for title, pre in prefixes:
     pre = pre if isinstance(pre, tuple) else (pre,)
