@@ -159,6 +159,16 @@ ONBOARDING_EMAILS = {
         ["HR has verified your onboarding. Your account is now fully active.",
          "Sign in to see your profile and everything else available to you."],
     ),
+    "onboarding_manager_new_joiner": lambda c, s: (
+        f"New team member: {c['joiner_name']} ({c['joiner_code']})",
+        [f"{c['joiner_name']}’s onboarding is complete and they report to you.",
+         f"Name: {c['joiner_name']}\n"
+         f"Employee ID: {c['joiner_code']}\n"
+         f"Designation: {c['designation']}\n"
+         f"Department: {c['department']}\n"
+         f"Joining date: {c['joining_date']}\n"
+         f"Total experience: {c['experience']}"],
+    ),
 }
 
 

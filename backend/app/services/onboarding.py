@@ -177,6 +177,30 @@ def checklist(emp: Employee, reqs: list[DocumentRequirement]) -> list[ChecklistI
     ]
 
 
+def format_experience(emp: Employee) -> str:
+    if getattr(emp, "is_fresher", False):
+        return "Fresher"
+    years = getattr(emp, "experience_years", None)
+    months = getattr(emp, "experience_months", None)
+    if years is None and months is None:
+        return "Not recorded"
+    parts = []
+    if years:
+        parts.append(f"{years} year{'s' if years != 1 else ''}")
+    if months:
+        parts.append(f"{months} month{'s' if months != 1 else ''}")
+    return ", ".join(parts) if parts else "0 months"
+
+
+def _has_active_reporting_manager(emp: Employee) -> bool:
+    mgr = emp.reporting_manager
+    if mgr is None or mgr.employment_status != EmploymentStatus.active:
+        return False
+    if mgr.user is None or not mgr.user.is_active:
+        return False
+    return "manager" in mgr.user.role_codes
+
+
 def _reminder_due_on(emp: Employee, offset_days: int) -> date | None:
     return emp.date_of_joining + timedelta(days=offset_days) if emp.date_of_joining else None
 
@@ -224,6 +248,8 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
             activate_blockers = ["Waiting for the new hire to upload the signed offer letter."]
         else:
             activate_blockers = ["Release the offer letter first. The account becomes active once you approve the signed copy."]
+        if not _has_active_reporting_manager(emp):
+            activate_blockers.append("Choose a reporting manager before activating.")
     offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
 
     hr_view = not is_self and emp.user is not None
@@ -607,11 +633,32 @@ def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list
     v = view(db, emp, actor, "hr")
     if v.activate_blockers:
         raise AppError(400, "cannot_activate", "This onboarding can’t be completed yet.", {"onboarding": " ".join(v.activate_blockers)})
+    was_new_hire = is_new_hire(emp)
     emp.onboarding_status = OnboardingStatus.active
     emp.onboarding_completed_at = _now()
     emp.onboarding_note = None
     emp.onboarding_flagged_at = None
     out = [_email(db, emp, "onboarding_completed")]
+    if was_new_hire and emp.reporting_manager is not None:
+        mgr = emp.reporting_manager
+        out.append(
+            queue_email(
+                db,
+                to=mgr.work_email or mgr.personal_email,
+                template="onboarding_manager_new_joiner",
+                context={
+                    "full_name": mgr.full_name,
+                    "joiner_name": emp.full_name,
+                    "joiner_code": emp.employee_code,
+                    "designation": emp.designation.name if emp.designation else "Not set",
+                    "department": emp.department.name if emp.department else "Not set",
+                    "joining_date": emp.date_of_joining.strftime("%d %b %Y") if emp.date_of_joining else "Not set",
+                    "experience": format_experience(emp),
+                    "link": f"{get_settings().frontend_url}/team",
+                },
+                related_user_id=mgr.user.id if mgr.user else None,
+            )
+        )
     notif.notify(
         db,
         notif.active_user_id(emp),

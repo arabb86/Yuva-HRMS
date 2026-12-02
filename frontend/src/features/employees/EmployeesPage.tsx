@@ -253,6 +253,7 @@ const createSchema = z.object({
   employment_type: z.string().min(1, 'Choose the employment type.'),
   department_id: z.string(),
   designation_id: z.string(),
+  reporting_manager_id: z.string(),
 })
 type CreateValues = z.infer<typeof createSchema>
 
@@ -291,10 +292,11 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const [existing, setExisting] = useState(false)
   // Roles they start with (23 Nov 2026): HR's choice, Employee by default. Afterwards only the System Admin changes them.
   const roleChoices = useAssignableRoles(open)
+  const managers = useQuery({ queryKey: ['employees', 'managers'], queryFn: empApi.listManagers, enabled: open })
   const [roles, setRoles] = useState<string[]>(['employee'])
   const [rolesError, setRolesError] = useState<string | undefined>()
   const minJoiningDate = localDatePlusDays(3)
-  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: minJoiningDate, employment_type: 'full_time', department_id: '', designation_id: '' }
+  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: minJoiningDate, employment_type: 'full_time', department_id: '', designation_id: '', reporting_manager_id: '' }
   const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
   const close = () => { reset(blank); setFormError(null); setExisting(false); setRoles(['employee']); setRolesError(undefined); onClose() }
 
@@ -312,6 +314,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         employment_type: v.employment_type as EmploymentType,
         department_id: v.department_id || null,
         designation_id: v.designation_id || null,
+        reporting_manager_id: v.reporting_manager_id || null,
         skip_onboarding: !newHire && existing,
         roles,
       })
@@ -331,7 +334,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       setFormError(applyServerErrors(err, setError, {
         full_name: 'full_name', personal_email: 'personal_email', work_email: 'work_email', mobile: 'mobile',
         date_of_joining: 'date_of_joining', employment_type: 'employment_type', department_id: 'department_id',
-        designation_id: 'designation_id',
+        designation_id: 'designation_id', reporting_manager_id: 'reporting_manager_id',
       }))
     }
   })
@@ -387,6 +390,22 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
           </div>
           <OrgSelect label="Department" items={org.departments} error={formState.errors.department_id?.message} {...register('department_id')} />
           <OrgSelect label="Designation" items={org.designations} error={formState.errors.designation_id?.message} {...register('designation_id')} />
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="sel-reporting-manager" className="text-[13.5px] font-semibold">Reporting manager</label>
+            <select
+              id="sel-reporting-manager"
+              className={cx('h-11 w-full cursor-pointer rounded-[10px] border bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15',
+                formState.errors.reporting_manager_id ? 'border-bad' : 'border-line-2 hover:border-ink-3')}
+              {...register('reporting_manager_id')}
+            >
+              <option value="">Not set yet (required before activation)</option>
+              {managers.data?.map((m) => {
+                const desig = typeof m.designation === 'string' ? m.designation : (m.designation as OrgItem | null)?.name
+                return <option key={m.id} value={m.id}>{m.full_name} ({m.employee_id}){desig ? ` — ${desig}` : ''}</option>
+              })}
+            </select>
+            {formState.errors.reporting_manager_id && <p className="text-[13px] font-medium text-bad">{formState.errors.reporting_manager_id.message}</p>}
+          </div>
           {org.departments.length === 0 && (
             <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">
               <Building2 aria-hidden className="mt-0.5 size-4 shrink-0" />

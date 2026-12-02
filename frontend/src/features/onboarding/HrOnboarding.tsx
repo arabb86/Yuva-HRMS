@@ -299,6 +299,7 @@ function Review({ view }: { view: OnboardingView }) {
               <span className="tabular font-semibold">{e.employee_id}</span>
               {e.designation && <>, {e.designation.name}</>}
               {e.date_of_joining && <>, joining {formatDate(e.date_of_joining)}</>}
+              {e.reporting_manager ? <>, reports to {e.reporting_manager.full_name}</> : view.new_hire && view.status !== 'cancelled' ? <>, <span className="text-attention">no reporting manager yet</span></> : null}
             </p>
             <p className="mt-1.5 text-[13.5px] text-ink-3">
               {view.submitted_at ? `Submitted ${timeAgo(view.submitted_at)}` : view.status === 'invited' ? 'Hasn’t signed in yet' : 'Filling in their details'}
@@ -355,6 +356,24 @@ function Review({ view }: { view: OnboardingView }) {
         )}
         {view.status === 'submitted' && view.new_hire && view.release_blockers.length > 0 && (
           <div className="mt-5"><Banner kind="attention" title="Before you can release the offer letter">{view.release_blockers.join(' ')}</Banner></div>
+        )}
+        {view.status === 'offer_signed' && view.activate_blockers.length > 0 && (
+          <div className="mt-5">
+            <Banner kind="attention" title="Before you can activate">
+              <div className="flex flex-col gap-1.5">
+                <ul className="list-disc pl-5">
+                  {view.activate_blockers.map((b, i) => (
+                    <li key={i}>
+                      {b}{' '}
+                      {b.toLowerCase().includes('reporting manager') && (
+                        <Link className="font-semibold underline" to={`/hr/employees/${e.id}`}>Choose reporting manager in profile</Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Banner>
+          </div>
         )}
         {view.offer && (view.status === 'offer_released' || view.status === 'offer_signed') && (
           <div className="mt-5 flex flex-col gap-3 rounded-xl border border-line bg-surface-2 p-4 sm:flex-row sm:items-center">

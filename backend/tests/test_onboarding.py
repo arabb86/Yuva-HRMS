@@ -62,10 +62,21 @@ def _temp_password_for(code: str) -> str:
     raise AssertionError(f"no invite for {code}")
 
 
-def _new_hire(client, h, name="Neha Joshi", joining=None):
-    r = client.post("/api/v1/employees", headers=h, json={
+def _manager_id(client) -> str:
+    code, _, _ = make_user(["employee", "manager"], "Manoj Manager", "manoj.mgr@example.com")
+    mt = auth(login(client, code)["access_token"])
+    return client.get("/api/v1/me/profile", headers=mt).json()["id"]
+
+
+def _new_hire(client, h, name="Neha Joshi", joining=None, reporting_manager_id=None):
+    body = {
         "full_name": name, "personal_email": f"{name.split()[0].lower()}@example.com",
-        "date_of_joining": (joining or date.today() + timedelta(days=10)).isoformat(), "employment_type": "full_time", "mobile": "9876543210"})
+        "date_of_joining": (joining or date.today() + timedelta(days=10)).isoformat(),
+        "employment_type": "full_time", "mobile": "9876543210",
+    }
+    if reporting_manager_id is not None:
+        body["reporting_manager_id"] = reporting_manager_id
+    r = client.post("/api/v1/employees", headers=h, json=body)
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -101,9 +112,10 @@ def _types(client, h):
 def test_new_hire_completes_onboarding_and_hr_activates(client):
     h = _hr(client)
     _set_signatory(client, h)
+    mgr_id = _manager_id(client)
     types = _types(client, h)
     client.patch(f"/api/v1/document-types/{types['PAN card']}", headers=h, json={"is_mandatory": True})
-    emp = _new_hire(client, h)
+    emp = _new_hire(client, h, reporting_manager_id=mgr_id)
     assert emp["onboarding_status"] == "invited"
 
     eh = _sign_in_first_time(client, emp)
@@ -480,3 +492,57 @@ def test_change_joining_date_voids_offer_and_cancel_closes_account(client):
         }
     assert "onboarding.joining_date_changed" in actions
     assert "onboarding.cancelled" in actions
+
+
+def test_reporting_manager_required_and_emailed_once_on_activation(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    mgr_id = _manager_id(client)
+    dep = client.post("/api/v1/departments", headers=h, json={"name": "AI Engineering"}).json()["id"]
+    des = client.post("/api/v1/designations", headers=h, json={"name": "ML Engineer"}).json()["id"]
+
+    joining = onboarding_service.org_today() + timedelta(days=7)
+    r = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Kiran Rao",
+        "personal_email": "kiran@example.com",
+        "date_of_joining": joining.isoformat(),
+        "employment_type": "full_time",
+        "mobile": "9876543210",
+        "department_id": dep,
+        "designation_id": des,
+    })
+    assert r.status_code == 201, r.text
+    emp = r.json()
+
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
+                       files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
+
+    # Without a reporting manager, Activate is blocked.
+    v_blocked = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
+    assert v_blocked["can_activate"] is False
+    assert any("reporting manager" in b.lower() for b in v_blocked["activate_blockers"])
+    blocked_res = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert blocked_res.status_code == 400
+    assert "reporting manager" in blocked_res.json()["details"]["onboarding"].lower()
+
+    # HR sets a reporting manager, then activates.
+    assert client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"reporting_manager_id": mgr_id}).status_code == 200
+    email_service.OUTBOX.clear()
+    act = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert act.status_code == 200, act.text
+    assert act.json()["status"] == "active"
+
+    mgr_emails = [m for m in email_service.OUTBOX if m["To"] == "manoj.mgr@example.com"]
+    assert len(mgr_emails) == 1
+    body = mgr_emails[0].get_body(("plain",)).get_content()
+    assert "Kiran Rao" in body
+    assert emp["employee_id"] in body
+    assert "ML Engineer" in body
+    assert "AI Engineering" in body
+    assert joining.strftime("%d %b %Y") in body
+    assert "Total experience:" in body
