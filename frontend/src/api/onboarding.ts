@@ -1,5 +1,5 @@
-import { api, downloadFile } from './client'
-import type { DocumentType, EmergencyContact, EmployeeDocument, OnboardingListItem, OnboardingSummary, OnboardingView, RoleChoice } from './types'
+import { api, downloadFile, fetchFile } from './client'
+import type { DocumentType, EmergencyContact, EmployeeDocument, OfferSignatory, OnboardingListItem, OnboardingSummary, OnboardingView, RoleChoice } from './types'
 
 /* The new hire */
 export const getMine = () => api<OnboardingView>('/onboarding/me')
@@ -47,6 +47,15 @@ export const resendInvite = (id: string) => api<OnboardingView>(`/onboarding/${i
 export const getSettings = () => api<{ reminder_offset_days: number }>('/onboarding/settings')
 export const putSettings = (reminder_offset_days: number) =>
   api<{ reminder_offset_days: number }>('/onboarding/settings', { method: 'PUT', body: { reminder_offset_days } })
+export const getOfferSignatory = () => api<OfferSignatory>('/onboarding/offer-signatory')
+export function putOfferSignatory(directorName: string, directorDesignation: string, signature?: File | null) {
+  const form = new FormData()
+  form.append('director_name', directorName)
+  form.append('director_designation', directorDesignation)
+  if (signature) form.append('signature', signature)
+  return api<OfferSignatory>('/onboarding/offer-signatory', { method: 'PUT', body: form })
+}
+export const fetchOfferSignature = () => fetchFile('/onboarding/offer-signatory/signature')
 export const listTypes = () => api<DocumentType[]>('/document-types')
 export const createType = (body: { name: string; description?: string | null; is_mandatory?: boolean }) =>
   api<DocumentType>('/document-types', { method: 'POST', body })

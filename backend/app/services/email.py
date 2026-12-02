@@ -141,7 +141,7 @@ ONBOARDING_EMAILS = {
     "offer_released": lambda c, s: (
         f"Your offer letter from {s.organization_name}",
         ["HR has verified your details and documents. Your offer letter is attached to this email.",
-         "If you accept the offer, sign the letter digitally, then sign in and upload the signed copy on your onboarding page.",
+         "If you accept the offer, sign a copy and upload the signed scanned copy on your onboarding page.",
          "Your account becomes fully active once HR has approved your signed copy."],
     ),
     "offer_signed_returned": lambda c, s: (

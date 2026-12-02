@@ -923,7 +923,7 @@ function Submitted({ view }: { view: OnboardingView }) {
 /* ---------------------------------------------------------------- the offer letter (19 Nov 2026) */
 
 function OfferSteps({ at }: { at: 1 | 2 | 3 | 4 }) {
-  const steps = ['Download your offer letter', 'Sign it digitally', 'Upload the signed copy']
+  const steps = ['Download your offer letter', 'Sign and scan it', 'Upload the signed copy']
   return (
     <ol className="mt-6 grid gap-3 text-left sm:grid-cols-3">
       {steps.map((label, i) => {
@@ -964,13 +964,13 @@ function OfferToSign({ view }: { view: OnboardingView }) {
       <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Congratulations, {first}! Your offer letter is here</h1>
       <p className="mx-auto mt-2 max-w-lg text-ink-2">
         HR has checked your details and documents{offer.released_at ? ` and sent your offer letter on ${formatDateTime(offer.released_at)}` : ''}.
-        It’s also in your email. If you accept, sign it digitally and upload the signed copy here.
+        It’s also in your email. If you accept, sign a copy and upload the signed scanned copy here.
       </p>
       {view.note && <div className="mt-6 text-left"><Banner kind="attention" title="HR asked you to upload it again">{view.note}</Banner></div>}
       <OfferSteps at={downloaded ? 2 : 1} />
       <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
         <Button variant={downloaded ? 'secondary' : 'primary'} onClick={download}><Download aria-hidden className="size-4" /> Download offer letter</Button>
-        <input ref={input} type="file" accept="application/pdf,.pdf" className="sr-only" aria-label="Signed offer letter (PDF)"
+        <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only" aria-label="Signed offer letter (PDF, JPG or PNG)"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = '' }} />
         <Button variant={downloaded ? 'primary' : 'secondary'} busy={upload.isPending} onClick={() => input.current?.click()}>
           <Upload aria-hidden className="size-4" /> Upload signed copy
@@ -978,7 +978,7 @@ function OfferToSign({ view }: { view: OnboardingView }) {
       </div>
       <p className="mt-4 text-[13px] text-ink-3">
         <Signature aria-hidden className="mr-1 inline size-4 align-[-3px]" />
-        Upload the signed letter as a PDF, up to 10 MB. You can sign it in any PDF app, such as Adobe Acrobat Reader (Fill &amp; Sign).
+        Upload the signed scanned copy as a PDF, JPG or PNG, up to 10 MB.
         Your details can’t be changed at this stage.
       </p>
     </Card>

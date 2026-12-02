@@ -1,6 +1,9 @@
 """Phase 3: onboarding from HR adding a new hire to the employee being verified and active."""
 
 from datetime import date, timedelta
+import re
+import struct
+import zlib
 
 from sqlalchemy import select
 
@@ -13,6 +16,37 @@ from tests.conftest import auth, login, make_user
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
 NEW_PW = "Fresh-start-2026x"
+
+
+def _make_png(width: int = 40, height: int = 16) -> bytes:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + b"\x11\x22\x33\xff" * width for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+SIGNATURE_PNG = _make_png()
+
+
+def _pdf_streams_text(pdf_bytes: bytes) -> str:
+    return pdf_bytes.decode("latin-1", errors="ignore")
+
+
+def _set_signatory(client, h, name="Dr. Vikram Reddy", designation="Managing Director"):
+    r = client.put(
+        "/api/v1/onboarding/offer-signatory",
+        headers=h,
+        data={"director_name": name, "director_designation": designation},
+        files={"signature": ("director-sig.png", SIGNATURE_PNG, "image/png")},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def _hr(client):
@@ -66,6 +100,7 @@ def _types(client, h):
 
 def test_new_hire_completes_onboarding_and_hr_activates(client):
     h = _hr(client)
+    _set_signatory(client, h)
     types = _types(client, h)
     client.patch(f"/api/v1/document-types/{types['PAN card']}", headers=h, json={"is_mandatory": True})
     emp = _new_hire(client, h)
@@ -128,8 +163,8 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     letter = client.get(f"/api/v1/onboarding/me/documents/{v['offer']['letter_id']}/download", headers=eh)
     assert letter.status_code == 200 and letter.content.startswith(b"%PDF")
 
-    png = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("s.png", b"\x89PNG\r\n\x1a\n0000", "image/png")})
-    assert png.status_code == 400
+    bad_file = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("s.txt", b"not-a-valid-scan", "text/plain")})
+    assert bad_file.status_code == 400
     up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
     assert up.status_code == 201 and up.json()["status"] == "offer_signed" and up.json()["can_upload_signed"] is False
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["offer_signed"] == 1
@@ -306,3 +341,66 @@ def test_new_hire_requires_at_least_three_days_notice(client):
     })
     assert ok.status_code == 201, ok.text
     assert ok.json()["date_of_joining"] == (today + timedelta(days=3)).isoformat()
+
+
+def test_director_signature_printed_on_offer_letter_pdf(client):
+    h = _hr(client)
+    _types(client, h)
+
+    # Non-HR cannot view or set the Director's signature.
+    emp_code, _, _ = make_user(["employee"], "Plain Staff", "plain@example.com")
+    sh = auth(login(client, emp_code)["access_token"])
+    assert client.get("/api/v1/onboarding/offer-signatory", headers=sh).status_code == 403
+    assert client.put(
+        "/api/v1/onboarding/offer-signatory",
+        headers=sh,
+        data={"director_name": "X", "director_designation": "Y"},
+        files={"signature": ("sig.png", SIGNATURE_PNG, "image/png")},
+    ).status_code == 403
+
+    # Candidate 1 completes details and submits.
+    emp1 = _new_hire(client, h, "Asha Nair")
+    eh1 = _sign_in_first_time(client, emp1)
+    _fill_everything(client, eh1)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh1).status_code == 200
+
+    # Until HR uploads the Director's signature once, offer release is blocked.
+    before = client.get(f"/api/v1/onboarding/{emp1['id']}", headers=h).json()
+    assert before["can_release_offer"] is False
+    assert any("Director" in b for b in before["release_blockers"])
+    assert client.post(f"/api/v1/onboarding/{emp1['id']}/release-offer", headers=h).status_code == 400
+
+    # HR uploads the Director's scanned signature once.
+    sig = _set_signatory(client, h, name="Dr. Vikram Reddy", designation="Managing Director")
+    assert sig == {"director_name": "Dr. Vikram Reddy", "director_designation": "Managing Director", "has_signature": True}
+    fetched_sig = client.get("/api/v1/onboarding/offer-signatory/signature", headers=h)
+    assert fetched_sig.status_code == 200 and fetched_sig.content == SIGNATURE_PNG
+    with SessionLocal() as db:
+        assert db.scalar(select(AuditLog.id).where(AuditLog.action == "onboarding.offer_signatory.updated")) is not None
+
+    # Release offer to Candidate 1 and check the emailed PDF contains name, designation, and signature image.
+    rel1 = client.post(f"/api/v1/onboarding/{emp1['id']}/release-offer", headers=h)
+    assert rel1.status_code == 200, rel1.text
+    mail1 = next(m for m in reversed(email_service.OUTBOX) if m["To"] == "asha@example.com" and m["Subject"].startswith("Your offer letter"))
+    pdf1 = [p for p in mail1.iter_attachments() if p.get_content_type() == "application/pdf"][0].get_content()
+    text1 = _pdf_streams_text(pdf1)
+    assert "Dr. Vikram Reddy" in text1
+    assert "Managing Director" in text1
+    assert len(re.findall(rb"/Subtype\s*/Image", pdf1)) >= 2  # company mark + Director's signature image
+
+    # Candidate 1 uploads a signed scanned PNG copy and HR can review it.
+    scan = client.post("/api/v1/onboarding/me/signed-offer", headers=eh1,
+                       files={"file": ("signed_scan.png", SIGNATURE_PNG, "image/png")})
+    assert scan.status_code == 201 and scan.json()["status"] == "offer_signed"
+
+    # Candidate 2 also receives the Director's signature automatically without HR uploading again.
+    emp2 = _new_hire(client, h, "Rohan Verma")
+    eh2 = _sign_in_first_time(client, emp2)
+    _fill_everything(client, eh2)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh2).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp2['id']}/release-offer", headers=h).status_code == 200
+    mail2 = next(m for m in reversed(email_service.OUTBOX) if m["To"] == "rohan@example.com" and m["Subject"].startswith("Your offer letter"))
+    pdf2 = [p for p in mail2.iter_attachments() if p.get_content_type() == "application/pdf"][0].get_content()
+    text2 = _pdf_streams_text(pdf2)
+    assert "Dr. Vikram Reddy" in text2 and "Managing Director" in text2
+    assert len(re.findall(rb"/Subtype\s*/Image", pdf2)) >= 2

@@ -255,6 +255,12 @@ export type OfferInfo = {
   signed_filename: string | null
 }
 
+export type OfferSignatory = {
+  director_name: string
+  director_designation: string
+  has_signature: boolean
+}
+
 export type OnboardingListItem = EmployeeListItem & {
   onboarding_status: OnboardingStatus
   progress_done: number

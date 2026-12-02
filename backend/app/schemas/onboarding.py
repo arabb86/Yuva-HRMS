@@ -55,6 +55,12 @@ class OnboardingSettings(BaseModel):
     reminder_offset_days: int = Field(ge=-30, le=60)
 
 
+class OfferSignatoryOut(BaseModel):
+    director_name: str
+    director_designation: str
+    has_signature: bool
+
+
 # ---------------- What the new hire fills in ----------------
 
 

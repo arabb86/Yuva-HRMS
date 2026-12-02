@@ -12,12 +12,15 @@ States (Employee.onboarding_status):
 Until active, the person can reach only onboarding endpoints (see app/core/deps.py).
 """
 
+import io
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+from reportlab.lib.utils import ImageReader
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core import storage
 from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.models import (
@@ -37,6 +40,7 @@ from app.schemas.onboarding import (
     DocumentTypeOut,
     DocumentTypePatch,
     OfferOut,
+    OfferSignatoryOut,
     OnboardingListItem,
     OnboardingSelfIn,
     OnboardingSummary,
@@ -205,7 +209,11 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
         release_blockers = ["Only new hires get an offer letter."]
         activate_blockers = review_blockers
     else:
-        release_blockers = review_blockers
+        release_blockers = list(review_blockers)
+        if not _signatory_ready(db):
+            release_blockers.append(
+                "Add the Director’s name, designation and signature in Onboarding settings before releasing the offer letter."
+            )
         if st == OnboardingStatus.offer_signed:
             activate_blockers = []
         elif st == OnboardingStatus.offer_released:
@@ -378,13 +386,120 @@ def return_for_changes(db: Session, emp: Employee, note: str, actor: User, meta:
 
 # ---------------------------------------------------------------- the offer letter (19 Nov 2026)
 
+def _signatory_ready(db: Session) -> bool:
+    sig = settings_service.get(db, "offer_letter")
+    return bool((sig.get("director_name") or "").strip() and (sig.get("director_designation") or "").strip() and sig.get("signature_key"))
+
+
+def get_offer_signatory(db: Session) -> OfferSignatoryOut:
+    sig = settings_service.get(db, "offer_letter")
+    return OfferSignatoryOut(
+        director_name=sig.get("director_name") or "",
+        director_designation=sig.get("director_designation") or "Director",
+        has_signature=bool(sig.get("signature_key")),
+    )
+
+
+def set_offer_signatory(
+    db: Session,
+    *,
+    director_name: str,
+    director_designation: str,
+    signature_data: bytes | None,
+    actor: User,
+    meta: RequestMeta,
+) -> OfferSignatoryOut:
+    clean_name = " ".join((director_name or "").split())
+    clean_desig = " ".join((director_designation or "").split())
+    if len(clean_name) < 2 or len(clean_name) > 150:
+        raise bad_request("invalid_name", "Enter the Director’s name.", {"director_name": "Enter between 2 and 150 characters."})
+    if len(clean_desig) < 2 or len(clean_desig) > 150:
+        raise bad_request("invalid_designation", "Enter the Director’s designation.",
+                          {"director_designation": "Enter between 2 and 150 characters."})
+    current = settings_service.get(db, "offer_letter")
+    new_key = current.get("signature_key")
+    new_ctype = current.get("signature_content_type")
+    old_key_to_remove: str | None = None
+    if signature_data is not None:
+        if len(signature_data) == 0:
+            raise bad_request("empty_file", "The signature image is empty.", {"signature": "Choose a PNG or JPG image."})
+        sniffed = emp_service._sniff(signature_data)
+        if sniffed is None or sniffed[0] not in ("image/png", "image/jpeg"):
+            raise bad_request("unsupported_file", "Upload the signature as a PNG or JPG image.",
+                              {"signature": "Upload a PNG or JPG image."})
+        try:
+            w, h = ImageReader(io.BytesIO(signature_data)).getSize()
+            if w < 1 or h < 1:
+                raise ValueError("invalid dimensions")
+        except Exception:
+            raise bad_request("invalid_image", "Couldn’t read that signature image.",
+                              {"signature": "Upload a valid PNG or JPG image."}) from None
+        new_ctype, ext = sniffed
+        old_key_to_remove = current.get("signature_key")
+        new_key = storage.save(signature_data, "onboarding/signatory", ext)
+    elif not new_key:
+        raise bad_request("signature_required", "Upload the Director’s scanned signature image.",
+                          {"signature": "Upload a PNG or JPG signature image."})
+
+    value = {
+        "director_name": clean_name,
+        "director_designation": clean_desig,
+        "signature_key": new_key,
+        "signature_content_type": new_ctype,
+    }
+    settings_service.put(db, "offer_letter", value, actor, meta)
+    audit.record(
+        db,
+        "onboarding.offer_signatory.updated",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="setting",
+        entity_id="offer_letter",
+        details={
+            "director_name": clean_name,
+            "director_designation": clean_desig,
+            "signature_uploaded": signature_data is not None,
+        },
+    )
+    db.commit()
+    if old_key_to_remove and old_key_to_remove != new_key:
+        storage.delete(old_key_to_remove)
+    return get_offer_signatory(db)
+
+
+def read_offer_signature(db: Session) -> tuple[bytes, str]:
+    sig = settings_service.get(db, "offer_letter")
+    key = sig.get("signature_key")
+    if not key:
+        raise not_found("No Director signature has been uploaded yet.")
+    try:
+        data = storage.read(key)
+    except FileNotFoundError:
+        raise AppError(410, "file_missing", "The signature file is missing. Upload it again in Onboarding settings.") from None
+    return data, sig.get("signature_content_type") or "image/png"
+
+
 def _letter_filename(emp: Employee) -> str:
     return f"Offer letter - {emp.full_name}.pdf"
 
 
 def preview_offer(db: Session, emp: Employee) -> tuple[bytes, str]:
     """The letter as it would go out today. Nothing is saved or sent."""
-    return offer_letter_pdf.render(name=emp.full_name, released_on=org_today()), _letter_filename(emp)
+    sig = settings_service.get(db, "offer_letter")
+    sig_bytes: bytes | None = None
+    if sig.get("signature_key"):
+        try:
+            sig_bytes = storage.read(sig["signature_key"])
+        except FileNotFoundError:
+            sig_bytes = None
+    pdf = offer_letter_pdf.render(
+        name=emp.full_name,
+        released_on=org_today(),
+        director_name=(sig.get("director_name") or "").strip() or None,
+        director_designation=(sig.get("director_designation") or "").strip() or None,
+        signature_bytes=sig_bytes,
+    )
+    return pdf, _letter_filename(emp)
 
 
 def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
@@ -424,11 +539,9 @@ def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) ->
 
 
 def upload_signed_offer(db: Session, emp: Employee, *, data: bytes, filename: str | None, actor: User, meta: RequestMeta) -> None:
-    """The new hire sends back the offer letter, signed. A PDF, since the letter is signed digitally."""
+    """The new hire sends back a signed scanned copy of the offer letter (PDF, JPG or PNG)."""
     if emp.onboarding_status != OnboardingStatus.offer_released:
         raise conflict("offer_not_open", "There’s no offer letter waiting for your signature.")
-    if not data.startswith(b"%PDF"):
-        raise bad_request("unsupported_file", "Upload the signed offer letter as a PDF.", {"file": "Upload a PDF."})
     doc = emp_service.upload_document(db, emp, data=data, filename=filename, category=DocumentCategory.offer_letter,
                                       title="Signed offer letter", actor=actor, meta=meta)
     emp.signed_offer_id = doc.id

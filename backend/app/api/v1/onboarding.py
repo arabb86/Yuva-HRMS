@@ -16,6 +16,7 @@ from app.schemas.onboarding import (
     DocumentTypeOut,
     DocumentTypePatch,
     NoteIn,
+    OfferSignatoryOut,
     OnboardingListItem,
     OnboardingSelfIn,
     OnboardingSettings,
@@ -144,6 +145,37 @@ def get_onboarding_settings(_: User = Depends(require("onboarding.manage")), db:
 def put_onboarding_settings(body: OnboardingSettings, request: Request, actor: User = Depends(require("onboarding.manage")),
                             db: Session = Depends(get_db)):
     return OnboardingSettings(**settings_service.put(db, "onboarding", body.model_dump(), actor, RequestMeta.from_request(request)))
+
+
+@router.get("/onboarding/offer-signatory", response_model=OfferSignatoryOut)
+def get_offer_signatory(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    return svc.get_offer_signatory(db)
+
+
+@router.put("/onboarding/offer-signatory", response_model=OfferSignatoryOut)
+async def put_offer_signatory(
+    request: Request,
+    director_name: str = Form(...),
+    director_designation: str = Form(...),
+    signature: UploadFile | None = File(default=None),
+    actor: User = Depends(require("onboarding.manage")),
+    db: Session = Depends(get_db),
+):
+    sig_data = await _read_upload(signature) if signature is not None else None
+    return svc.set_offer_signatory(
+        db,
+        director_name=director_name,
+        director_designation=director_designation,
+        signature_data=sig_data,
+        actor=actor,
+        meta=RequestMeta.from_request(request),
+    )
+
+
+@router.get("/onboarding/offer-signatory/signature")
+def get_offer_signature(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    data, media_type = svc.read_offer_signature(db)
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/onboarding/roles", response_model=list[RoleChoice])

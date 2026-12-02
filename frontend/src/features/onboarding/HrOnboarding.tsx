@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
-  Send, ShieldCheck, UserPlus, X,
+  Send, ShieldCheck, Upload, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -485,9 +485,101 @@ function Review({ view }: { view: OnboardingView }) {
 function OnboardingSettings() {
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-      <ReminderSetting />
+      <div className="flex flex-col gap-6">
+        <ReminderSetting />
+        <OfferSignatorySetting />
+      </div>
       <DocumentTypes />
     </div>
+  )
+}
+
+function OfferSignatorySetting() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['onboarding', 'offer-signatory'], queryFn: onbApi.getOfferSignatory })
+  const [name, setName] = useState<string | null>(null)
+  const [desig, setDesig] = useState<string | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [sigVersion, setSigVersion] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (file) {
+      const url = URL.createObjectURL(file)
+      setPreviewUrl(url)
+      return () => URL.revokeObjectURL(url)
+    }
+    if (!q.data?.has_signature) {
+      setPreviewUrl(null)
+      return
+    }
+    let active = true
+    let loadedUrl: string | null = null
+    onbApi.fetchOfferSignature().then((blob) => {
+      if (!active) return
+      loadedUrl = URL.createObjectURL(blob)
+      setPreviewUrl(loadedUrl)
+    }).catch(() => { if (active) setPreviewUrl(null) })
+    return () => {
+      active = false
+      if (loadedUrl) URL.revokeObjectURL(loadedUrl)
+    }
+  }, [file, q.data?.has_signature, sigVersion])
+
+  const currentName = name ?? q.data?.director_name ?? ''
+  const currentDesig = desig ?? q.data?.director_designation ?? 'Director'
+  const dirty = name !== null || desig !== null || file !== null
+  const canSave = currentName.trim().length >= 2 && currentDesig.trim().length >= 2 && (!!file || !!q.data?.has_signature)
+
+  const save = useMutation({
+    mutationFn: () => onbApi.putOfferSignatory(currentName.trim(), currentDesig.trim(), file),
+    onSuccess: async (v) => {
+      qc.setQueryData(['onboarding', 'offer-signatory'], v)
+      setName(null)
+      setDesig(null)
+      setFile(null)
+      setSigVersion((n) => n + 1)
+      await qc.invalidateQueries({ queryKey: ['onboarding', 'one'] })
+      toast('good', 'Director’s signature settings saved.')
+    },
+    onError: (e) => toast('bad', e instanceof ApiError ? (Object.values(e.details)[0] ?? e.message) : 'Couldn’t save signature settings.'),
+  })
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2.5">
+        <span className="flex size-9 items-center justify-center rounded-lg bg-accent-soft text-accent-ink"><FileSignature aria-hidden className="size-[18px]" /></span>
+        <h2 className="text-[16px] font-bold">Director’s offer letter signature</h2>
+      </div>
+      <p className="mb-5 text-[13.5px] text-ink-2">Uploaded once and printed automatically on every offer letter PDF alongside the Director’s name and designation.</p>
+      {q.isPending ? <Skeleton className="h-36" /> : (
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (canSave) save.mutate() }}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField label="Director’s name" value={currentName} onChange={(e) => setName(e.target.value)} placeholder="e.g. Rajesh Kumar" required />
+            <TextField label="Designation" value={currentDesig} onChange={(e) => setDesig(e.target.value)} placeholder="e.g. Managing Director" required />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 p-3.5">
+            {previewUrl ? (
+              <img src={previewUrl} alt="Director signature preview" className="h-12 max-w-[200px] rounded bg-white object-contain px-2 py-1" />
+            ) : (
+              <span className="text-[13.5px] text-ink-3">No signature image uploaded yet (PNG or JPG).</span>
+            )}
+            <div>
+              <input ref={inputRef} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" className="sr-only"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = '' }} />
+              <Button size="sm" variant="secondary" onClick={() => inputRef.current?.click()}>
+                <Upload aria-hidden className="size-3.5" /> {q.data?.has_signature || file ? 'Replace image' : 'Upload signature'}
+              </Button>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button type="submit" busy={save.isPending} disabled={!dirty || !canSave}>Save signatory</Button>
+          </div>
+        </form>
+      )}
+    </Card>
   )
 }
 
