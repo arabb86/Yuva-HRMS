@@ -14,7 +14,7 @@ from app.services.email import deliver
 from app.services.leave import credit_everyone
 from app.services.notifications import prune_old
 from app.services.offboarding import complete_due_exits
-from app.services.onboarding import send_due_reminders
+from app.services.onboarding import send_due_probation_reminders, send_due_reminders
 
 log = logging.getLogger("yuva.jobs")
 
@@ -36,7 +36,13 @@ def run_once() -> int:
         deliver(email)
     if emails:
         log.info("sent %s onboarding reminder(s)", len(emails))
-    return len(emails)
+    with SessionLocal() as db:
+        probation_emails = send_due_probation_reminders(db)
+    for email in probation_emails:
+        deliver(email)
+    if probation_emails:
+        log.info("sent %s probation reminder(s)", len(probation_emails))
+    return len(emails) + len(probation_emails)
 
 
 def start_background_scheduler() -> threading.Event:

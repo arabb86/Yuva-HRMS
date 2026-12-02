@@ -8,6 +8,7 @@ the employee, never from what the screen shows:
 - Anyone else: the employee "doesn't exist" (404), so IDs can't be probed.
 """
 
+import calendar
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -93,6 +94,19 @@ FIELD_LABELS = {
     "bank_ifsc": "IFSC",
     "bank_name": "Bank name",
 }
+
+def add_months(d: date, months: int) -> date:
+    """Add calendar months to a date, clamping to the last day of the target month."""
+    month_index = d.month - 1 + months
+    year = d.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def probation_end_for(joining_date: date | None) -> date | None:
+    return add_months(joining_date, 3) if joining_date else None
+
 
 # Fields stored encrypted: form field -> (column, masking function)
 ENCRYPTED = {"pan": ("pan_encrypted", mask_pan), "bank_account_number": ("bank_account_encrypted", mask_account)}
@@ -246,6 +260,7 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
     return EmployeeDetail(
         **to_list_item(emp, personal=private).model_dump(),
         onboarding_status=emp.onboarding_status.value,
+        probation_end_date=emp.probation_end_date,
         shift=ShiftRef(id=emp.shift.id, name=emp.shift.name) if emp.shift else None,
         has_login=emp.user is not None,
         date_of_birth=emp.date_of_birth if private else None,
@@ -382,6 +397,7 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
+        "probation_end_date": probation_end_for(data.date_of_joining),
         "employment_type": data.employment_type,
         "department_id": data.department_id,
         "designation_id": data.designation_id,
@@ -473,6 +489,9 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
     )
     old_joining = emp.date_of_joining
     changes = _apply(db, emp, values)
+    if "date_of_joining" in values and emp.date_of_joining != old_joining:
+        emp.probation_end_date = probation_end_for(emp.date_of_joining)
+        emp.probation_reminder_sent_at = None
     if joining_changed_in_onboarding:
         from app.services.onboarding import void_offer_if_any
 

@@ -153,6 +153,7 @@ export type EmergencyContact = { name: string; relationship: string; phone: stri
 
 export type EmployeeDetail = EmployeeListItem & {
   onboarding_status: OnboardingStatus
+  probation_end_date?: string | null
   shift: { id: string; name: string } | null
   has_login: boolean
   date_of_birth: string | null

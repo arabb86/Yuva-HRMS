@@ -795,6 +795,8 @@ def change_joining_date(
                           {"date_of_joining": "That is already their joining date."})
     old_date = emp.date_of_joining
     emp.date_of_joining = new_date
+    emp.probation_end_date = emp_service.probation_end_for(new_date)
+    emp.probation_reminder_sent_at = None
     voided = void_offer_if_any(emp)
     if voided:
         notif.notify(
@@ -940,6 +942,68 @@ def send_due_reminders(db: Session, today: date | None = None) -> list[OutgoingE
         sent.append(_email(db, emp, "onboarding_reminder", joining=emp.date_of_joining.strftime("%d %b %Y")))
         audit.record(db, "onboarding.reminder.sent", actor_id=None, entity_type="employee", entity_id=emp.id,
                      details={"employee_id": emp.employee_code})
+        db.commit()
+    return sent
+
+
+def send_due_probation_reminders(db: Session, today: date | None = None) -> list[OutgoingEmail]:
+    """Send HR one email 7 days before an employee's 3-month probation ends, to confirm the employee."""
+    today = today or org_today()
+    window_end = today + timedelta(days=7)
+    window_start = today - timedelta(days=7)
+    candidates = db.scalars(
+        select(Employee.id).where(
+            Employee.employment_status == EmploymentStatus.active,
+            Employee.onboarding_status == OnboardingStatus.active,
+            Employee.probation_reminder_sent_at.is_(None),
+            Employee.probation_end_date.is_not(None),
+            Employee.probation_end_date <= window_end,
+            Employee.probation_end_date >= window_start,
+        )
+    ).all()
+    sent: list[OutgoingEmail] = []
+    for emp_id in candidates:
+        emp = db.scalar(select(Employee).where(Employee.id == emp_id).with_for_update(skip_locked=True, of=Employee))
+        if (
+            emp is None
+            or emp.probation_reminder_sent_at is not None
+            or emp.probation_end_date is None
+            or emp.onboarding_status != OnboardingStatus.active
+            or emp.employment_status != EmploymentStatus.active
+        ):
+            db.rollback()
+            continue
+        hr_users = notif.users_with_permission(db, "onboarding.manage", exclude_employee_id=emp.id)
+        if not hr_users:
+            db.rollback()
+            continue
+        emp.probation_reminder_sent_at = _now()
+        for hr_user in hr_users:
+            hr_emp = hr_user.employee
+            sent.append(
+                queue_email(
+                    db,
+                    to=hr_emp.work_email or hr_emp.personal_email,
+                    template="onboarding_probation_ending",
+                    context={
+                        "full_name": hr_emp.full_name,
+                        "employee_name": emp.full_name,
+                        "employee_code": emp.employee_code,
+                        "joining_date": emp.date_of_joining.strftime("%d %b %Y") if emp.date_of_joining else "Not set",
+                        "probation_end": emp.probation_end_date.strftime("%d %b %Y"),
+                        "link": f"{get_settings().frontend_url}/hr/employees/{emp.id}",
+                    },
+                    related_user_id=hr_user.id,
+                )
+            )
+        audit.record(
+            db,
+            "onboarding.probation_reminder.sent",
+            actor_id=None,
+            entity_type="employee",
+            entity_id=emp.id,
+            details={"employee_id": emp.employee_code, "probation_end_date": emp.probation_end_date.isoformat()},
+        )
         db.commit()
     return sent
 

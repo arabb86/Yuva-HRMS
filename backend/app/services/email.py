@@ -169,6 +169,12 @@ ONBOARDING_EMAILS = {
          f"Joining date: {c['joining_date']}\n"
          f"Total experience: {c['experience']}"],
     ),
+    "onboarding_probation_ending": lambda c, s: (
+        f"Probation ending soon: {c['employee_name']} ({c['employee_code']})",
+        [f"{c['employee_name']} ({c['employee_code']}) completes their 3-month probation on {c['probation_end']}.",
+         f"Joining date: {c['joining_date']}",
+         "Please review their progress and confirm their employment."],
+    ),
 }
 
 

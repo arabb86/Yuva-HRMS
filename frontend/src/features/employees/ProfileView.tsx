@@ -174,6 +174,7 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
           // "Joining" until the date arrives (20 Nov 2026); compared as YYYY-MM-DD in local time.
           [emp.date_of_joining && emp.date_of_joining > new Date().toLocaleDateString('en-CA') ? 'Joining' : 'Joined',
             emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
+          ['Probation ends', emp.probation_end_date ? formatDate(emp.probation_end_date) : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
       </InfoCard>

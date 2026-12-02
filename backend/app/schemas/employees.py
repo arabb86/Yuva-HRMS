@@ -177,6 +177,7 @@ class ShiftRef(BaseModel):
 
 class EmployeeDetail(EmployeeListItem):
     onboarding_status: str
+    probation_end_date: date | None = None
     shift: ShiftRef | None = None  # empty = the default shift
     has_login: bool
     # Present only for HR and the employee themselves:

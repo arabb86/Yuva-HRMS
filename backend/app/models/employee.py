@@ -119,6 +119,8 @@ class Employee(UUIDPk, Timestamps, Base):
     # Employment
     employment_type: Mapped[EmploymentType | None] = mapped_column(Enum(EmploymentType, name="employment_type"))
     date_of_joining: Mapped[date | None] = mapped_column(Date)
+    probation_end_date: Mapped[date | None] = mapped_column(Date)
+    probation_reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), index=True)
     designation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("designations.id", ondelete="RESTRICT"), index=True)
     location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("locations.id", ondelete="RESTRICT"), index=True)

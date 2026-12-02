@@ -638,3 +638,40 @@ def test_training_and_bank_details_required_before_activation(client):
     assert tick.status_code == 200 and tick.json()["completed_at"] is not None
     act_ok = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
     assert act_ok.status_code == 200 and act_ok.json()["status"] == "active"
+
+
+def test_probation_end_date_and_hr_reminder_seven_days_before(client):
+    h = _hr(client)
+    emp = _new_hire(client, h, "Aarav Mehta", joining=date(2027, 1, 15))
+    assert emp["probation_end_date"] == "2027-04-15"
+
+    # Profile also shows probation_end_date = 15 Apr 2027.
+    profile = client.get(f"/api/v1/employees/{emp['id']}", headers=h).json()
+    assert profile["probation_end_date"] == "2027-04-15"
+
+    # Activate employee directly for probation job check.
+    with SessionLocal() as db:
+        row = db.get(Employee, emp["id"])
+        row.onboarding_status = onboarding_service.OnboardingStatus.active
+        row.onboarding_completed_at = onboarding_service._now()
+        db.commit()
+
+    # On 7 Apr 2027 (8 days before): no reminder yet.
+    email_service.OUTBOX.clear()
+    with SessionLocal() as db:
+        assert onboarding_service.send_due_probation_reminders(db, date(2027, 4, 7)) == []
+
+    # On 8 Apr 2027 (7 days before 15 Apr 2027): HR gets one email.
+    with SessionLocal() as db:
+        sent = onboarding_service.send_due_probation_reminders(db, date(2027, 4, 8))
+    assert len(sent) == 1
+    assert sent[0].message["To"] == "hema@example.com"
+    assert "Aarav Mehta" in sent[0].message["Subject"]
+    body = sent[0].message.get_body(("plain",)).get_content()
+    assert "15 Apr 2027" in body
+
+    # Running again on 8 Apr or 9 Apr does not send a duplicate email.
+    with SessionLocal() as db:
+        assert onboarding_service.send_due_probation_reminders(db, date(2027, 4, 8)) == []
+        assert onboarding_service.send_due_probation_reminders(db, date(2027, 4, 9)) == []
+        assert db.scalar(select(AuditLog.id).where(AuditLog.action == "onboarding.probation_reminder.sent")) is not None
