@@ -5,7 +5,9 @@ import {
   ShieldAlert, Signature, Trash2, Upload, type LucideIcon,
 } from 'lucide-react'
 
+import { Link } from 'react-router-dom'
 import * as onbApi from '@/api/onboarding'
+import * as trApi from '@/api/training'
 import { ApiError } from '@/api/client'
 import type { DocumentRequirement, EmergencyContact, Gender, OnboardingView } from '@/api/types'
 import { Banner, Button, Card, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
@@ -27,7 +29,7 @@ const STEPS: { key: StepKey; label: string; icon: LucideIcon; covers: string[] }
   { key: 'review', label: 'Review and submit', icon: CheckCircle2, covers: [] },
 ]
 
-function Frame({ children }: { children: ReactNode }) {
+export function OnboardingFrame({ children, backToOnboarding = false }: { children: ReactNode; backToOnboarding?: boolean }) {
   const { signOut } = useAuth()
   return (
     <div className="min-h-dvh">
@@ -36,6 +38,9 @@ function Frame({ children }: { children: ReactNode }) {
           <LogoMark />
           <span className="text-[15.5px] font-bold tracking-[-0.01em]">YUVA HRMS</span>
           <div className="ml-auto flex items-center gap-2">
+            {backToOnboarding && (
+              <Link to="/onboarding"><Button variant="secondary" size="sm">Back to onboarding</Button></Link>
+            )}
             <Button variant="ghost" size="sm" onClick={() => signOut()}><LogOut aria-hidden className="size-4" /> Sign out</Button>
           </div>
         </div>
@@ -48,19 +53,19 @@ function Frame({ children }: { children: ReactNode }) {
 export function NewHirePage() {
   const q = useQuery({ queryKey: ['onboarding', 'me'], queryFn: onbApi.getMine })
   if (q.isPending) {
-    return <Frame><Skeleton className="mb-6 h-28 rounded-2xl" /><Skeleton className="h-96 rounded-2xl" /></Frame>
+    return <OnboardingFrame><Skeleton className="mb-6 h-28 rounded-2xl" /><Skeleton className="h-96 rounded-2xl" /></OnboardingFrame>
   }
   if (q.isError) {
-    return <Frame><Banner kind="bad" title="Couldn’t load your onboarding">{q.error instanceof ApiError ? q.error.message : 'Refresh to try again.'}</Banner></Frame>
+    return <OnboardingFrame><Banner kind="bad" title="Couldn’t load your onboarding">{q.error instanceof ApiError ? q.error.message : 'Refresh to try again.'}</Banner></OnboardingFrame>
   }
   const st = q.data.status
   return (
-    <Frame>
+    <OnboardingFrame>
       {st === 'submitted' ? <Submitted view={q.data} />
         : st === 'offer_released' ? <OfferToSign view={q.data} />
           : st === 'offer_signed' ? <OfferSent view={q.data} />
             : <Wizard view={q.data} />}
-    </Frame>
+    </OnboardingFrame>
   )
 }
 
@@ -988,15 +993,31 @@ function OfferToSign({ view }: { view: OnboardingView }) {
 function OfferSent({ view }: { view: OnboardingView }) {
   const toast = useToast()
   const offer = view.offer!
+  const trainings = useQuery({ queryKey: ['training', 'mine'], queryFn: trApi.mine })
+  const openTraining = (trainings.data ?? []).filter((a) => !a.completed_at)
+  const totalTraining = (trainings.data ?? []).length
   return (
     <Card className="mx-auto max-w-3xl p-8 text-center sm:p-10">
       <span className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-good-soft text-good"><CheckCircle2 aria-hidden className="size-8" /></span>
       <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Thanks, HR has your signed offer letter</h1>
       <p className="mx-auto mt-2 max-w-lg text-ink-2">
-        You sent it {offer.signed_at ? `on ${formatDateTime(offer.signed_at)}` : ''}. Once HR approves it, your account becomes fully active
-        and you’ll get a welcome email.
+        You sent it {offer.signed_at ? `on ${formatDateTime(offer.signed_at)}` : ''}.
+        {openTraining.length > 0
+          ? ' Complete your assigned new-joiner training so HR can activate your account.'
+          : ' Once HR approves it, your account becomes fully active and you’ll get a welcome email.'}
       </p>
       <OfferSteps at={4} />
+      {totalTraining > 0 && (
+        <div className="mt-6 text-left">
+          <Banner kind={openTraining.length > 0 ? 'attention' : 'good'}
+            title={openTraining.length > 0 ? `${openTraining.length} training${openTraining.length === 1 ? '' : 's'} to finish before activation` : 'All assigned training complete'}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>{openTraining.length > 0 ? openTraining.map((t) => t.program.title).join(', ') : 'You’ve completed all required new-joiner training.'}</span>
+              <Link to="/me/training"><Button size="sm" variant={openTraining.length > 0 ? 'primary' : 'secondary'}>{openTraining.length > 0 ? 'Open my training' : 'View training'}</Button></Link>
+            </div>
+          </Banner>
+        </div>
+      )}
       {offer.signed_id && (
         <div className="mt-6">
           <Button variant="secondary" onClick={async () => {

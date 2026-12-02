@@ -586,3 +586,55 @@ def test_salary_required_before_activation(client):
     v = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
     assert v["activate_blockers"] == [] and v["can_activate"] is True
     assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 200
+
+
+def test_training_and_bank_details_required_before_activation(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    mgr_id = _manager_id(client)
+
+    # Create and publish a new-joiner training program.
+    prog = client.post("/api/v1/training/programs", headers=h, json={"title": "POSH & Security", "for_new_joiners": True}).json()
+    client.post(f"/api/v1/training/programs/{prog['id']}/steps", headers=h, json={"kind": "text", "title": "Read policy", "body": "Read carefully."})
+    client.put(f"/api/v1/training/programs/{prog['id']}", headers=h, json={"title": "POSH & Security", "for_new_joiners": True, "status": "published"})
+
+    emp = _new_hire(client, h, "Sita Menon", reporting_manager_id=mgr_id)
+    _set_salary(client, h, emp)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+
+    # Uploading the signed offer assigns the new-joiner training right away.
+    up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
+    assert up.status_code == 201, up.text
+
+    # Temporary account can open and read the assigned training while still in offer_signed.
+    mine = client.get("/api/v1/me/training", headers=eh)
+    assert mine.status_code == 200 and len(mine.json()) == 1
+    aid = mine.json()[0]["id"]
+    step_id = client.get(f"/api/v1/me/training/{aid}", headers=eh).json()["steps"][0]["id"]
+
+    # Clear bank details via HR edit to verify bank-missing blocker too.
+    assert client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"bank_ifsc": None, "bank_name": None}).status_code == 200
+
+    # Activate is blocked while training is unfinished and bank details are missing, naming both.
+    v_blocked = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
+    assert v_blocked["can_activate"] is False
+    blockers_text = " ".join(v_blocked["activate_blockers"])
+    assert "POSH & Security" in blockers_text
+    assert "IFSC" in blockers_text and "Bank name" in blockers_text
+    act_fail = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert act_fail.status_code == 400
+    assert "POSH & Security" in act_fail.json()["details"]["onboarding"]
+
+    # Restore bank details; still blocked until training is finished.
+    assert client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"bank_ifsc": "HDFC0001234", "bank_name": "HDFC Bank"}).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
+
+    # Temporary account completes the training step; now activation succeeds.
+    tick = client.put(f"/api/v1/me/training/{aid}/steps/{step_id}", headers=eh, json={"done": True})
+    assert tick.status_code == 200 and tick.json()["completed_at"] is not None
+    act_ok = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert act_ok.status_code == 200 and act_ok.json()["status"] == "active"

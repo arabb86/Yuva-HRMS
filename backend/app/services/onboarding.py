@@ -32,6 +32,8 @@ from app.models import (
     EmploymentStatus,
     OnboardingStatus,
     ReviewStatus,
+    TrainingAssignment,
+    TrainingProgram,
     User,
 )
 from app.schemas.onboarding import (
@@ -214,6 +216,26 @@ def _has_active_reporting_manager(emp: Employee) -> bool:
     return "manager" in mgr.user.role_codes
 
 
+def _missing_bank_fields(emp: Employee) -> list[str]:
+    needed = {
+        "Account number": emp.bank_account_encrypted,
+        "IFSC": emp.bank_ifsc,
+        "Bank name": emp.bank_name,
+    }
+    return [label for label, value in needed.items() if not value]
+
+
+def _incomplete_trainings(db: Session, emp: Employee) -> list[str]:
+    return list(
+        db.scalars(
+            select(TrainingProgram.title)
+            .join(TrainingAssignment, TrainingAssignment.program_id == TrainingProgram.id)
+            .where(TrainingAssignment.employee_id == emp.id, TrainingAssignment.completed_at.is_(None))
+            .order_by(TrainingProgram.title)
+        ).all()
+    )
+
+
 def _reminder_due_on(emp: Employee, offset_days: int) -> date | None:
     return emp.date_of_joining + timedelta(days=offset_days) if emp.date_of_joining else None
 
@@ -265,6 +287,10 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
             activate_blockers.append("Choose a reporting manager before activating.")
         if not _has_effective_salary(db, emp):
             activate_blockers.append("Set the effective salary (yearly CTC) before activating.")
+        if missing_bank := _missing_bank_fields(emp):
+            activate_blockers.append(f"Bank details are missing ({', '.join(missing_bank)}).")
+        if unfinished := _incomplete_trainings(db, emp):
+            activate_blockers.append(f"New-joiner training is unfinished ({', '.join(unfinished)}).")
     offset = settings_service.get(db, "onboarding")["reminder_offset_days"]
 
     hr_view = not is_self and emp.user is not None
@@ -586,8 +612,11 @@ def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) ->
     return out
 
 
-def upload_signed_offer(db: Session, emp: Employee, *, data: bytes, filename: str | None, actor: User, meta: RequestMeta) -> None:
-    """The new hire sends back a signed scanned copy of the offer letter (PDF, JPG or PNG)."""
+def upload_signed_offer(db: Session, emp: Employee, *, data: bytes, filename: str | None, actor: User, meta: RequestMeta) -> OutgoingEmail | None:
+    """The new hire sends back a signed scanned copy of the offer letter (PDF, JPG or PNG).
+    Assigns any published new-joiner training so the candidate can complete it before activation (2 Dec 2026)."""
+    from app.services import training
+
     if emp.onboarding_status != OnboardingStatus.offer_released:
         raise conflict("offer_not_open", "There’s no offer letter waiting for your signature.")
     doc = emp_service.upload_document(db, emp, data=data, filename=filename, category=DocumentCategory.offer_letter,
@@ -609,7 +638,9 @@ def upload_signed_offer(db: Session, emp: Employee, *, data: bytes, filename: st
         entity=("employee", emp.id),
         actor_id=actor.id,
     )
+    training_email = training.assign_new_joiner(db, emp, actor, meta)
     db.commit()
+    return training_email
 
 
 def return_signed_offer(db: Session, emp: Employee, note: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
@@ -640,9 +671,7 @@ def return_signed_offer(db: Session, emp: Employee, note: str, actor: User, meta
 
 
 def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list[OutgoingEmail]:
-    """Completes onboarding and assigns the trainings meant for new joiners.
-    For a new hire this is HR approving the signed offer letter (19 Nov 2026)."""
-    from app.services import training
+    """Completes onboarding. For a new hire this is HR approving the signed offer letter (19 Nov 2026)."""
     if actor.employee_id == emp.id:
         raise forbidden("self_change_not_allowed", "You can’t approve your own onboarding.")
     v = view(db, emp, actor, "hr")
@@ -686,8 +715,6 @@ def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list
     )
     audit.record(db, "onboarding.completed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code})
-    if (m := training.assign_new_joiner(db, emp, actor, meta)) is not None:
-        out.append(m)
     db.commit()
     return out
 

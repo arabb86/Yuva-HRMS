@@ -20,7 +20,8 @@ export function RequireAuth() {
   if (status === 'loading') return <Splash />
   if (status === 'anonymous' || !me) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   if (me.must_change_password) return <Navigate to="/change-password" replace />
-  if (me.onboarding_status !== 'active' && location.pathname !== '/onboarding') return <Navigate to="/onboarding" replace />
+  const allowedInOnboarding = location.pathname === '/onboarding' || location.pathname.startsWith('/me/training')
+  if (me.onboarding_status !== 'active' && !allowedInOnboarding) return <Navigate to="/onboarding" replace />
   return <Outlet />
 }
 
