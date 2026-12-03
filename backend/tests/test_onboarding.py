@@ -12,6 +12,9 @@ from app.services import onboarding as onboarding_service
 from tests.conftest import auth, login, make_user
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+# The offer letter HR writes (3 Dec 2026): the body of the preview and release requests.
+LETTER = {"content": {"blocks": [{"type": "paragraph", "text": "Dear {{name}},"},
+                                 {"type": "paragraph", "text": "We are pleased to offer you employment. Date: {{release_date}}."}]}}
 NEW_PW = "Fresh-start-2026x"
 
 
@@ -102,7 +105,7 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     listed = client.get("/api/v1/onboarding", headers=h, params={"status": "submitted"}).json()
     assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] == 1
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["submitted"] == 1
-    no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert no.status_code == 400 and "Review 1 uploaded document" in no.json()["details"]["onboarding"]
 
     doc_id = pan_req["documents"][0]["id"]
@@ -110,10 +113,10 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     # A new hire isn't activated straight away: HR releases the offer letter first (19 Nov 2026).
     assert ok.json()["can_release_offer"] is True and ok.json()["can_activate"] is False and ok.json()["new_hire"] is True
     assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
-    preview = client.get(f"/api/v1/onboarding/{emp['id']}/offer-preview", headers=h)
+    preview = client.post(f"/api/v1/onboarding/{emp['id']}/offer-preview", headers=h, json=LETTER)
     assert preview.status_code == 200 and preview.content.startswith(b"%PDF")
 
-    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert rel.status_code == 200 and rel.json()["status"] == "offer_released" and rel.json()["offer"]["letter_id"]
     mail = next(m for m in reversed(email_service.OUTBOX) if m["Subject"].startswith("Your offer letter"))
     assert mail["To"] == "neha@example.com"

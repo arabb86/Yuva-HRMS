@@ -63,6 +63,15 @@ def read(key: str) -> bytes:
     return _path(key).read_bytes()
 
 
+def read_template(filename: str) -> bytes:
+    """A file from the Templates folder of the SharePoint library (e.g. the letterhead). Read fresh every time, never
+    kept. FileNotFoundError if it isn't there; StorageUnavailable if SharePoint can't be reached."""
+    try:
+        return sharepoint.download(f"{get_settings().sharepoint_templates_folder.strip('/')}/{filename}")
+    except sharepoint.SharePointError as exc:
+        raise StorageUnavailable(str(exc)) from exc
+
+
 def delete(key: str) -> None:
     if key.startswith(SHAREPOINT_PREFIX):
         return  # letters kept in SharePoint are never deleted by the HRMS

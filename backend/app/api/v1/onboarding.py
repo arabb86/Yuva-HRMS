@@ -10,6 +10,7 @@ from app.core.deps import current_user_onboarding, require, require_any
 from app.core.errors import bad_request
 from app.models import User
 from app.schemas.employees import EmergencyContactsIn
+from app.schemas.letters import DraftIn, DraftOut, LetterTextFull, LetterTextIn, LetterTextOut, OfferLetterIn, OfferLetterView
 from app.schemas.onboarding import (
     DocumentReviewIn,
     DocumentTypeIn,
@@ -26,6 +27,7 @@ from app.schemas.onboarding import (
     RolesIn,
 )
 from app.services import employees as emp_service
+from app.services import offer_letter as letters
 from app.services import onboarding as svc
 from app.services import settings as settings_service
 from app.services import users as user_service
@@ -215,21 +217,62 @@ def set_onboarding_roles(employee_id: uuid.UUID, body: RolesIn, request: Request
     return svc.view(db, emp, actor, rel)
 
 
-@router.get("/onboarding/{employee_id}/offer-preview")
-def preview_offer(employee_id: uuid.UUID, actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
-    """The offer letter as it would go out today, for HR to check before releasing. Nothing is saved or sent."""
-    emp, _ = _hr_target(db, actor, employee_id)
-    data, filename = svc.preview_offer(db, emp)
+def _offer_target(db: Session, actor: User, employee_id: uuid.UUID):
+    emp, rel = _hr_target(db, actor, employee_id)
+    if not svc.is_new_hire(emp):
+        raise bad_request("not_a_new_hire", "Only new hires get an offer letter.")
+    return emp, rel
+
+
+@router.get("/onboarding/{employee_id}/offer-letter", response_model=OfferLetterView)
+def offer_letter_editor(employee_id: uuid.UUID, actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """What the letter editor opens with: HR's saved draft for this new hire (if any) and the markers they can use."""
+    emp, _ = _offer_target(db, actor, employee_id)
+    return letters.editor_view(db, emp, svc.org_today())
+
+
+@router.put("/onboarding/{employee_id}/offer-letter-draft", response_model=DraftOut)
+def save_offer_letter_draft(employee_id: uuid.UUID, body: DraftIn, actor: User = Depends(require("onboarding.manage")),
+                            db: Session = Depends(get_db)):
+    """Saved as HR writes, so they can leave and come back. Not checked yet: a half-written letter is fine."""
+    emp, _ = _offer_target(db, actor, employee_id)
+    return letters.save_draft(db, emp, body, actor)
+
+
+@router.post("/onboarding/{employee_id}/offer-preview")
+def preview_offer(employee_id: uuid.UUID, body: OfferLetterIn, actor: User = Depends(require("onboarding.manage")),
+                  db: Session = Depends(get_db)):
+    """The letter HR has written, on the letterhead, as it would go out today. Nothing is saved or sent."""
+    emp, _ = _offer_target(db, actor, employee_id)
+    data, filename = svc.preview_offer(db, emp, body.content)
     return Response(content=data, media_type="application/pdf", headers={
         "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
 
 
 @router.post("/onboarding/{employee_id}/release-offer", response_model=OnboardingView)
-def release_offer(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
+def release_offer(employee_id: uuid.UUID, body: OfferLetterIn, request: Request, background: BackgroundTasks,
                   actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
     emp, rel = _hr_target(db, actor, employee_id)
-    background.add_task(deliver, svc.release_offer(db, emp, actor, RequestMeta.from_request(request)))
+    background.add_task(deliver, svc.release_offer(db, emp, body.content, actor, RequestMeta.from_request(request)))
     return svc.view(db, emp, actor, rel)
+
+
+@router.get("/letter-texts", response_model=list[LetterTextOut])
+def list_letter_texts(actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """Saved starting texts HR can begin a letter from."""
+    return letters.list_texts(db)
+
+
+@router.get("/letter-texts/{text_id}", response_model=LetterTextFull)
+def get_letter_text(text_id: uuid.UUID, actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    return letters.get_text(db, text_id)
+
+
+@router.post("/letter-texts", response_model=LetterTextFull, status_code=status.HTTP_201_CREATED)
+def create_letter_text(body: LetterTextIn, request: Request, actor: User = Depends(require("onboarding.manage")),
+                       db: Session = Depends(get_db)):
+    """HR saves a letter as a starting text. Never edited or deleted afterwards: a changed version gets a new name."""
+    return letters.create_text(db, body, actor, RequestMeta.from_request(request))
 
 
 @router.post("/onboarding/{employee_id}/return-signed-offer", response_model=OnboardingView)

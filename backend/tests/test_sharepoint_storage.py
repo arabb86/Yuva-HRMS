@@ -20,7 +20,7 @@ from app.services import email as email_service
 from app.services import employees as emp_service
 from app.services import ms_oauth
 from tests.conftest import make_user
-from tests.test_onboarding import PDF, _fill_everything, _hr, _new_hire, _sign_in_first_time, _types
+from tests.test_onboarding import LETTER, PDF, _fill_everything, _hr, _new_hire, _sign_in_first_time, _types
 
 SITE = "https://contoso.sharepoint.com/sites/Yuva-HRMS"
 
@@ -34,6 +34,11 @@ class FakeGraph:
         self.library = library
         self.down = False
         self.status_for_save: int | None = None
+
+    @property
+    def letters(self) -> dict[str, bytes]:
+        """Only the files the HRMS saved for employees (the Templates folder holds the letterhead)."""
+        return {p: b for p, b in self.files.items() if p.startswith("Employee-Docs/")}
 
     def __call__(self, s, method, url, *, token=None, data=None, content_type=None):
         self.calls.append((method, url, token))
@@ -65,6 +70,7 @@ class FakeGraph:
 @pytest.fixture
 def graph(monkeypatch):
     g = FakeGraph()
+    g.files["Templates/Yuva_Letter_Head.pdf"] = (Path(__file__).resolve().parents[1] / "app" / "assets" / "Yuva_Letter_Head.pdf").read_bytes()
     s = get_settings()
     monkeypatch.setattr(s, "sharepoint_enabled", True)
     monkeypatch.setattr(s, "sharepoint_site_url", SITE)
@@ -98,7 +104,7 @@ def _offer_ready(client):
 
 def test_offer_and_signed_offer_go_to_sharepoint_but_other_uploads_stay(client, graph):
     h, eh, emp = _offer_ready(client)
-    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert rel.status_code == 200, rel.text
     letter_id = rel.json()["offer"]["letter_id"]
     code = emp["employee_id"]
@@ -108,25 +114,25 @@ def test_offer_and_signed_offer_go_to_sharepoint_but_other_uploads_stay(client, 
     offer_key = docs["Offer letter"]
     assert offer_key.startswith(f"sharepoint:Employee-Docs/{code}/Offer letter - {code} - ") and offer_key.endswith(".pdf")
     assert not docs["PAN card"].startswith("sharepoint:")  # an onboarding upload is not a letter
-    assert len(graph.files) == 1 and next(iter(graph.files.values())).startswith(b"%PDF")
+    assert len(graph.letters) == 1 and next(iter(graph.letters.values())).startswith(b"%PDF")
 
     # The email still carries the PDF, and the new hire reads the letter back through the API.
     mail = next(m for m in reversed(email_service.OUTBOX) if m["Subject"].startswith("Your offer letter"))
     assert [p for p in mail.iter_attachments() if p.get_content_type() == "application/pdf"]
     got = client.get(f"/api/v1/onboarding/me/documents/{letter_id}/download", headers=eh)
-    assert got.status_code == 200 and got.content == next(iter(graph.files.values()))
+    assert got.status_code == 200 and got.content == next(iter(graph.letters.values()))
 
     signed = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
     assert signed.status_code == 201, signed.text
-    assert sorted(p.split("/", 2)[2].split(" - ")[0] for p in graph.files) == ["Offer letter", "Signed offer letter"]
-    assert all(p.startswith(f"Employee-Docs/{code}/") for p in graph.files)
+    assert sorted(p.split("/", 2)[2].split(" - ")[0] for p in graph.letters) == ["Offer letter", "Signed offer letter"]
+    assert all(p.startswith(f"Employee-Docs/{code}/") for p in graph.letters)
 
 
 def test_release_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph):
     h, eh, emp = _offer_ready(client)
     sent_before = len(email_service.OUTBOX)
     graph.down = True
-    r = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    r = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert r.status_code == 503 and r.json()["code"] == "storage_unavailable"
     assert "nothing was saved or sent" in r.json()["message"]
 
@@ -139,14 +145,14 @@ def test_release_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph
     assert client.get("/api/v1/onboarding/me", headers=eh).json()["status"] == "submitted"
 
     graph.down = False  # SharePoint is back: HR just clicks again
-    again = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    again = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert again.status_code == 200 and again.json()["status"] == "offer_released"
-    assert len(graph.files) == 1 and len(email_service.OUTBOX) == sent_before + 1
+    assert len(graph.letters) == 1 and len(email_service.OUTBOX) == sent_before + 1
 
 
 def test_reading_a_sharepoint_letter_while_it_is_down_says_try_again_not_missing(client, graph):
     h, eh, emp = _offer_ready(client)
-    letter_id = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).json()["offer"]["letter_id"]
+    letter_id = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).json()["offer"]["letter_id"]
     graph.down = True
     r = client.get(f"/api/v1/onboarding/me/documents/{letter_id}/download", headers=eh)
     assert r.status_code == 503 and r.json()["code"] == "storage_unavailable"  # not 410 "no longer available"
@@ -173,7 +179,7 @@ def test_nothing_changes_while_sharepoint_is_off(client, monkeypatch):
 
     monkeypatch.setattr(sharepoint, "_call", boom)
     h, eh, emp = _offer_ready(client)
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     with SessionLocal() as db:
         keys = [d.storage_key for d in db.scalars(select(EmployeeDocument).where(EmployeeDocument.employee_id == uuid.UUID(emp["id"])))]
     assert keys and not any(k.startswith("sharepoint:") for k in keys)

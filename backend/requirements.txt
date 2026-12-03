@@ -8,6 +8,7 @@ psycopg==3.3.8
 pydantic-settings==2.16.2
 pydantic==2.14.2
 PyJWT==2.15.1
+pypdf==6.17.0
 python-multipart==0.0.33
 reportlab==5.1.0
 SQLAlchemy==2.1.8

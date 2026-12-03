@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     sharepoint_client_id: str | None = None
     sharepoint_client_secret: str | None = None
     sharepoint_timeout_seconds: int = 20
+    # The YUVA letterhead (a one-page PDF) every letter is written on, fetched from this folder of the library each
+    # time a letter is previewed or released. While SharePoint is off (developer machines only) a copy bundled in
+    # app/assets is used instead; with SharePoint on it is never used, so a stale copy can't be sent.
+    sharepoint_templates_folder: str = "Templates"
+    sharepoint_letterhead_file: str = "Yuva_Letter_Head.pdf"
+    # Optional PDF added after the offer letter, the same for everyone (e.g. "Annexures.pdf"). Empty: nothing is added.
+    sharepoint_annexures_file: str | None = None
 
     # --- Background jobs ----------------------------------------------------
     # Runs the onboarding reminder check inside the API process every RUN_JOBS_EVERY_MINUTES.

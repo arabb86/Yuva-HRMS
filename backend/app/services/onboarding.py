@@ -30,6 +30,7 @@ from app.models import (
     ReviewStatus,
     User,
 )
+from app.schemas.letters import LetterContent
 from app.schemas.onboarding import (
     ChecklistItem,
     DocumentRequirement,
@@ -43,7 +44,7 @@ from app.schemas.onboarding import (
     OnboardingView,
     RoleChoice,
 )
-from app.services import audit, offer_letter_pdf
+from app.services import audit, offer_letter
 from app.services import employees as emp_service
 from app.services import notifications as notif
 from app.services import settings as settings_service
@@ -382,20 +383,20 @@ def _letter_filename(emp: Employee) -> str:
     return f"Offer letter - {emp.full_name}.pdf"
 
 
-def preview_offer(db: Session, emp: Employee) -> tuple[bytes, str]:
-    """The letter as it would go out today. Nothing is saved or sent."""
-    return offer_letter_pdf.render(name=emp.full_name, released_on=org_today()), _letter_filename(emp)
+def preview_offer(db: Session, emp: Employee, content: LetterContent) -> tuple[bytes, str]:
+    """The letter HR has written, as it would go out today. Nothing is saved or sent."""
+    return offer_letter.render(emp, content, org_today()), _letter_filename(emp)
 
 
-def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
-    """HR has checked the details and documents: create the letter, keep a copy, email it to the new hire."""
+def release_offer(db: Session, emp: Employee, content: LetterContent, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """HR has checked the details and documents and written the letter: make the PDF, keep a copy, email it to the new hire."""
     if actor.employee_id == emp.id:
         raise forbidden("self_change_not_allowed", "You can’t review your own onboarding.")
     v = view(db, emp, actor, "hr")
     if v.release_blockers:
         raise AppError(400, "cannot_release_offer", "The offer letter can’t be released yet.",
                        {"onboarding": " ".join(v.release_blockers)})
-    pdf, filename = preview_offer(db, emp)
+    pdf, filename = preview_offer(db, emp, content)  # stops here if a marker can't be filled or SharePoint is unreachable
     doc = emp_service.upload_document(db, emp, data=pdf, filename=filename, category=DocumentCategory.offer_letter,
                                       title="Offer letter", actor=actor, meta=meta)
     emp.offer_letter_id = doc.id
@@ -418,7 +419,7 @@ def release_offer(db: Session, emp: Employee, actor: User, meta: RequestMeta) ->
         actor_id=actor.id,
     )
     audit.record(db, "onboarding.offer.released", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
-                 details={"employee_id": emp.employee_code})
+                 details={"employee_id": emp.employee_code, "starting_text": offer_letter.starting_text_used(db, emp)})
     db.commit()
     return out
 
