@@ -10,7 +10,7 @@ the employee, never from what the screen shows:
 
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import PurePath
 
 from sqlalchemy import func, or_, select
@@ -551,6 +551,19 @@ def document_out(d: EmployeeDocument, uploaded_by: str | None) -> DocumentOut:
     )
 
 
+# Letters go to SharePoint when it is switched on; every other upload stays on the server.
+LETTER_CATEGORIES = {DocumentCategory.offer_letter, DocumentCategory.exit_letter}
+
+
+def storage_unavailable(*, saving: bool) -> AppError:
+    """503 for a file kept in SharePoint while SharePoint can't be reached: nothing was changed, try again later."""
+    if saving:
+        return AppError(503, "storage_unavailable",
+                        "SharePoint can’t be reached right now, so nothing was saved or sent. Try again in a few minutes.")
+    return AppError(503, "storage_unavailable",
+                    "This file is kept in SharePoint, which can’t be reached right now. Try again in a few minutes.")
+
+
 def upload_document(db: Session, emp: Employee, *, data: bytes, filename: str | None, category: DocumentCategory,
                     title: str | None, actor: User, meta: RequestMeta, document_type_id: uuid.UUID | None = None,
                     review_status: ReviewStatus | None = None) -> EmployeeDocument:
@@ -565,7 +578,15 @@ def upload_document(db: Session, emp: Employee, *, data: bytes, filename: str | 
     ctype, ext = sniffed
     clean_name = _safe_filename(filename)
     clean_title = " ".join((title or "").split())[:150] or PurePath(clean_name).stem[:150]
-    key = storage.save(data, f"employees/{emp.id}", ext)
+    try:
+        if category in LETTER_CATEGORIES:
+            today = (datetime.now(timezone.utc) + timedelta(minutes=get_settings().org_utc_offset_minutes)).date()
+            key = storage.save_letter(data, local_prefix=f"employees/{emp.id}", extension=ext, folder=emp.employee_code,
+                                      filename=f"{clean_title} - {emp.employee_code} - {today.isoformat()}{ext}", content_type=ctype)
+        else:
+            key = storage.save(data, f"employees/{emp.id}", ext)
+    except storage.StorageUnavailable:
+        raise storage_unavailable(saving=True) from None
     doc = EmployeeDocument(employee_id=emp.id, category=category, title=clean_title, original_filename=clean_name,
                            content_type=ctype, size_bytes=len(data), storage_key=key, uploaded_by_id=actor.id,
                            document_type_id=document_type_id, review_status=review_status)
@@ -599,6 +620,8 @@ def download_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User
         data = storage.read(doc.storage_key)
     except FileNotFoundError:
         raise AppError(410, "file_missing", "This file is no longer available. Ask HR to upload it again.") from None
+    except storage.StorageUnavailable:
+        raise storage_unavailable(saving=False) from None
     audit.record(db, "employee.document.downloaded", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "title": doc.title})
     db.commit()

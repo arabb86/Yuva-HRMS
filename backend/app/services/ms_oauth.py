@@ -46,6 +46,7 @@ def forget_token() -> None:
     """Drop cached tokens, e.g. after the mail server refused one."""
     with _lock:
         _cached.clear()
+        _graph_cached.clear()
 
 
 def xoauth2(username: str, token: str) -> str:
@@ -54,17 +55,22 @@ def xoauth2(username: str, token: str) -> str:
 
 
 def _fetch(s: Settings) -> tuple[str, int]:
+    return request_token(s.ms_tenant_id, s.ms_client_id, s.ms_client_secret, SCOPE, s.smtp_timeout_seconds)
+
+
+def request_token(tenant: str | None, client_id: str | None, client_secret: str | None, scope: str, timeout: int) -> tuple[str, int]:
+    """Swap a client ID and secret for a short-lived token (client-credentials flow) for one Microsoft service."""
     body = urllib.parse.urlencode({
-        "client_id": s.ms_client_id,
-        "client_secret": s.ms_client_secret,
-        "scope": SCOPE,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "scope": scope,
         "grant_type": "client_credentials",
     }).encode()
-    url = TOKEN_URL.format(tenant=urllib.parse.quote(s.ms_tenant_id or "", safe=""))
+    url = TOKEN_URL.format(tenant=urllib.parse.quote(tenant or "", safe=""))
     request = urllib.request.Request(url, data=body, method="POST",
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urllib.request.urlopen(request, timeout=s.smtp_timeout_seconds) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.load(response)
     except urllib.error.HTTPError as exc:
         try:
@@ -76,6 +82,22 @@ def _fetch(s: Settings) -> tuple[str, int]:
     if not token:
         raise MicrosoftSignInError("Microsoft returned no token")
     return token, int(data.get("expires_in", 3600))
+
+
+GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+_graph_cached: dict[tuple[str, str], tuple[str, float]] = {}  # (tenant, client) -> (token, valid until)
+
+
+def get_graph_token(tenant: str | None, client_id: str | None, client_secret: str | None, timeout: int) -> str:
+    """A Microsoft Graph token for SharePoint (same sign-in as the mail token, different service). Kept in memory, never logged."""
+    key = (tenant or "", client_id or "")
+    with _lock:
+        hit = _graph_cached.get(key)
+        if hit and hit[1] > time.monotonic():
+            return hit[0]
+        token, expires_in = request_token(tenant, client_id, client_secret, GRAPH_SCOPE, timeout)
+        _graph_cached[key] = (token, time.monotonic() + max(expires_in - REFRESH_EARLY_SECONDS, 60))
+        return token
 
 
 def _describe(detail: dict) -> str:
