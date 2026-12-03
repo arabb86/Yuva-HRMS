@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
-  Send, ShieldCheck, UserPlus, X,
+  ShieldCheck, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -18,6 +18,7 @@ import { NoAccess, NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
 import { formatDateTime, timeAgo } from '@/lib/format'
 import { GENDERS, ONBOARDING_STATUS, formatDate } from '@/lib/labels'
+import { OfferLetterEditor } from './OfferLetterEditor'
 import { DocumentRow } from './NewHirePage'
 import { RolePicker, useAssignableRoles } from './RolePicker'
 
@@ -221,11 +222,6 @@ function Review({ view }: { view: OnboardingView }) {
   })
   const [releasing, setReleasing] = useState(false)
   const [returningOffer, setReturningOffer] = useState(false)
-  const release = useMutation({
-    mutationFn: () => onbApi.releaseOffer(e.id),
-    onSuccess: async (v) => { await apply(v); setReleasing(false); toast('good', `Offer letter emailed to ${e.full_name.split(' ')[0]}.`) },
-    onError: fail,
-  })
   const returnOffer = useMutation({
     mutationFn: () => onbApi.returnSignedOffer(e.id, note.trim()),
     onSuccess: async (v) => { await apply(v); setReturningOffer(false); setNote(''); toast('good', `Asked ${e.full_name.split(' ')[0]} to upload it again.`) },
@@ -290,10 +286,7 @@ function Review({ view }: { view: OnboardingView }) {
             {/* New hires: an offer letter before the account is active (19 Nov 2026). */}
             {view.status === 'submitted' && view.new_hire && (
               <>
-                <Button variant="secondary" onClick={() => onbApi.previewOffer(e.id, e.full_name).catch(() => toast('bad', 'Couldn’t open the letter.'))}>
-                  <FileText aria-hidden className="size-4" /> Preview offer letter
-                </Button>
-                <Button disabled={!view.can_release_offer} onClick={() => setReleasing(true)}><Send aria-hidden className="size-4" /> Release offer letter</Button>
+                <Button disabled={!view.can_release_offer} onClick={() => setReleasing(true)}><FileText aria-hidden className="size-4" /> Write offer letter</Button>
               </>
             )}
             {view.status === 'offer_signed' && (
@@ -446,17 +439,8 @@ function Review({ view }: { view: OnboardingView }) {
         </form>
       </Dialog>
       <FileViewer file={viewing} onClose={() => setViewing(null)} />
-      <Dialog open={releasing} onClose={() => setReleasing(false)} title="Release the offer letter?"
-        description={`The letter, with ${e.full_name}’s name and today’s date, is emailed to ${e.personal_email} as a PDF. Their details stay locked, and their account stays temporary until you approve the signed copy.`}>
-        <div className="flex flex-col gap-4">
-          <button type="button" className="self-start text-[14px] font-semibold text-brand hover:underline"
-            onClick={() => onbApi.previewOffer(e.id, e.full_name).catch(() => toast('bad', 'Couldn’t open the letter.'))}>Preview the letter first</button>
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setReleasing(false)}>Cancel</Button>
-            <Button busy={release.isPending} onClick={() => release.mutate()}><Send aria-hidden className="size-4" /> Release and email</Button>
-          </div>
-        </div>
-      </Dialog>
+      {releasing && <OfferLetterEditor onClose={() => setReleasing(false)} employeeId={e.id} name={e.full_name} email={e.personal_email}
+        canRelease={view.can_release_offer} onReleased={async (v) => { await apply(v); setReleasing(false) }} />}
       <Dialog open={returningOffer} onClose={() => setReturningOffer(false)} title="Ask them to upload the signed letter again?"
         description={`${e.full_name} gets an email with your note and uploads the signed copy again.`}>
         <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (note.trim().length >= 3) returnOffer.mutate() }}>
