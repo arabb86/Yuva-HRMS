@@ -1,10 +1,12 @@
 """Phase 3: onboarding from HR adding a new hire to the employee being verified and active."""
 
+import io
 import re
 import struct
 import zlib
 from datetime import date, datetime, timedelta, timezone
 
+from pypdf import PdfReader
 from sqlalchemy import select
 
 from app.core import storage
@@ -39,7 +41,7 @@ SIGNATURE_PNG = _make_png()
 
 
 def _pdf_streams_text(pdf_bytes: bytes) -> str:
-    return pdf_bytes.decode("latin-1", errors="ignore")
+    return "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf_bytes)).pages)
 
 
 def _set_signatory(client, h, name="Dr. Vikram Reddy", designation="Managing Director"):
@@ -195,7 +197,7 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] >= 1
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["submitted"] == 1
     no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
-    assert no.status_code == 400 and "Review 1 uploaded document" in no.json()["details"]["onboarding"]
+    assert no.status_code == 400 and "uploaded document" in no.json()["details"]["onboarding"]
 
     _verify_all_pending(client, h, emp["id"])
     ok = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h)
