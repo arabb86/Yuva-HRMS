@@ -976,3 +976,34 @@ def test_non_new_joiner_training_does_not_block_activation(client):
 
     act = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
     assert act.status_code == 200 and act.json()["status"] == "active"
+
+
+def test_offer_signed_candidate_with_no_training_gets_assigned_on_view(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    mgr_id = _manager_id(client)
+
+    prog = client.post("/api/v1/training/programs", headers=h, json={"title": "Code of Conduct", "for_new_joiners": True}).json()
+    client.post(f"/api/v1/training/programs/{prog['id']}/steps", headers=h, json={"kind": "text", "title": "Read", "body": "Rules."})
+    client.put(f"/api/v1/training/programs/{prog['id']}", headers=h,
+               json={"title": "Code of Conduct", "for_new_joiners": True, "status": "published"})
+
+    # Simulate a candidate already in offer_signed before new-joiner training existed.
+    emp = _new_hire(client, h, "Dev Sharma", reporting_manager_id=mgr_id)
+    _set_salary(client, h, emp)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
+    with SessionLocal() as db:
+        row = db.get(Employee, emp["id"])
+        row.onboarding_status = onboarding_service.OnboardingStatus.offer_signed
+        db.commit()
+
+    # First view assigns the published new-joiner training and blocks activation until finished.
+    v = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h)
+    assert v.status_code == 200
+    assert v.json()["can_activate"] is False
+    assert any("Code of Conduct" in b for b in v.json()["activate_blockers"])
+    mine = client.get("/api/v1/me/training", headers=eh).json()
+    assert [a["program"]["title"] for a in mine] == ["Code of Conduct"]

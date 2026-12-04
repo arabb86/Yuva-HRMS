@@ -302,6 +302,16 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
                 "Add the Director’s name, designation and signature in Onboarding settings before releasing the offer letter."
             )
         if st == OnboardingStatus.offer_signed:
+            has_nj_training = db.scalar(
+                select(TrainingAssignment.id)
+                .where(TrainingAssignment.employee_id == emp.id, TrainingAssignment.source == AssignSource.new_joiner)
+                .limit(1)
+            ) is not None
+            if not has_nj_training:
+                from app.services import training
+
+                if training.assign_new_joiner(db, emp, viewer, RequestMeta(ip=None, user_agent=None)) is not None:
+                    db.commit()
             activate_blockers = []
         elif st == OnboardingStatus.offer_released:
             activate_blockers = ["Waiting for the new hire to upload the signed offer letter."]
