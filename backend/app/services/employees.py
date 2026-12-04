@@ -387,15 +387,9 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     _active_org(db, Designation, data.designation_id, "designation_id")
     _active_org(db, Location, data.location_id, "location_id")
     if not data.skip_onboarding:
-        from app.services.onboarding import org_today
+        from app.services.onboarding import require_three_day_notice
 
-        earliest = org_today() + timedelta(days=3)
-        if data.date_of_joining < earliest:
-            raise bad_request(
-                "joining_too_soon",
-                f"The joining date must be at least 3 days after today ({earliest.strftime('%d %b %Y')} or later).",
-                {"date_of_joining": f"Choose {earliest.strftime('%d %b %Y')} or a later date (at least 3 days after today)."},
-            )
+        require_three_day_notice(data.date_of_joining)
     if data.reporting_manager_id:
         from app.models import Role
         mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == data.reporting_manager_id, Role.code == "manager"))
@@ -506,15 +500,22 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         and values["date_of_joining"] != emp.date_of_joining
         and emp.onboarding_status not in (OnboardingStatus.active, OnboardingStatus.cancelled)
     )
+    if "date_of_joining" in values and values["date_of_joining"] is not None and values["date_of_joining"] != emp.date_of_joining:
+        from app.services.onboarding import is_new_hire, require_three_day_notice
+
+        if is_new_hire(emp):
+            require_three_day_notice(values["date_of_joining"])
     old_joining = emp.date_of_joining
     changes = _apply(db, emp, values)
     if "date_of_joining" in values and emp.date_of_joining != old_joining:
         emp.probation_end_date = probation_end_for(emp.date_of_joining)
         emp.probation_reminder_sent_at = None
     if joining_changed_in_onboarding:
-        from app.services.onboarding import void_offer_if_any
+        from app.services.onboarding import notify_offer_voided, void_offer_if_any
 
         voided = void_offer_if_any(emp)
+        if voided and emp.date_of_joining is not None:
+            notify_offer_voided(db, emp, emp.date_of_joining, actor.id)
         audit.record(
             db,
             "onboarding.joining_date_changed",

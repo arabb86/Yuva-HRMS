@@ -794,6 +794,30 @@ def void_offer_if_any(emp: Employee) -> bool:
     return had
 
 
+def require_three_day_notice(joining_date: date) -> None:
+    """New-hire joining dates must be at least 3 days after today."""
+    earliest = org_today() + timedelta(days=3)
+    if joining_date < earliest:
+        raise bad_request(
+            "joining_too_soon",
+            f"The joining date must be at least 3 days after today ({earliest.strftime('%d %b %Y')} or later).",
+            {"date_of_joining": f"Choose {earliest.strftime('%d %b %Y')} or a later date (at least 3 days after today)."},
+        )
+
+
+def notify_offer_voided(db: Session, emp: Employee, new_date: date, actor_id: uuid.UUID) -> None:
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "onboarding_joining_date_changed",
+        "onboarding",
+        f"Your joining date is now {new_date.strftime('%d %b %Y')}. HR will send a revised offer letter.",
+        link="/onboarding",
+        entity=("employee", emp.id),
+        actor_id=actor_id,
+    )
+
+
 def change_joining_date(
     db: Session,
     emp: Employee,
@@ -808,9 +832,7 @@ def change_joining_date(
         raise conflict("onboarding_closed", "The joining date can only be changed on an onboarding that isn’t yet active.")
     if not is_new_hire(emp):
         raise conflict("not_a_new_hire", "Only a new hire’s joining date can be changed here.")
-    if new_date < org_today():
-        raise bad_request("past_date", "Choose today or a future joining date.",
-                          {"date_of_joining": "Choose today or a later date."})
+    require_three_day_notice(new_date)
     if new_date == emp.date_of_joining:
         raise bad_request("same_date", "Choose a new joining date.",
                           {"date_of_joining": "That is already their joining date."})
@@ -820,16 +842,7 @@ def change_joining_date(
     emp.probation_reminder_sent_at = None
     voided = void_offer_if_any(emp)
     if voided:
-        notif.notify(
-            db,
-            notif.active_user_id(emp),
-            "onboarding_joining_date_changed",
-            "onboarding",
-            f"Your joining date is now {new_date.strftime('%d %b %Y')}. HR will send a revised offer letter.",
-            link="/onboarding",
-            entity=("employee", emp.id),
-            actor_id=actor.id,
-        )
+        notify_offer_voided(db, emp, new_date, actor.id)
     audit.record(
         db,
         "onboarding.joining_date_changed",

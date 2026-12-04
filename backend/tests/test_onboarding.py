@@ -892,3 +892,44 @@ def test_flagged_existing_staff_cannot_be_cancelled_or_redated(client):
     assert after["status"] == "in_progress"
     assert after["employee"]["date_of_joining"] == orig_joining.isoformat()
     assert after["employee"]["employment_status"] == "active"
+
+
+def test_three_day_notice_on_all_routes_and_current_staff_past_date(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    today = onboarding_service.org_today()
+
+    emp = _new_hire(client, h, "Ritu Verma", joining=today + timedelta(days=5))
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
+
+    too_soon = (today + timedelta(days=2)).isoformat()
+    min_ok = (today + timedelta(days=3)).isoformat()
+    later_ok = (today + timedelta(days=4)).isoformat()
+
+    # Change joining date route refuses today+2 and accepts today+3.
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/change-joining-date", headers=h,
+                       json={"date_of_joining": too_soon}).status_code == 400
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/change-joining-date", headers=h,
+                       json={"date_of_joining": min_ok}).status_code == 200
+
+    # Re-release offer, then test profile PATCH route: refuses today+2, accepts today+4, voids offer & notifies candidate.
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
+    assert client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"date_of_joining": too_soon}).status_code == 400
+    patched = client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"date_of_joining": later_ok})
+    assert patched.status_code == 200 and patched.json()["date_of_joining"] == later_ok
+    notes = client.get("/api/v1/notifications", headers=eh).json()
+    assert any(n["kind"] == "onboarding_joining_date_changed" for n in notes["items"])
+
+    # Current employee's past joining date can still be edited.
+    staff = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Suresh Nair", "personal_email": "suresh@example.com",
+        "date_of_joining": "2024-01-10", "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210",
+    }).json()
+    past_edit = client.patch(f"/api/v1/employees/{staff['id']}", headers=h, json={"date_of_joining": "2023-12-01"})
+    assert past_edit.status_code == 200 and past_edit.json()["date_of_joining"] == "2023-12-01"
