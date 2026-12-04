@@ -942,3 +942,37 @@ def test_three_day_notice_on_all_routes_and_current_staff_past_date(client):
     }).json()
     past_edit = client.patch(f"/api/v1/employees/{staff['id']}", headers=h, json={"date_of_joining": "2023-12-01"})
     assert past_edit.status_code == 200 and past_edit.json()["date_of_joining"] == "2023-12-01"
+
+
+def test_non_new_joiner_training_does_not_block_activation(client):
+    h = _hr(client)
+    _set_signatory(client, h)
+    _types(client, h)
+    mgr_id = _manager_id(client)
+
+    # Published non-new-joiner course.
+    extra = client.post("/api/v1/training/programs", headers=h, json={"title": "Optional Workshop", "for_new_joiners": False}).json()
+    client.post(f"/api/v1/training/programs/{extra['id']}/steps", headers=h, json={"kind": "text", "title": "Read", "body": "Notes."})
+    client.put(f"/api/v1/training/programs/{extra['id']}", headers=h,
+               json={"title": "Optional Workshop", "for_new_joiners": False, "status": "published"})
+
+    emp = _new_hire(client, h, "Ananya Das", reporting_manager_id=mgr_id)
+    _set_salary(client, h, emp)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
+    assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
+    assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
+                       files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
+    signed_doc_id = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()["offer"]["signed_id"]
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/documents/{signed_doc_id}/review",
+                       headers=h, json={"status": "verified"}).status_code == 200
+
+    # Assign the non-new-joiner course directly (source=person) and leave it unfinished.
+    assert client.post(f"/api/v1/training/programs/{extra['id']}/assign", headers=h,
+                       json={"employee_ids": [emp["id"]]}).status_code == 200
+
+    act = client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h)
+    assert act.status_code == 200 and act.json()["status"] == "active"

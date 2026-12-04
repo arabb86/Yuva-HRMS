@@ -24,6 +24,7 @@ from app.core import storage
 from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.models import (
+    AssignSource,
     DocumentCategory,
     DocumentType,
     Employee,
@@ -249,7 +250,11 @@ def _incomplete_trainings(db: Session, emp: Employee) -> list[str]:
         db.scalars(
             select(TrainingProgram.title)
             .join(TrainingAssignment, TrainingAssignment.program_id == TrainingProgram.id)
-            .where(TrainingAssignment.employee_id == emp.id, TrainingAssignment.completed_at.is_(None))
+            .where(
+                TrainingAssignment.employee_id == emp.id,
+                TrainingAssignment.source == AssignSource.new_joiner,
+                TrainingAssignment.completed_at.is_(None),
+            )
             .order_by(TrainingProgram.title)
         ).all()
     )
