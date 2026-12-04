@@ -44,8 +44,9 @@ def save(data: bytes, prefix: str, extension: str) -> str:
     return key
 
 
-def save_letter(data: bytes, *, local_prefix: str, extension: str, folder: str, filename: str, content_type: str) -> str:
-    """Saves a letter: in SharePoint (<employee folder>/<folder>/<filename>) when it is switched on, else like save()."""
+def save_employee_document(data: bytes, *, local_prefix: str, extension: str, folder: str, filename: str, content_type: str) -> str:
+    """Saves an employee document (a letter or an onboarding upload): in SharePoint
+    (<employee folder>/<folder>/<filename>) when it is switched on, else like save()."""
     if not get_settings().sharepoint_enabled:
         return save(data, local_prefix, extension)
     try:

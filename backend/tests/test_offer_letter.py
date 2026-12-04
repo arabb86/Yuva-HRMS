@@ -238,7 +238,7 @@ def test_release_sends_the_letter_hr_wrote_and_it_matches_the_preview(client, gr
     sent = next(p for p in mail.iter_attachments() if p.get_content_type() == "application/pdf").get_content()
     assert _text_of(sent) == previewed and "Dear Neha Joshi, welcome as Software Engineer." in " ".join(previewed.split())
     assert "Extra line HR added by hand." in previewed and "www.yuva-ai.com" in previewed  # on the letterhead
-    (saved,) = graph.letters.values()
+    (saved,) = (b for path, b in graph.letters.items() if "/Offer letter - " in path)
     assert _text_of(saved) == previewed  # the copy kept in SharePoint is the one that was emailed
     with SessionLocal() as db:
         event = db.scalars(select(AuditLog).where(AuditLog.action == "onboarding.offer.released")).one()
@@ -268,7 +268,8 @@ def test_release_stops_when_the_letterhead_cannot_be_fetched(client, graph):  # 
     with SessionLocal() as db:
         assert db.get(Employee, uuid.UUID(emp["id"])).offer_letter_id is None
         assert db.scalars(select(EmployeeDocument).where(EmployeeDocument.title == "Offer letter")).first() is None
-    assert len(email_service.OUTBOX) == sent and graph.letters == {}  # nothing sent, nothing saved
+    assert len(email_service.OUTBOX) == sent  # nothing sent
+    assert not any("/Offer letter - " in path for path in graph.letters)  # and no letter saved
     graph.files["Templates/Yuva_Letter_Head.pdf"] = LETTERHEAD  # fixed in SharePoint: HR just clicks again
     assert _release(client, h, emp).status_code == 200
 

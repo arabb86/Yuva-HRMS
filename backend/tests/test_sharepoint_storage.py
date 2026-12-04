@@ -102,7 +102,7 @@ def _offer_ready(client):
 
 # ---------------------------------------------------------------- the offer letter journey
 
-def test_offer_and_signed_offer_go_to_sharepoint_but_other_uploads_stay(client, graph):
+def test_the_whole_onboarding_journey_is_saved_in_sharepoint(client, graph):
     h, eh, emp = _offer_ready(client)
     rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert rel.status_code == 200, rel.text
@@ -113,19 +113,54 @@ def test_offer_and_signed_offer_go_to_sharepoint_but_other_uploads_stay(client, 
         docs = {d.title: d.storage_key for d in db.scalars(select(EmployeeDocument).where(EmployeeDocument.employee_id == uuid.UUID(emp["id"])))}
     offer_key = docs["Offer letter"]
     assert offer_key.startswith(f"sharepoint:Employee-Docs/{code}/Offer letter - {code} - ") and offer_key.endswith(".pdf")
-    assert not docs["PAN card"].startswith("sharepoint:")  # an onboarding upload is not a letter
-    assert len(graph.letters) == 1 and next(iter(graph.letters.values())).startswith(b"%PDF")
+    assert docs["PAN card"].startswith(f"sharepoint:Employee-Docs/{code}/PAN card - {code} - ")  # onboarding uploads too (4 Dec 2026)
+    assert len(graph.letters) == 2 and all(p.startswith(f"Employee-Docs/{code}/") for p in graph.letters)
+    assert graph.letters[f"Employee-Docs/{code}/{offer_key.rsplit('/', 1)[1]}"].startswith(b"%PDF")
 
     # The email still carries the PDF, and the new hire reads the letter back through the API.
     mail = next(m for m in reversed(email_service.OUTBOX) if m["Subject"].startswith("Your offer letter"))
     assert [p for p in mail.iter_attachments() if p.get_content_type() == "application/pdf"]
     got = client.get(f"/api/v1/onboarding/me/documents/{letter_id}/download", headers=eh)
-    assert got.status_code == 200 and got.content == next(iter(graph.letters.values()))
+    assert got.status_code == 200 and got.content == graph.letters[offer_key.removeprefix("sharepoint:")]
 
     signed = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
     assert signed.status_code == 201, signed.text
-    assert sorted(p.split("/", 2)[2].split(" - ")[0] for p in graph.letters) == ["Offer letter", "Signed offer letter"]
+    assert sorted(p.split("/", 2)[2].split(" - ")[0] for p in graph.letters) == ["Offer letter", "PAN card", "Signed offer letter"]
     assert all(p.startswith(f"Employee-Docs/{code}/") for p in graph.letters)
+
+
+def test_an_onboarding_upload_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph):
+    h = _hr(client)
+    emp = _new_hire(client, h)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    pan = _types(client, h)["PAN card"]
+    graph.down = True
+    r = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": pan},
+                    files={"file": ("pan.pdf", PDF, "application/pdf")})
+    assert r.status_code == 503 and r.json()["code"] == "storage_unavailable"
+    with SessionLocal() as db:
+        assert db.scalars(select(EmployeeDocument).where(EmployeeDocument.employee_id == uuid.UUID(emp["id"]))).first() is None
+    assert graph.letters == {}  # nothing saved anywhere
+    graph.down = False
+    again = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": pan},
+                        files={"file": ("pan.pdf", PDF, "application/pdf")})
+    assert again.status_code == 201
+    (path,) = graph.letters
+    assert path.startswith(f"Employee-Docs/{emp['employee_id']}/PAN card - {emp['employee_id']} - ")
+
+
+def test_a_replaced_upload_keeps_the_old_file_and_gets_a_new_name(client, graph):
+    h = _hr(client)
+    emp = _new_hire(client, h)
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    pan = _types(client, h)["PAN card"]
+    for _ in range(2):
+        assert client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": pan},
+                           files={"file": ("pan.pdf", PDF, "application/pdf")}).status_code == 201
+    names = sorted(p.rsplit("/", 1)[1] for p in graph.letters)
+    assert len(names) == 2 and any(n.endswith(" (2).pdf") for n in names)  # nothing overwritten
 
 
 def test_release_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph):
@@ -147,7 +182,7 @@ def test_release_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph
     graph.down = False  # SharePoint is back: HR just clicks again
     again = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert again.status_code == 200 and again.json()["status"] == "offer_released"
-    assert len(graph.letters) == 1 and len(email_service.OUTBOX) == sent_before + 1
+    assert len(graph.letters) == 2 and len(email_service.OUTBOX) == sent_before + 1  # the PAN card and the offer letter
 
 
 def test_reading_a_sharepoint_letter_while_it_is_down_says_try_again_not_missing(client, graph):
@@ -182,7 +217,7 @@ def test_nothing_changes_while_sharepoint_is_off(client, monkeypatch):
     assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     with SessionLocal() as db:
         keys = [d.storage_key for d in db.scalars(select(EmployeeDocument).where(EmployeeDocument.employee_id == uuid.UUID(emp["id"])))]
-    assert keys and not any(k.startswith("sharepoint:") for k in keys)
+    assert keys and not any(k.startswith("sharepoint:") for k in keys)  # letters and onboarding uploads alike
 
 
 def test_letters_saved_on_the_server_still_open_after_sharepoint_is_switched_on(graph):
@@ -193,7 +228,7 @@ def test_letters_saved_on_the_server_still_open_after_sharepoint_is_switched_on(
 
 
 def test_nothing_ever_deletes_a_sharepoint_file(graph):
-    key = storage.save_letter(b"%PDF-1", local_prefix="employees/x", extension=".pdf", folder="YIS0001",
+    key = storage.save_employee_document(b"%PDF-1", local_prefix="employees/x", extension=".pdf", folder="YIS0001",
                               filename="Offer letter - YIS0001.pdf", content_type="application/pdf")
     storage.delete(key)
     assert storage.read(key) == b"%PDF-1"
@@ -232,7 +267,8 @@ def test_a_missing_file_is_reported_as_missing(graph):
 def test_refusals_become_one_clean_error_without_secrets(graph, caplog):
     graph.status_for_save = 403
     with pytest.raises(storage.StorageUnavailable) as e:
-        storage.save_letter(b"x", local_prefix="employees/x", extension=".pdf", folder="YIS0001", filename="a.pdf", content_type="application/pdf")
+        storage.save_employee_document(b"x", local_prefix="employees/x", extension=".pdf", folder="YIS0001", filename="a.pdf",
+                                       content_type="application/pdf")
     assert "403" in str(e.value) and "accessDenied" in str(e.value)
     assert "secret-never-logged" not in str(e.value) and "secret-never-logged" not in caplog.text
 
@@ -249,7 +285,8 @@ def test_microsoft_refusing_the_sign_in_stops_the_save(graph, monkeypatch):
 
     monkeypatch.setattr(ms_oauth, "get_graph_token", refused)
     with pytest.raises(storage.StorageUnavailable, match="refused the sign-in"):
-        storage.save_letter(b"x", local_prefix="employees/x", extension=".pdf", folder="YIS0001", filename="a.pdf", content_type="application/pdf")
+        storage.save_employee_document(b"x", local_prefix="employees/x", extension=".pdf", folder="YIS0001", filename="a.pdf",
+                                       content_type="application/pdf")
 
 
 def test_unplugged_network_during_sign_in_stops_the_save(graph, monkeypatch):
@@ -258,7 +295,8 @@ def test_unplugged_network_during_sign_in_stops_the_save(graph, monkeypatch):
 
     monkeypatch.setattr(ms_oauth, "get_graph_token", offline)
     with pytest.raises(storage.StorageUnavailable, match="couldn't reach Microsoft"):
-        storage.save_letter(b"x", local_prefix="employees/x", extension=".pdf", folder="YIS0001", filename="a.pdf", content_type="application/pdf")
+        storage.save_employee_document(b"x", local_prefix="employees/x", extension=".pdf", folder="YIS0001", filename="a.pdf",
+                                       content_type="application/pdf")
 
 
 def test_the_graph_token_is_requested_for_graph_and_kept_until_shortly_before_it_runs_out(monkeypatch):

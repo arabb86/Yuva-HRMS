@@ -551,8 +551,8 @@ def document_out(d: EmployeeDocument, uploaded_by: str | None) -> DocumentOut:
     )
 
 
-# Letters go to SharePoint when it is switched on; every other upload stays on the server.
-LETTER_CATEGORIES = {DocumentCategory.offer_letter, DocumentCategory.exit_letter}
+# Every employee document (letters and onboarding uploads alike) goes to SharePoint when it is switched on (4 Dec 2026).
+# Payslips, leave certificates and training files are not employee documents and stay on the server.
 
 
 def storage_unavailable(*, saving: bool) -> AppError:
@@ -579,12 +579,10 @@ def upload_document(db: Session, emp: Employee, *, data: bytes, filename: str | 
     clean_name = _safe_filename(filename)
     clean_title = " ".join((title or "").split())[:150] or PurePath(clean_name).stem[:150]
     try:
-        if category in LETTER_CATEGORIES:
-            today = (datetime.now(timezone.utc) + timedelta(minutes=get_settings().org_utc_offset_minutes)).date()
-            key = storage.save_letter(data, local_prefix=f"employees/{emp.id}", extension=ext, folder=emp.employee_code,
-                                      filename=f"{clean_title} - {emp.employee_code} - {today.isoformat()}{ext}", content_type=ctype)
-        else:
-            key = storage.save(data, f"employees/{emp.id}", ext)
+        today = (datetime.now(timezone.utc) + timedelta(minutes=get_settings().org_utc_offset_minutes)).date()
+        key = storage.save_employee_document(data, local_prefix=f"employees/{emp.id}", extension=ext, folder=emp.employee_code,
+                                             filename=f"{clean_title} - {emp.employee_code} - {today.isoformat()}{ext}",
+                                             content_type=ctype)
     except storage.StorageUnavailable:
         raise storage_unavailable(saving=True) from None
     doc = EmployeeDocument(employee_id=emp.id, category=category, title=clean_title, original_filename=clean_name,
