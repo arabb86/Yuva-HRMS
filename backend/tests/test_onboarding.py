@@ -1,9 +1,9 @@
 """Phase 3: onboarding from HR adding a new hire to the employee being verified and active."""
 
-from datetime import date, datetime, timedelta, timezone
 import re
 import struct
 import zlib
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -643,7 +643,11 @@ def test_training_and_bank_details_required_before_activation(client):
     # Create and publish a new-joiner training program.
     prog = client.post("/api/v1/training/programs", headers=h, json={"title": "POSH & Security", "for_new_joiners": True}).json()
     client.post(f"/api/v1/training/programs/{prog['id']}/steps", headers=h, json={"kind": "text", "title": "Read policy", "body": "Read carefully."})
-    client.put(f"/api/v1/training/programs/{prog['id']}", headers=h, json={"title": "POSH & Security", "for_new_joiners": True, "status": "published"})
+    client.put(
+        f"/api/v1/training/programs/{prog['id']}",
+        headers=h,
+        json={"title": "POSH & Security", "for_new_joiners": True, "status": "published"},
+    )
 
     emp = _new_hire(client, h, "Sita Menon", reporting_manager_id=mgr_id)
     _set_salary(client, h, emp)
@@ -779,7 +783,8 @@ def test_fresher_and_experienced_required_documents_and_address_differs(client):
     _fill_everything(client, ee)
     # Mark address as differing from Aadhaar -> Address proof becomes mandatory.
     ve = client.patch("/api/v1/onboarding/me", headers=ee, json={"address_differs_from_aadhaar": True}).json()
-    assert next(r for r in ve["requirements"] if r["type"]["name"] == "Address proof (only if different from Aadhaar)")["type"]["is_mandatory"] is True
+    addr_req = next(r for r in ve["requirements"] if r["type"]["name"] == "Address proof (only if different from Aadhaar)")
+    assert addr_req["type"]["is_mandatory"] is True
     assert exp_only <= {r["type"]["name"] for r in ve["requirements"] if r["type"]["is_mandatory"]}
 
     # Uploading without the 3 Experienced-only docs blocks submission.
