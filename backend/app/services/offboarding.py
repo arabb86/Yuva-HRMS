@@ -271,7 +271,11 @@ def email_letter_again(db: Session, case: ExitCase, rel: str, actor: User, meta:
         raise conflict("no_letter", "Release the letter first.")
     if not case.employee.personal_email:
         raise conflict("no_personal_email", "Add a personal email to their profile; the letter is sent there.")
-    out = _send_letter(db, case, storage.read(doc.storage_key), doc.original_filename)
+    try:
+        pdf = storage.read(doc.storage_key)
+    except storage.StorageUnavailable:
+        raise emp_service.storage_unavailable(saving=False) from None
+    out = _send_letter(db, case, pdf, doc.original_filename)
     audit.record(db, "offboarding.letter.emailed", actor_id=actor.id, meta=meta, entity_type="employee",
                  entity_id=case.employee_id, details={"employee_id": case.employee.employee_code})
     db.commit()

@@ -80,6 +80,27 @@ class Settings(BaseSettings):
     file_storage_dir: str = "./storage"
     max_upload_mb: int = 10
 
+    # --- SharePoint for letters (3 Dec 2026) -------------------------------
+    # When on, new letters (offer letter, signed offer, relieving and experience letter) are saved in a SharePoint
+    # library instead of FILE_STORAGE_DIR. Everything else, and letters saved before it was switched on, stay on
+    # the server. Off by default. Signs in with MS_TENANT_ID and, unless SHAREPOINT_CLIENT_ID / SHAREPOINT_CLIENT_SECRET
+    # are set (a separate Entra app for SharePoint), MS_CLIENT_ID and MS_CLIENT_SECRET. The app needs the Microsoft
+    # Graph permission Sites.Selected, granted on this one site.
+    sharepoint_enabled: bool = False
+    sharepoint_site_url: str | None = None  # e.g. https://yuvaintelli.sharepoint.com/sites/Yuva-HRMS
+    sharepoint_library: str = "Documents"
+    sharepoint_employee_folder: str = "Employee-Docs"
+    sharepoint_client_id: str | None = None
+    sharepoint_client_secret: str | None = None
+    sharepoint_timeout_seconds: int = 20
+    # The YUVA letterhead (a one-page PDF) every letter is written on, fetched from this folder of the library each
+    # time a letter is previewed or released. While SharePoint is off (developer machines only) a copy bundled in
+    # app/assets is used instead; with SharePoint on it is never used, so a stale copy can't be sent.
+    sharepoint_templates_folder: str = "Templates"
+    sharepoint_letterhead_file: str = "Yuva_Letter_Head.pdf"
+    # Optional PDF added after the offer letter, the same for everyone (e.g. "Annexures.pdf"). Empty: nothing is added.
+    sharepoint_annexures_file: str | None = None
+
     # --- Background jobs ----------------------------------------------------
     # Runs the onboarding reminder check inside the API process every RUN_JOBS_EVERY_MINUTES.
     # Turn off when a separate scheduler runs `python -m app.jobs` instead.
@@ -141,4 +162,12 @@ def get_settings() -> Settings:
         ) if not value]
         if missing:
             raise RuntimeError(f"SMTP_AUTH=microsoft needs {', '.join(missing)}")
+    if settings.sharepoint_enabled:
+        missing = [name for name, value in (
+            ("SHAREPOINT_SITE_URL", settings.sharepoint_site_url), ("MS_TENANT_ID", settings.ms_tenant_id),
+            ("SHAREPOINT_CLIENT_ID or MS_CLIENT_ID", settings.sharepoint_client_id or settings.ms_client_id),
+            ("SHAREPOINT_CLIENT_SECRET or MS_CLIENT_SECRET", settings.sharepoint_client_secret or settings.ms_client_secret),
+        ) if not value]
+        if missing:
+            raise RuntimeError(f"SHAREPOINT_ENABLED needs {', '.join(missing)}")
     return settings

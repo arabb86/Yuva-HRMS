@@ -38,6 +38,7 @@ from app.models.leave import (
     LeaveType,
     LedgerKind,
 )
+from app.models.letters import LetterText, OfferLetterDraft
 from app.models.notification import Notification
 from app.models.offboarding import ExitCase, ExitChecklistItem, ExitChecklistTemplate, ExitStatus, ExitType
 from app.models.payroll import (
@@ -103,6 +104,8 @@ __all__ = [
     "Shift",
     "ShiftDay",
     "AppSetting",
+    "LetterText",
+    "OfferLetterDraft",
     "AuditLog",
     "Base",
     "Department",

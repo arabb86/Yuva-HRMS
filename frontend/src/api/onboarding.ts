@@ -1,5 +1,8 @@
 import { api, downloadFile, fetchFile } from './client'
-import type { DocumentType, EmergencyContact, EmployeeDocument, OfferSignatory, OnboardingListItem, OnboardingSummary, OnboardingView, RoleChoice } from './types'
+import type {
+  DocumentType, EmergencyContact, EmployeeDocument, LetterContent, LetterTextFull, LetterTextItem, OfferLetterView, OfferSignatory, OnboardingListItem,
+  OnboardingSummary, OnboardingView, RoleChoice,
+} from './types'
 
 /* The new hire */
 export const getMine = () => api<OnboardingView>('/onboarding/me')
@@ -23,9 +26,18 @@ export function uploadSignedOffer(file: File) {
   return api<OnboardingView>('/onboarding/me/signed-offer', { method: 'POST', body: form })
 }
 export const downloadMyFile = (docId: string, filename: string) => downloadFile(`/onboarding/me/documents/${docId}/download`, filename)
-export const previewOffer = (id: string, name: string) => downloadFile(`/onboarding/${id}/offer-preview`, `Offer letter - ${name}.pdf`)
+/* HR writes the letter (3 Dec 2026) */
+export const getOfferLetter = (id: string) => api<OfferLetterView>(`/onboarding/${id}/offer-letter`)
+export const saveOfferDraft = (id: string, content: LetterContent, basedOnId: string | null) =>
+  api<unknown>(`/onboarding/${id}/offer-letter-draft`, { method: 'PUT', body: { content, based_on_id: basedOnId } })
+export const previewOffer = (id: string, name: string, content: LetterContent) =>
+  downloadFile(`/onboarding/${id}/offer-preview`, `Offer letter - ${name}.pdf`, { method: 'POST', body: { content } })
+export const listLetterTexts = () => api<LetterTextItem[]>('/letter-texts')
+export const getLetterText = (id: string) => api<LetterTextFull>(`/letter-texts/${id}`)
+export const saveLetterText = (name: string, content: LetterContent) => api<LetterTextItem>('/letter-texts', { method: 'POST', body: { name, content } })
 export const employeeFilePath = (empId: string, docId: string) => `/employees/${empId}/documents/${docId}/download`
-export const releaseOffer = (id: string) => api<OnboardingView>(`/onboarding/${id}/release-offer`, { method: 'POST' })
+export const releaseOffer = (id: string, content: LetterContent) =>
+  api<OnboardingView>(`/onboarding/${id}/release-offer`, { method: 'POST', body: { content } })
 export const returnSignedOffer = (id: string, note: string) =>
   api<OnboardingView>(`/onboarding/${id}/return-signed-offer`, { method: 'POST', body: { note } })
 

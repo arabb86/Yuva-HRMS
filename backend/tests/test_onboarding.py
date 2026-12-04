@@ -16,6 +16,9 @@ from app.services import onboarding as onboarding_service
 from tests.conftest import auth, login, make_user
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+# The offer letter HR writes (3 Dec 2026): the body of the preview and release requests.
+LETTER = {"content": {"blocks": [{"type": "paragraph", "text": "Dear {{name}},"},
+                                 {"type": "paragraph", "text": "We are pleased to offer you employment. Date: {{release_date}}."}]}}
 NEW_PW = "Fresh-start-2026x"
 
 
@@ -191,18 +194,18 @@ def test_new_hire_completes_onboarding_and_hr_activates(client):
     listed = client.get("/api/v1/onboarding", headers=h, params={"status": "submitted"}).json()
     assert [e["employee_id"] for e in listed] == [emp["employee_id"]] and listed[0]["pending_documents"] >= 1
     assert client.get("/api/v1/onboarding/summary", headers=h).json()["submitted"] == 1
-    no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
-    assert no.status_code == 400 and "uploaded document" in no.json()["details"]["onboarding"]
+    no = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
+    assert no.status_code == 400 and "Review 1 uploaded document" in no.json()["details"]["onboarding"]
 
     _verify_all_pending(client, h, emp["id"])
     ok = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h)
     # A new hire isn't activated straight away: HR releases the offer letter first (19 Nov 2026).
     assert ok.json()["can_release_offer"] is True and ok.json()["can_activate"] is False and ok.json()["new_hire"] is True
     assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
-    preview = client.get(f"/api/v1/onboarding/{emp['id']}/offer-preview", headers=h)
+    preview = client.post(f"/api/v1/onboarding/{emp['id']}/offer-preview", headers=h, json=LETTER)
     assert preview.status_code == 200 and preview.content.startswith(b"%PDF")
 
-    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    rel = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert rel.status_code == 200 and rel.json()["status"] == "offer_released" and rel.json()["offer"]["letter_id"]
     mail = next(m for m in reversed(email_service.OUTBOX) if m["Subject"].startswith("Your offer letter"))
     assert mail["To"] == "neha@example.com"
@@ -424,7 +427,7 @@ def test_director_signature_printed_on_offer_letter_pdf(client):
     before = client.get(f"/api/v1/onboarding/{emp1['id']}", headers=h).json()
     assert before["can_release_offer"] is False
     assert any("Director" in b for b in before["release_blockers"])
-    assert client.post(f"/api/v1/onboarding/{emp1['id']}/release-offer", headers=h).status_code == 400
+    assert client.post(f"/api/v1/onboarding/{emp1['id']}/release-offer", headers=h, json=LETTER).status_code == 400
 
     # HR uploads the Director's scanned signature once.
     sig = _set_signatory(client, h, name="Dr. Vikram Reddy", designation="Managing Director")
@@ -435,7 +438,7 @@ def test_director_signature_printed_on_offer_letter_pdf(client):
         assert db.scalar(select(AuditLog.id).where(AuditLog.action == "onboarding.offer_signatory.updated")) is not None
 
     # Release offer to Candidate 1 and check the emailed PDF contains name, designation, and signature image.
-    rel1 = client.post(f"/api/v1/onboarding/{emp1['id']}/release-offer", headers=h)
+    rel1 = client.post(f"/api/v1/onboarding/{emp1['id']}/release-offer", headers=h, json=LETTER)
     assert rel1.status_code == 200, rel1.text
     mail1 = next(m for m in reversed(email_service.OUTBOX) if m["To"] == "asha@example.com" and m["Subject"].startswith("Your offer letter"))
     pdf1 = [p for p in mail1.iter_attachments() if p.get_content_type() == "application/pdf"][0].get_content()
@@ -456,7 +459,7 @@ def test_director_signature_printed_on_offer_letter_pdf(client):
     _upload_mandatory_docs(client, eh2)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh2).status_code == 200
     _verify_all_pending(client, h, emp2["id"])
-    assert client.post(f"/api/v1/onboarding/{emp2['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp2['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     mail2 = next(m for m in reversed(email_service.OUTBOX) if m["To"] == "rohan@example.com" and m["Subject"].startswith("Your offer letter"))
     pdf2 = [p for p in mail2.iter_attachments() if p.get_content_type() == "application/pdf"][0].get_content()
     text2 = _pdf_streams_text(pdf2)
@@ -480,7 +483,7 @@ def test_change_joining_date_voids_offer_and_cancel_closes_account(client):
     _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
     _verify_all_pending(client, h, emp["id"])
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
                        files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
 
@@ -506,7 +509,7 @@ def test_change_joining_date_voids_offer_and_cancel_closes_account(client):
     assert client.post(f"/api/v1/onboarding/{emp['id']}/activate", headers=h).status_code == 400
 
     # HR can issue a new offer letter with the new joining date for the candidate to sign again.
-    rel2 = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h)
+    rel2 = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert rel2.status_code == 200 and rel2.json()["status"] == "offer_released"
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
                        files={"file": ("signed_new.pdf", PDF, "application/pdf")}).status_code == 201
@@ -568,7 +571,7 @@ def test_reporting_manager_required_and_emailed_once_on_activation(client):
     _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
     _verify_all_pending(client, h, emp["id"])
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
                        files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
 
@@ -610,7 +613,7 @@ def test_salary_required_before_activation(client):
     _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
     _verify_all_pending(client, h, emp["id"])
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("s.pdf", PDF, "application/pdf")})
 
     v = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
@@ -649,7 +652,7 @@ def test_training_and_bank_details_required_before_activation(client):
     _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
     _verify_all_pending(client, h, emp["id"])
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
 
     # Uploading the signed offer assigns the new-joiner training right away.
     up = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
@@ -789,7 +792,7 @@ def test_fresher_and_experienced_required_documents_and_address_differs(client):
     _upload_mandatory_docs(client, ee)
     assert client.post("/api/v1/onboarding/me/submit", headers=ee).status_code == 200
     _verify_all_pending(client, h, exp_emp["id"])
-    assert client.post(f"/api/v1/onboarding/{exp_emp['id']}/release-offer", headers=h).status_code == 200
+    assert client.post(f"/api/v1/onboarding/{exp_emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=ee, files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
     email_service.OUTBOX.clear()
     assert client.post(f"/api/v1/onboarding/{exp_emp['id']}/activate", headers=h).status_code == 200

@@ -134,8 +134,8 @@ export async function fetchFile(path: string): Promise<Blob> {
   return res.blob()
 }
 
-export async function downloadFile(path: string, fallbackName: string): Promise<void> {
-  const res = await request(path, {})
+export async function downloadFile(path: string, fallbackName: string, opts: { method?: 'POST'; body?: unknown } = {}): Promise<void> {
+  const res = await request(path, opts)
   const disposition = res.headers.get('content-disposition') ?? ''
   const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
   const name = match ? decodeURIComponent(match[1]) : fallbackName

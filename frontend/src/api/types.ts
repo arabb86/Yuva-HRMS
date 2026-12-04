@@ -253,6 +253,24 @@ export type OnboardingView = {
   can_change_roles: boolean
 }
 
+/** The offer letter HR writes (3 Dec 2026): a list of blocks. **Bold** works inside any text. */
+export type LetterBlock = {
+  type: 'heading' | 'paragraph' | 'bullets' | 'table'
+  text: string
+  items: string[]
+  rows: string[][]
+  header: boolean
+}
+export type LetterContent = { blocks: LetterBlock[] }
+/** A {{marker}} the system fills in for each candidate; value is empty when it isn't known yet. */
+export type LetterMarker = { key: string; label: string; value: string | null }
+export type OfferLetterView = {
+  draft: { content: LetterContent; based_on_id: string | null; based_on_name: string | null; updated_at: string; updated_by: string | null } | null
+  markers: LetterMarker[]
+}
+export type LetterTextItem = { id: string; name: string; created_at: string; created_by: string | null }
+export type LetterTextFull = LetterTextItem & { content: LetterContent }
+
 /** A role HR can give a new hire. */
 export type RoleChoice = { code: string; name: string; description: string | null }
 
