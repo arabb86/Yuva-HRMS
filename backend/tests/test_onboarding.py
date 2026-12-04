@@ -967,9 +967,6 @@ def test_non_new_joiner_training_does_not_block_activation(client):
     assert client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER).status_code == 200
     assert client.post("/api/v1/onboarding/me/signed-offer", headers=eh,
                        files={"file": ("signed.pdf", PDF, "application/pdf")}).status_code == 201
-    signed_doc_id = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()["offer"]["signed_id"]
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/documents/{signed_doc_id}/review",
-                       headers=h, json={"status": "verified"}).status_code == 200
 
     # Assign the non-new-joiner course directly (source=person) and leave it unfinished.
     assert client.post(f"/api/v1/training/programs/{extra['id']}/assign", headers=h,
