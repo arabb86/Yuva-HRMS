@@ -870,3 +870,25 @@ def test_cancelled_onboarding_warns_hr_at_day_5_and_deletes_docs_at_day_7(client
     # Next new hire gets the next sequential Employee ID; the cancelled Employee ID is never reused.
     nxt = _new_hire(client, h, "Next Candidate", joining=date(2027, 3, 20))
     assert nxt["employee_id"] != emp["employee_id"]
+
+
+def test_flagged_existing_staff_cannot_be_cancelled_or_redated(client):
+    h = _hr(client)
+    orig_joining = date(2025, 4, 1)
+    emp = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Kiran Rao", "personal_email": "kiran@example.com", "date_of_joining": orig_joining.isoformat(),
+        "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210",
+    }).json()
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={"note": "Update bank"}).status_code == 200
+
+    redate = client.post(f"/api/v1/onboarding/{emp['id']}/change-joining-date", headers=h,
+                         json={"date_of_joining": (onboarding_service.org_today() + timedelta(days=5)).isoformat()})
+    assert redate.status_code == 409
+
+    cancel = client.post(f"/api/v1/onboarding/{emp['id']}/cancel", headers=h, json={"note": "Should not work"})
+    assert cancel.status_code == 409
+
+    after = client.get(f"/api/v1/onboarding/{emp['id']}", headers=h).json()
+    assert after["status"] == "in_progress"
+    assert after["employee"]["date_of_joining"] == orig_joining.isoformat()
+    assert after["employee"]["employment_status"] == "active"

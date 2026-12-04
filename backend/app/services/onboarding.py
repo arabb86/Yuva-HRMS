@@ -806,6 +806,8 @@ def change_joining_date(
         raise forbidden("self_change_not_allowed", "You can’t change your own onboarding.")
     if emp.onboarding_status in (OnboardingStatus.active, OnboardingStatus.cancelled):
         raise conflict("onboarding_closed", "The joining date can only be changed on an onboarding that isn’t yet active.")
+    if not is_new_hire(emp):
+        raise conflict("not_a_new_hire", "Only a new hire’s joining date can be changed here.")
     if new_date < org_today():
         raise bad_request("past_date", "Choose today or a future joining date.",
                           {"date_of_joining": "Choose today or a later date."})
@@ -854,6 +856,8 @@ def cancel_onboarding(db: Session, emp: Employee, reason: str, actor: User, meta
         raise conflict("already_active", "This person is already active. Start an exit instead.")
     if emp.onboarding_status == OnboardingStatus.cancelled:
         raise conflict("already_cancelled", "This onboarding has already been cancelled.")
+    if not is_new_hire(emp):
+        raise conflict("not_a_new_hire", "Only a new hire’s onboarding can be cancelled. Start an exit for current staff instead.")
     emp.offer_letter_id = None
     emp.signed_offer_id = None
     emp.offer_released_at = None
