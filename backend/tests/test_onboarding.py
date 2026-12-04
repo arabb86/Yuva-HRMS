@@ -888,6 +888,7 @@ def test_flagged_existing_staff_cannot_be_cancelled_or_redated(client):
         "full_name": "Kiran Rao", "personal_email": "kiran@example.com", "date_of_joining": orig_joining.isoformat(),
         "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210",
     }).json()
+    _sign_in_first_time(client, emp)
     assert client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={"note": "Update bank"}).status_code == 200
 
     redate = client.post(f"/api/v1/onboarding/{emp['id']}/change-joining-date", headers=h,
@@ -933,7 +934,7 @@ def test_three_day_notice_on_all_routes_and_current_staff_past_date(client):
     patched = client.patch(f"/api/v1/employees/{emp['id']}", headers=h, json={"date_of_joining": later_ok})
     assert patched.status_code == 200 and patched.json()["date_of_joining"] == later_ok
     notes = client.get("/api/v1/notifications", headers=eh).json()
-    assert any(n["kind"] == "onboarding_joining_date_changed" for n in notes["items"])
+    assert any(n["kind"] == "onboarding_joining_date_changed" for n in notes)
 
     # Current employee's past joining date can still be edited.
     staff = client.post("/api/v1/employees", headers=h, json={
