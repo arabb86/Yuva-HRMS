@@ -21,7 +21,8 @@ def upgrade() -> None:
     op.add_column("employees", sa.Column("probation_reminder_sent_at", sa.DateTime(timezone=True)))
     op.execute(
         "UPDATE employees SET probation_end_date = (date_of_joining + INTERVAL '3 months')::date "
-        "WHERE date_of_joining IS NOT NULL"
+        "WHERE date_of_joining IS NOT NULL "
+        "AND (onboarding_status <> 'active' OR offer_released_at IS NOT NULL)"
     )
 
 

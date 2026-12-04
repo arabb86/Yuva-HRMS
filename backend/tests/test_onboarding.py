@@ -696,6 +696,15 @@ def test_training_and_bank_details_required_before_activation(client):
 
 def test_probation_end_date_and_hr_reminder_seven_days_before(client):
     h = _hr(client)
+    # "Already works here" employee gets no probation date and no HR reminder (even after joining-date edit).
+    staff = client.post("/api/v1/employees", headers=h, json={
+        "full_name": "Old Hand", "personal_email": "oldhand@example.com",
+        "date_of_joining": "2027-01-15", "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210",
+    }).json()
+    assert staff["probation_end_date"] is None
+    staff_edit = client.patch(f"/api/v1/employees/{staff['id']}", headers=h, json={"date_of_joining": "2027-01-15"}).json()
+    assert staff_edit["probation_end_date"] is None
+
     emp = _new_hire(client, h, "Aarav Mehta", joining=date(2027, 1, 15))
     assert emp["probation_end_date"] == "2027-04-15"
 

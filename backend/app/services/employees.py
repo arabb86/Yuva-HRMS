@@ -404,7 +404,7 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
-        "probation_end_date": probation_end_for(data.date_of_joining),
+        "probation_end_date": None if data.skip_onboarding else probation_end_for(data.date_of_joining),
         "employment_type": data.employment_type,
         "department_id": data.department_id,
         "designation_id": data.designation_id,
@@ -508,8 +508,11 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
     old_joining = emp.date_of_joining
     changes = _apply(db, emp, values)
     if "date_of_joining" in values and emp.date_of_joining != old_joining:
-        emp.probation_end_date = probation_end_for(emp.date_of_joining)
-        emp.probation_reminder_sent_at = None
+        from app.services.onboarding import is_new_hire
+
+        if is_new_hire(emp):
+            emp.probation_end_date = probation_end_for(emp.date_of_joining)
+            emp.probation_reminder_sent_at = None
     if joining_changed_in_onboarding:
         from app.services.onboarding import notify_offer_voided, void_offer_if_any
 
