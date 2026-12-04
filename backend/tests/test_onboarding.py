@@ -1007,3 +1007,34 @@ def test_offer_signed_candidate_with_no_training_gets_assigned_on_view(client):
     assert any("Code of Conduct" in b for b in v.json()["activate_blockers"])
     mine = client.get("/api/v1/me/training", headers=eh).json()
     assert [a["program"]["title"] for a in mine] == ["Code of Conduct"]
+
+
+def test_cancelled_onboarding_warns_on_day_7_and_deletes_on_day_9_when_earlier_runs_missed(client):
+    h = _hr(client)
+    _types(client, h)
+    emp = _new_hire(client, h, "Kavya Iyer", joining=date(2027, 4, 20))
+    eh = _sign_in_first_time(client, emp)
+    _fill_everything(client, eh)
+    _upload_mandatory_docs(client, eh)
+
+    cancel_ts = datetime(2027, 4, 1, 6, 0, tzinfo=timezone.utc)
+    assert client.post(f"/api/v1/onboarding/{emp['id']}/cancel", headers=h, json={"note": "Withdrew"}).status_code == 200
+    with SessionLocal() as db:
+        row = db.get(Employee, emp["id"])
+        row.onboarding_cancelled_at = cancel_ts
+        db.commit()
+
+    # Job first runs on day 7 (8 Apr): sends warning instead of deleting, and schedules purge for day 9 (10 Apr).
+    with SessionLocal() as db:
+        warns, purged = onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 4, 8))
+    assert len(warns) == 1 and purged == 0
+    assert "10 Apr 2027" in warns[0].message.get_body(("plain",)).get_content()
+
+    # Day 8 (9 Apr): still not deleted.
+    with SessionLocal() as db:
+        assert onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 4, 9)) == ([], 0)
+
+    # Day 9 (10 Apr): deleted 2 days after warning.
+    with SessionLocal() as db:
+        warns2, purged2 = onboarding_service.process_cancelled_onboarding_retention(db, date(2027, 4, 10))
+    assert warns2 == [] and purged2 == 1

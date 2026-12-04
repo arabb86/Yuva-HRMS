@@ -14,7 +14,7 @@ Until active, the person can reach only onboarding endpoints (see app/core/deps.
 
 import io
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from reportlab.lib.utils import ImageReader
 from sqlalchemy import func, or_, select
@@ -1007,7 +1007,15 @@ def process_cancelled_onboarding_retention(db: Session, today: date | None = Non
         ).all()
         active_docs = [d for d in docs if d.deleted_at is None]
 
-        if today >= purge_day:
+        ready_to_purge = today >= purge_day and (
+            not active_docs
+            or (
+                emp.onboarding_docs_warned_at is not None
+                and today >= _org_date_of(emp.onboarding_docs_warned_at) + timedelta(days=2)
+            )
+        )
+
+        if ready_to_purge:
             keys_to_delete = [d.storage_key for d in docs if d.storage_key]
             now = _now()
             for d in active_docs:
@@ -1034,7 +1042,9 @@ def process_cancelled_onboarding_retention(db: Session, today: date | None = Non
             if not hr_users:
                 db.rollback()
                 continue
-            emp.onboarding_docs_warned_at = _now()
+            offset = timedelta(minutes=get_settings().org_utc_offset_minutes)
+            emp.onboarding_docs_warned_at = datetime.combine(today, time(12, 0), tzinfo=timezone.utc) - offset
+            effective_purge_day = max(purge_day, today + timedelta(days=2))
             for hr_user in hr_users:
                 hr_emp = hr_user.employee
                 warn_emails.append(
@@ -1047,7 +1057,7 @@ def process_cancelled_onboarding_retention(db: Session, today: date | None = Non
                             "employee_name": emp.full_name,
                             "employee_code": emp.employee_code,
                             "cancelled_date": cancel_day.strftime("%d %b %Y"),
-                            "purge_date": purge_day.strftime("%d %b %Y"),
+                            "purge_date": effective_purge_day.strftime("%d %b %Y"),
                             "reason": emp.onboarding_cancel_reason or "Not specified",
                             "link": f"{get_settings().frontend_url}/hr/onboarding/{emp.id}",
                         },
@@ -1062,7 +1072,7 @@ def process_cancelled_onboarding_retention(db: Session, today: date | None = Non
                 entity_id=emp.id,
                 details={
                     "employee_id": emp.employee_code,
-                    "purge_on": purge_day.isoformat(),
+                    "purge_on": effective_purge_day.isoformat(),
                     "document_count": len(active_docs),
                 },
             )
