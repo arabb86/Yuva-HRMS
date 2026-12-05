@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.deps import require
 from app.models import User
-from app.schemas.offboarding import ExitListItem
+from app.schemas.offboarding import AbscondingFlagOut, AbscondingReportIn, ExitListItem
 from app.schemas.team import (
     AddTeamMemberIn,
     TeamApprovalsOut,
@@ -65,3 +65,16 @@ def get_team_approvals(user: User = Depends(team_approve_dep), db: Session = Dep
 def list_team_exits(user: User = Depends(team_read_dep), db: Session = Depends(get_db)):
     """Exits and resignations of direct reports (no personal data or reason text)."""
     return off_svc.list_team_exits(db, user)
+
+
+@router.get("/absconding", response_model=list[AbscondingFlagOut])
+def list_team_absconding(user: User = Depends(team_read_dep), db: Session = Depends(get_db)):
+    """Direct reports flagged with 7+ consecutive absent working days."""
+    return off_svc.absconding_flags(db, manager_employee_id=user.employee_id)
+
+
+@router.post("/absconding/{employee_id}/report", status_code=status.HTTP_204_NO_CONTENT)
+def report_team_absconding(employee_id: uuid.UUID, body: AbscondingReportIn, request: Request,
+                           user: User = Depends(team_read_dep), db: Session = Depends(get_db)):
+    """Manager reports a flagged direct report to HR for absconding."""
+    off_svc.report_absconding(db, user, employee_id, body.note, RequestMeta.from_request(request))

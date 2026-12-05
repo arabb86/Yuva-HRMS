@@ -158,6 +158,7 @@ def hr(db: Session, viewer: User) -> HrDashboard:
             FailedInvite(id=str(u.employee_id), employee_id=u.username, full_name=u.employee.full_name)
             for u in user_service.failed_invite_users(db)
         ] if "onboarding.manage" in perms else None,
+        absconding_flags=off_service.absconding_flags(db) if "offboarding.manage" in perms else None,
     )
 
 

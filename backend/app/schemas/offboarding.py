@@ -191,3 +191,19 @@ class ExitSummary(BaseModel):
     leaving_in_30_days: int
     completed_last_30_days: int
     letters_to_release: int  # left (or on their last day) and no letter released yet
+
+
+class AbscondingFlagOut(BaseModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    full_name: str
+    department: str | None = None
+    designation: str | None = None
+    absent_working_days: int
+    in_notice: bool = False
+
+
+class AbscondingReportIn(BaseModel):
+    note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_note))

@@ -13,7 +13,7 @@ import { Link } from 'react-router-dom'
 
 import * as teamApi from '@/api/team'
 import { ApiError } from '@/api/client'
-import type { TeamCandidate, TeamMember } from '@/api/types'
+import type { AbscondingFlag, TeamCandidate, TeamMember } from '@/api/types'
 import {
   Avatar,
   Banner,
@@ -24,6 +24,7 @@ import {
   PageHeader,
   Skeleton,
   StatusPill,
+  TextField,
 } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -45,9 +46,22 @@ export function TeamPage() {
   const summary = useQuery({ queryKey: ['team', 'summary'], queryFn: teamApi.getTeamSummary })
   const members = useQuery({ queryKey: ['team', 'members'], queryFn: teamApi.listTeamMembers })
   const exits = useQuery({ queryKey: ['team', 'exits'], queryFn: teamApi.listTeamExits })
+  const absconding = useQuery({ queryKey: ['team', 'absconding'], queryFn: teamApi.listAbscondingFlags })
 
   const [addOpen, setAddOpen] = useState(false)
   const [removing, setRemoving] = useState<TeamMember | null>(null)
+  const [reporting, setReporting] = useState<AbscondingFlag | null>(null)
+  const [reportNote, setReportNote] = useState('')
+
+  const reportM = useMutation({
+    mutationFn: () => teamApi.reportAbsconding(reporting!.employee_id, reportNote.trim()),
+    onSuccess: async () => {
+      toast('good', `Reported ${reporting?.full_name} to HR for absconding.`)
+      setReporting(null)
+      setReportNote('')
+    },
+    onError: (e) => toast('bad', errText(e, 'Couldn’t report.')),
+  })
 
   const removeM = useMutation({
     mutationFn: (id: string) => teamApi.removeTeamMember(id),
@@ -76,6 +90,20 @@ export function TeamPage() {
       />
 
       {/* Summary Cards */}
+      {(absconding.data?.length ?? 0) > 0 && (
+        <Banner kind="bad" title="Absent 7+ working days without informing">
+          <div className="mt-1 flex flex-col gap-2">
+            {absconding.data!.map((f) => (
+              <div key={f.employee_id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>{f.full_name}</strong> ({f.employee_code}) — {f.absent_working_days} working days absent{f.in_notice ? ' (during notice)' : ''}
+                </span>
+                <Button size="sm" variant="danger" onClick={() => setReporting(f)}>Report to HR</Button>
+              </div>
+            ))}
+          </div>
+        </Banner>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl bg-surface px-4 py-3.5 shadow-card">
           <p className="text-[13px] font-medium text-ink-2">Team members</p>
@@ -338,6 +366,21 @@ export function TeamPage() {
 
       {/* Add Team Member Dialog */}
       {addOpen && <AddMemberModal onClose={() => setAddOpen(false)} />}
+
+      <Dialog
+        open={!!reporting}
+        onClose={() => { setReporting(null); setReportNote('') }}
+        title={`Report ${reporting?.full_name} to HR?`}
+        description="HR will be notified to start an Absconding exit."
+      >
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (reportNote.trim().length >= 3) reportM.mutate() }}>
+          <TextField label="Note for HR" value={reportNote} onChange={(e) => setReportNote(e.target.value)} autoFocus required placeholder="e.g. No response to calls or emails since last week" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => { setReporting(null); setReportNote('') }}>Cancel</Button>
+            <Button type="submit" variant="danger" busy={reportM.isPending} disabled={reportNote.trim().length < 3}>Report to HR</Button>
+          </div>
+        </form>
+      </Dialog>
     </div>
   )
 }

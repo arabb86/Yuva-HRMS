@@ -362,3 +362,80 @@ def test_post_acceptance_withdraw_request(client):
     assert dec_yes.json()["employee"]["date_of_exit"] is None
     emp_detail = client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()
     assert emp_detail["date_of_exit"] is None and emp_detail["employment_status"] == "active"
+
+
+def test_absconding_flag_and_exit(client, monkeypatch):
+    """Task 4: 7 absent working days raise flag, 6 don't; approved leave resets count; absconding exit gets no letters."""
+    from datetime import datetime, timezone
+    from app.models import AttendanceDay, LeaveRequest, LeaveStatus, LeaveType
+    from app.services import attendance as att_svc
+    from app.services import offboarding as off_svc
+
+    # Pick a Monday (2027-02-15) as org_today so previous 7 working days are cleanly known
+    today_fixed = date(2027, 2, 15)
+    monkeypatch.setattr(off_svc, "org_today", lambda: today_fixed)
+    monkeypatch.setattr(att_svc, "org_today", lambda: today_fixed)
+
+    s = _setup(client)
+    mgr_code, _, mgr_uid = make_user(["manager"], "Manoj Verma", "manoj@example.com")
+    mgr_headers = auth(login(client, mgr_code)["access_token"])
+    with SessionLocal() as db:
+        mgr_emp_id = str(db.get(User, mgr_uid).employee_id)
+    client.patch(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"], json={"reporting_manager_id": mgr_emp_id})
+
+    # Working days before 2027-02-15 (Mon):
+    # Feb 12 (Fri)=1, 11 (Thu)=2, 10 (Wed)=3, 9 (Tue)=4, 8 (Mon)=5, 5 (Fri)=6, 4 (Thu)=7
+    # Put a check-in on Feb 4 (Thu) -> only 6 absent working days -> NO flag!
+    with SessionLocal() as db:
+        db.add(AttendanceDay(
+            employee_id=s["emp_id"],
+            work_date=date(2027, 2, 4),
+            check_in_at=datetime(2027, 2, 4, 9, 0, tzinfo=timezone.utc),
+        ))
+        db.commit()
+    assert [f["employee_id"] for f in client.get("/api/v1/team/absconding", headers=mgr_headers).json()] == []
+
+    # Remove check-in on Feb 4 -> now 7 absent working days -> FLAGGED!
+    with SessionLocal() as db:
+        row = db.scalar(select(AttendanceDay).where(AttendanceDay.employee_id == s["emp_id"], AttendanceDay.work_date == date(2027, 2, 4)))
+        db.delete(row)
+        db.commit()
+    team_flags = client.get("/api/v1/team/absconding", headers=mgr_headers).json()
+    assert len(team_flags) == 1 and team_flags[0]["employee_id"] == s["emp_id"] and team_flags[0]["absent_working_days"] >= 7
+    hr_dash = client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()
+    assert any(f["employee_id"] == s["emp_id"] for f in hr_dash["absconding_flags"])
+
+    # Approved leave in between (Feb 10) resets count -> NO flag!
+    with SessionLocal() as db:
+        from app.models.leave import CreditMethod
+        lt = LeaveType(name="Casual", code="CL", credit_method=CreditMethod.yearly, annual_days=12)
+        db.add(lt)
+        db.flush()
+        db.add(LeaveRequest(
+            employee_id=s["emp_id"],
+            leave_type_id=lt.id,
+            start_date=date(2027, 2, 10),
+            end_date=date(2027, 2, 10),
+            days=1,
+            leave_year=2027,
+            reason="Personal",
+            status=LeaveStatus.approved,
+        ))
+        db.commit()
+    assert [f["employee_id"] for f in client.get("/api/v1/team/absconding", headers=mgr_headers).json()] == []
+
+    # Manager reports absconding to HR -> HR notified
+    rep = client.post(f"/api/v1/team/absconding/{s['emp_id']}/report", headers=mgr_headers, json={"note": "Unreachable for a week"})
+    assert rep.status_code == 204
+    assert any(n["kind"] == "absconding_reported" for n in client.get("/api/v1/notifications", headers=s["hr"]).json())
+
+    # HR starts an Absconding exit -> letter release is refused
+    ex = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"],
+        "exit_type": "absconding",
+        "last_working_day": today_fixed.isoformat(),
+    })
+    assert ex.status_code == 201, ex.text
+    case = ex.json()
+    assert case["viewer"]["can_release_letter"] is False
+    assert client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"]).status_code == 409

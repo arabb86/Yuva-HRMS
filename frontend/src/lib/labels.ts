@@ -54,6 +54,7 @@ export const EXIT_TYPES: Record<import('@/api/types').ExitType, string> = {
   resignation: 'Resignation',
   termination: 'Termination',
   contract_end: 'End of contract',
+  absconding: 'Absconding',
   other: 'Other',
 }
 

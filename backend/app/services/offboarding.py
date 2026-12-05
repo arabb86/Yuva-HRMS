@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 from app.core import storage
 from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.models import (
+    AttendanceDay,
+    AttendanceRequest,
     DocumentCategory,
     Employee,
     EmployeeDocument,
@@ -28,9 +30,15 @@ from app.models import (
     ExitChecklistTemplate,
     ExitStatus,
     ExitType,
+    Holiday,
+    LeaveRequest,
+    LeaveStatus,
+    RequestKind,
+    RequestStatus,
     User,
 )
 from app.schemas.offboarding import (
+    AbscondingFlagOut,
     ChecklistItemOut,
     ExitLetterOut,
     ExitListItem,
@@ -43,6 +51,7 @@ from app.schemas.offboarding import (
     TemplateItemOut,
     TemplateItemPatch,
 )
+from app.services import attendance as att_svc
 from app.services import audit, exit_letter_pdf
 from app.services import employees as emp_service
 from app.services import notifications as notif
@@ -51,10 +60,11 @@ from app.services.audit import RequestMeta
 from app.services.auth import revoke_all_refresh_tokens
 from app.services.email import OutgoingEmail, queue_email
 from app.services.onboarding import org_today
+from app.services.staff import staff
 
 OPEN = (ExitStatus.requested, ExitStatus.scheduled)
 EXIT_LABELS = {ExitType.resignation: "Resignation", ExitType.termination: "Termination",
-               ExitType.contract_end: "End of contract", ExitType.other: "Other"}
+               ExitType.contract_end: "End of contract", ExitType.absconding: "Absconding", ExitType.other: "Other"}
 
 
 def _now() -> datetime:
@@ -156,6 +166,127 @@ def _can_tick(viewer: User, case: ExitCase, rel: str, item: ExitChecklistItem) -
 
 # ---------------------------------------------------------------- serialising
 
+def absconding_flags(db: Session, *, manager_employee_id: uuid.UUID | None = None) -> list[AbscondingFlagOut]:
+    """Active employees (including during notice) with 7+ consecutive working days absent."""
+    today = org_today()
+    yesterday = today - timedelta(days=1)
+    lookback_start = yesterday - timedelta(days=60)
+
+    q = select(Employee).where(staff(), Employee.employment_status == EmploymentStatus.active)
+    if manager_employee_id is not None:
+        q = q.where(Employee.reporting_manager_id == manager_employee_id)
+    employees = list(db.scalars(q.order_by(Employee.full_name)).unique().all())
+    if not employees:
+        return []
+
+    emp_ids = [e.id for e in employees]
+    # Exclude employees who already have an absconding exit case
+    absconding_emp_ids = set(db.scalars(
+        select(ExitCase.employee_id).where(
+            ExitCase.employee_id.in_(emp_ids),
+            ExitCase.exit_type == ExitType.absconding,
+            ExitCase.status.in_(OPEN),
+        )
+    ).all())
+    in_notice_ids = set(db.scalars(
+        select(ExitCase.employee_id).where(
+            ExitCase.employee_id.in_(emp_ids),
+            ExitCase.status == ExitStatus.scheduled,
+        )
+    ).all())
+
+    holidays = set(db.scalars(
+        select(Holiday.date).where(Holiday.date >= lookback_start, Holiday.date <= yesterday)
+    ).all())
+    checked_in_days = set(db.execute(
+        select(AttendanceDay.employee_id, AttendanceDay.work_date).where(
+            AttendanceDay.employee_id.in_(emp_ids),
+            AttendanceDay.work_date >= lookback_start,
+            AttendanceDay.work_date <= yesterday,
+            AttendanceDay.check_in_at.is_not(None),
+        )
+    ).all())
+    leave_ranges = db.execute(
+        select(LeaveRequest.employee_id, LeaveRequest.start_date, LeaveRequest.end_date).where(
+            LeaveRequest.employee_id.in_(emp_ids),
+            LeaveRequest.status.in_((LeaveStatus.approved, LeaveStatus.manager_approved)),
+            LeaveRequest.end_date >= lookback_start,
+            LeaveRequest.start_date <= yesterday,
+        )
+    ).all()
+    wfh_ranges = db.execute(
+        select(AttendanceRequest.employee_id, AttendanceRequest.start_date, AttendanceRequest.end_date).where(
+            AttendanceRequest.employee_id.in_(emp_ids),
+            AttendanceRequest.kind.in_((RequestKind.work_from_home, RequestKind.on_duty)),
+            AttendanceRequest.status.in_((RequestStatus.approved, RequestStatus.manager_approved)),
+            AttendanceRequest.end_date >= lookback_start,
+            AttendanceRequest.start_date <= yesterday,
+        )
+    ).all()
+
+    excused: dict[uuid.UUID, list[tuple[date, date]]] = {}
+    for eid, s_d, e_d in [*leave_ranges, *wfh_ranges]:
+        excused.setdefault(eid, []).append((s_d, e_d))
+
+    def_shift = att_svc.default_shift(db)
+    flags: list[AbscondingFlagOut] = []
+    for emp in employees:
+        if emp.id in absconding_emp_ids:
+            continue
+        sh = att_svc.shift_for(emp, def_shift)
+        ranges = excused.get(emp.id, [])
+        streak = 0
+        d = yesterday
+        join_date = emp.date_of_joining
+        while d >= lookback_start:
+            if join_date and d < join_date:
+                break
+            if d in holidays:
+                d -= timedelta(days=1)
+                continue
+            is_working = (att_svc.rules_on(sh, d) is not None) if sh is not None else (d.weekday() < 5)
+            if not is_working:
+                d -= timedelta(days=1)
+                continue
+            if (emp.id, d) in checked_in_days or any(s_d <= d <= e_d for s_d, e_d in ranges):
+                break
+            streak += 1
+            d -= timedelta(days=1)
+        if streak >= 7:
+            flags.append(AbscondingFlagOut(
+                employee_id=emp.id,
+                employee_code=emp.employee_code,
+                full_name=emp.full_name,
+                department=emp.department.name if emp.department else None,
+                designation=emp.designation.name if emp.designation else None,
+                absent_working_days=streak,
+                in_notice=emp.id in in_notice_ids,
+            ))
+    return flags
+
+
+def report_absconding(db: Session, manager_user: User, employee_id: uuid.UUID, note: str, meta: RequestMeta) -> None:
+    if not manager_user.employee_id:
+        raise forbidden()
+    emp = db.get(Employee, employee_id)
+    if emp is None or emp.reporting_manager_id != manager_user.employee_id:
+        raise not_found("Employee not found in your team.")
+    audit.record(db, "offboarding.absconding.reported", actor_id=manager_user.id, meta=meta, entity_type="employee",
+                 entity_id=emp.id, details={"employee_id": emp.employee_code, "note": note})
+    hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=emp.id)
+    notif.notify_many(
+        db,
+        [u.id for u in hr_users],
+        "absconding_reported",
+        "offboarding",
+        f"{emp.full_name} was reported for absconding by their manager: {note}",
+        link=f"/hr/offboarding?absconding={emp.id}",
+        entity=("employee", emp.id),
+        actor_id=manager_user.id,
+    )
+    db.commit()
+
+
 def _names(db: Session, ids: set) -> dict:
     ids = {i for i in ids if i}
     if not ids:
@@ -230,6 +361,9 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
 def letter_blockers(case: ExitCase, actor: User) -> list[str]:
     """What stops HR releasing the letter. Unticked checklist items don't: they're shown as warnings."""
     out = []
+    if case.exit_type == ExitType.absconding:
+        out.append("Absconding exits do not receive relieving or experience letters.")
+        return out
     if actor.employee_id == case.employee_id:
         out.append("Someone else in HR releases your own letter.")
     if case.status not in (ExitStatus.scheduled, ExitStatus.completed) or case.last_working_day is None:

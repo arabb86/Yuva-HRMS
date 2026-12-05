@@ -315,7 +315,7 @@ export type OnboardingSummary = { invited: number; in_progress: number; submitte
 
 /* ---------------- Offboarding ---------------- */
 
-export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'other'
+export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'absconding' | 'other'
 export type ExitStatus = 'requested' | 'scheduled' | 'completed' | 'cancelled'
 
 export type ExitChecklistItem = {
@@ -377,6 +377,16 @@ export type ExitLetter = { doc_id: string | null; filename: string | null; relea
 
 export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'requested_last_day' | 'last_working_day' | 'days_left'
   | 'progress_done' | 'progress_total' | 'created_at' | 'employee' | 'buyout_status'> & { letter_released: boolean }
+
+export type AbscondingFlag = {
+  employee_id: string
+  employee_code: string
+  full_name: string
+  department: string | null
+  designation: string | null
+  absent_working_days: number
+  in_notice: boolean
+}
 
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number; letters_to_release: number }
 
@@ -683,6 +693,7 @@ export type HrDashboard = {
     trend: MonthPay[]
   } | null
   failed_invites?: { id: string; employee_id: string; full_name: string }[] | null
+  absconding_flags?: AbscondingFlag[] | null
 }
 
 /* ---------------- Team (Manager Role) ---------------- */

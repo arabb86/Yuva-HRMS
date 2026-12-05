@@ -15,6 +15,7 @@ class ExitType(str, enum.Enum):
     resignation = "resignation"
     termination = "termination"
     contract_end = "contract_end"
+    absconding = "absconding"
     other = "other"
 
 
