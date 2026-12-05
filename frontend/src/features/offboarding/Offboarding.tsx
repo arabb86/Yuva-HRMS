@@ -378,6 +378,7 @@ function ExitDetail({ c }: { c: ExitCase }) {
               <div className="sm:col-span-2"><Fact label={c.exit_type === 'resignation' && c.initiated_by === e.full_name ? 'Their reason' : 'Internal note'}>{c.reason}</Fact></div>
             )}
             <Fact label="Final settlement">{c.settlement_status === 'pending_payroll' ? 'Handled by payroll (coming in a later phase)' : c.settlement_status}</Fact>
+            {c.settlement_due_date && <Fact label="Final settlement due">{formatDate(c.settlement_due_date)}</Fact>}
           </dl>
           {day && c.status !== 'completed' && c.status !== 'cancelled' && (
             <p className="mt-5 rounded-xl bg-surface-2 px-4 py-3 text-[13.5px] text-ink-2">

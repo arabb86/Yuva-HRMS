@@ -592,3 +592,32 @@ def test_resignation_acceptance_email(client):
     assert client.post(f"/api/v1/exits/{c2}/accept", headers=s["hr"], json={"last_working_day": later}).status_code == 200
     assert len(email_service.OUTBOX) == 1
     assert email_service.OUTBOX[0]["To"] == "priya.personal@example.com"
+
+
+def test_final_settlement_due_date(client, monkeypatch):
+    """Task 8: last day 2 Mar 2027 -> due 1 May 2027; appears on HR's Home from 24 Apr until Final settlement item is ticked."""
+    from app.services import attendance as att_svc
+    from app.services import offboarding as off_svc
+
+    monkeypatch.setattr(off_svc, "org_today", lambda: date(2027, 4, 23))
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2027, 4, 23))
+    s = _setup(client)
+
+    case = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": "2027-03-02",
+    }).json()
+    assert case["settlement_due_date"] == "2027-05-01"
+
+    # On 23 Apr (8 days before 1 May): not on HR's Home
+    assert client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["settlements_due"] == []
+
+    # On 24 Apr (7 days before 1 May): appears on HR's Home
+    monkeypatch.setattr(off_svc, "org_today", lambda: date(2027, 4, 24))
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2027, 4, 24))
+    due = client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["settlements_due"]
+    assert len(due) == 1 and due[0]["due_date"] == "2027-05-01"
+
+    # Tick Final settlement -> disappears from HR's Home
+    fs_item = next(i for i in case["items"] if i["title"].startswith("Final settlement"))
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{fs_item['id']}", headers=s["hr"], json={"done": True}).status_code == 200
+    assert client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["settlements_due"] == []

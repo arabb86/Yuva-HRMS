@@ -174,6 +174,7 @@ class ExitOut(BaseModel):
     withdraw_requested_at: datetime | None
     withdraw_decline_reason: str | None
     settlement_status: str
+    settlement_due_date: date | None = None
     created_at: datetime
     days_left: int | None
     progress_done: int
@@ -223,3 +224,13 @@ class AbscondingReportIn(BaseModel):
     note: str = Field(min_length=3, max_length=500)
 
     clean = field_validator("note")(classmethod(_note))
+
+
+class SettlementDueOut(BaseModel):
+    case_id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_code: str
+    full_name: str
+    last_working_day: date
+    due_date: date
+    overdue: bool

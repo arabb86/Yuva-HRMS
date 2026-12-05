@@ -47,6 +47,7 @@ from app.schemas.offboarding import (
     ExitSummary,
     ExitUpdateIn,
     ExitViewer,
+    SettlementDueOut,
     TemplateItemIn,
     TemplateItemOut,
     TemplateItemPatch,
@@ -342,6 +343,11 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         withdraw_requested_at=case.withdraw_requested_at,
         withdraw_decline_reason=case.withdraw_decline_reason if rel in ("hr", "self") else None,
         settlement_status=case.settlement_status,
+        settlement_due_date=(
+            case.last_working_day + timedelta(days=60)
+            if case.last_working_day and case.status != ExitStatus.cancelled
+            else None
+        ),
         created_at=case.created_at,
         days_left=_days_left(case),
         progress_done=sum(1 for i in case.items if i.done_at),
@@ -1070,6 +1076,37 @@ def _LETTER_DUE():  # noqa: N802
     """Exits whose letter can go out but hasn't: last working day reached, no letter released, not absconding."""
     return (ExitCase.status.in_((ExitStatus.scheduled, ExitStatus.completed)), ExitCase.exit_type != ExitType.absconding,
             ExitCase.last_working_day <= org_today(), ExitCase.letter_released_at.is_(None))
+
+
+def settlements_due(db: Session) -> list[SettlementDueOut]:
+    """Final settlements due within the next 7 days or overdue, until the Final settlement item is ticked."""
+    today = org_today()
+    horizon = today + timedelta(days=7)
+    cases = db.scalars(
+        select(ExitCase)
+        .where(
+            ExitCase.status.in_((ExitStatus.scheduled, ExitStatus.completed)),
+            ExitCase.last_working_day.is_not(None),
+            ExitCase.last_working_day <= horizon - timedelta(days=60),
+        )
+        .order_by(ExitCase.last_working_day.asc())
+    ).unique().all()
+    out: list[SettlementDueOut] = []
+    for c in cases:
+        fs_items = [i for i in c.items if i.title.lower().startswith("final settlement")]
+        if fs_items and all(i.done_at is not None for i in fs_items):
+            continue
+        due = c.last_working_day + timedelta(days=60)
+        out.append(SettlementDueOut(
+            case_id=c.id,
+            employee_id=c.employee_id,
+            employee_code=c.employee.employee_code,
+            full_name=c.employee.full_name,
+            last_working_day=c.last_working_day,
+            due_date=due,
+            overdue=due < today,
+        ))
+    return out
 
 
 def summary(db: Session) -> ExitSummary:

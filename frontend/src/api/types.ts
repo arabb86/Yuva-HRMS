@@ -356,6 +356,7 @@ export type ExitCase = {
   withdraw_requested_at: string | null
   withdraw_decline_reason: string | null
   settlement_status: string
+  settlement_due_date: string | null
   created_at: string
   days_left: number | null
   progress_done: number
@@ -395,6 +396,16 @@ export type AbscondingFlag = {
   designation: string | null
   absent_working_days: number
   in_notice: boolean
+}
+
+export type SettlementDue = {
+  case_id: string
+  employee_id: string
+  employee_code: string
+  full_name: string
+  last_working_day: string
+  due_date: string
+  overdue: boolean
 }
 
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number; letters_to_release: number }
@@ -703,6 +714,7 @@ export type HrDashboard = {
   } | null
   failed_invites?: { id: string; employee_id: string; full_name: string }[] | null
   absconding_flags?: AbscondingFlag[] | null
+  settlements_due?: SettlementDue[] | null
 }
 
 /* ---------------- Team (Manager Role) ---------------- */

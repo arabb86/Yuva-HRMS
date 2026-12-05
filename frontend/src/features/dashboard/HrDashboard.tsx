@@ -307,6 +307,22 @@ function AbscondingFlags({ flags }: { flags: NonNullable<Data['absconding_flags'
   )
 }
 
+function SettlementsDue({ items }: { items: NonNullable<Data['settlements_due']> }) {
+  return (
+    <Banner kind="attention" title={items.length === 1 ? '1 final settlement due' : `${items.length} final settlements due`}>
+      Due within 7 days or overdue:{' '}
+      {items.map((s, i) => (
+        <span key={s.case_id}>
+          {i > 0 && ', '}
+          <Link to={`/hr/offboarding/${s.case_id}`} className="font-semibold underline">
+            {s.full_name} ({s.employee_code}, due {s.due_date}{s.overdue ? ' — overdue' : ''})
+          </Link>
+        </span>
+      ))}
+    </Banner>
+  )
+}
+
 export function HrDashboard() {
   const q = useQuery({ queryKey: ['dashboard', 'hr'], queryFn: dashApi.hr, refetchInterval: 60_000 })
   if (q.isPending) return <div className="grid gap-6 xl:grid-cols-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-64 rounded-2xl" />)}</div>
@@ -317,6 +333,7 @@ export function HrDashboard() {
       <Waiting w={d.waiting} />
       {d.failed_invites && d.failed_invites.length > 0 && <FailedInvites people={d.failed_invites} />}
       {d.absconding_flags && d.absconding_flags.length > 0 && <AbscondingFlags flags={d.absconding_flags} />}
+      {d.settlements_due && d.settlements_due.length > 0 && <SettlementsDue items={d.settlements_due} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
         <div className="flex flex-col gap-6">
           {d.attendance && <AttendanceCard a={d.attendance} />}
