@@ -4,6 +4,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres@localhost:5
 os.environ["ENVIRONMENT"] = "test"
 os.environ["EMAIL_BACKEND"] = "memory"
 os.environ["RUN_SCHEDULER"] = "false"
+os.environ["SHAREPOINT_ENABLED"] = "false"
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-123"
 os.environ["LOGIN_MAX_ATTEMPTS"] = "3"
 import tempfile  # noqa: E402
