@@ -175,6 +175,14 @@ ONBOARDING_EMAILS = {
          f"Joining date: {c['joining_date']}",
          "Please review their progress and confirm their employment."],
     ),
+    "invite_reminder": lambda c, s: (
+        f"Reminder: your {s.app_name} account is waiting",
+        [f"HR sent you an invite to {s.app_name} on {c['invited_on']}. You haven’t signed in yet.",
+         f"Employee ID (username): {c['employee_code']}",
+         "Use the temporary password from that earlier email. It still works until "
+         f"{c['expires_at']}. You will be asked to choose your own password when you sign in.",
+         "If you can’t find that email, ask HR to send you a new invite."],
+    ),
     "onboarding_docs_purge_warning": lambda c, s: (
         f"Documents for cancelled onboarding {c['employee_name']} ({c['employee_code']}) will be deleted on {c['purge_date']}",
         [f"{c['employee_name']} ({c['employee_code']})’s onboarding was cancelled on {c['cancelled_date']}.",

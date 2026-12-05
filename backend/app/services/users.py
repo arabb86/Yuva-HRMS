@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.models.employee import format_employee_code
 from app.schemas.admin import UserCreateIn, UserOut
+from app.schemas.employees import InviteState
 from app.services import audit
 from app.services.audit import RequestMeta
 from app.services.auth import revoke_all_refresh_tokens
@@ -227,6 +228,92 @@ def resend_invite(db: Session, target: User, actor: User, meta: RequestMeta) -> 
     revoke_all_refresh_tokens(db, target.id)
     outgoing = _invite_email(db, target, temp)
     audit.record(db, "user.invite.resent", actor_id=actor.id, meta=meta, entity_type="user", entity_id=target.id,
+                 details={"employee_id": target.username})
+    db.commit()
+    return outgoing
+
+
+def _last_invite(db: Session, user: User) -> EmailLog | None:
+    return db.scalar(
+        select(EmailLog)
+        .where(EmailLog.related_user_id == user.id, EmailLog.template == "invite")
+        .order_by(EmailLog.created_at.desc())
+        .limit(1)
+    )
+
+
+def invite_state(db: Session, user: User | None) -> InviteState | None:
+    """Where someone's sign-in invite stands, for HR (5 Dec 2026). None when they have no login."""
+    if user is None:
+        return None
+    if not user.must_change_password:
+        return InviteState(signed_in=True, is_active=user.is_active)
+    last = _last_invite(db, user)
+    expires = user.temp_password_expires_at
+    expired = expires is not None and expires <= _now()
+    status = last.status if last is not None else None
+    return InviteState(
+        signed_in=False,
+        is_active=user.is_active,
+        last_invite_at=last.created_at if last is not None else None,
+        last_invite_status=status,
+        expires_at=expires,
+        expired=expired,
+        can_remind=user.is_active and last is not None and status != "failed" and expires is not None and not expired,
+    )
+
+
+def failed_invite_users(db: Session) -> list[User]:
+    """People not signed in yet whose latest invite email failed: HR sends them a new invite (5 Dec 2026)."""
+    latest_invite = (
+        select(EmailLog.related_user_id, func.max(EmailLog.created_at).label("at"))
+        .where(EmailLog.template == "invite")
+        .group_by(EmailLog.related_user_id)
+        .subquery()
+    )
+    return list(db.scalars(
+        select(User)
+        .join(latest_invite, User.id == latest_invite.c.related_user_id)
+        .join(EmailLog, (EmailLog.related_user_id == latest_invite.c.related_user_id) & (EmailLog.created_at == latest_invite.c.at))
+        .where(EmailLog.status == "failed", User.must_change_password.is_(True), User.is_active.is_(True))
+        .order_by(User.username)
+    ).unique().all())
+
+
+def _org_time(dt: datetime) -> str:
+    offset = timedelta(minutes=get_settings().org_utc_offset_minutes)
+    return (dt.astimezone(timezone.utc) + offset).strftime("%d %b %Y, %H:%M")
+
+
+def send_invite_reminder(db: Session, target: User, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """A reminder about the invite already sent (5 Dec 2026). It carries no password, so the first one keeps working.
+    The temporary password is stored scrambled, so it can never be sent again: when it has expired or never
+    arrived, HR sends a new invite instead."""
+    if not target.must_change_password:
+        raise conflict("already_activated", "This person has already signed in and set their own password.")
+    if not target.is_active:
+        raise conflict("inactive_user", "Reactivate the account before sending a reminder.")
+    last = _last_invite(db, target)
+    if last is None or last.status == "failed":
+        raise conflict("invite_failed", "Their last invite email didn’t arrive. Send a new invite instead.")
+    expires = target.temp_password_expires_at
+    if expires is None or expires <= _now():
+        raise conflict("invite_expired", "Their temporary password has expired. Send a new invite instead.")
+    s = get_settings()
+    outgoing = queue_email(
+        db,
+        to=target.employee.personal_email,
+        template="invite_reminder",
+        context={
+            "full_name": target.employee.full_name,
+            "employee_code": target.username,
+            "invited_on": _org_time(last.created_at),
+            "expires_at": _org_time(expires),
+            "link": f"{s.frontend_url}/login",
+        },
+        related_user_id=target.id,
+    )
+    audit.record(db, "user.invite_reminder.sent", actor_id=actor.id, meta=meta, entity_type="user", entity_id=target.id,
                  details={"employee_id": target.username})
     db.commit()
     return outgoing

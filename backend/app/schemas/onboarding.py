@@ -10,6 +10,7 @@ from app.schemas.employees import (
     DocumentOut,
     EmployeeDetail,
     EmployeeListItem,
+    InviteState,
     _account,
     _AddressFields,
     _clean,
@@ -200,6 +201,8 @@ class OnboardingView(BaseModel):
     # The new hire's roles; HR can change them until onboarding is complete (23 Nov 2026). Shown to HR only.
     roles: list[RoleChoice] = []
     can_change_roles: bool = False
+    # Where their sign-in invite stands (5 Dec 2026). Shown to HR only.
+    invite: InviteState | None = None
 
 
 class OnboardingListItem(EmployeeListItem):

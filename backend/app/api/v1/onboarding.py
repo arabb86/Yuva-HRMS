@@ -334,6 +334,15 @@ def resend_onboarding_invite(employee_id: uuid.UUID, request: Request, backgroun
     return svc.view(db, emp, actor, rel)
 
 
+@router.post("/onboarding/{employee_id}/invite-reminder", response_model=OnboardingView)
+def send_invite_reminder(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """A reminder about the invite already sent, with no password in it (5 Dec 2026)."""
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.send_invite_reminder(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
 @router.post("/onboarding/{employee_id}/change-joining-date", response_model=OnboardingView)
 def change_joining_date(employee_id: uuid.UUID, body: JoiningDateIn, request: Request,
                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):

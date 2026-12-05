@@ -329,7 +329,9 @@ def view(db: Session, emp: Employee, viewer: User, rel: str) -> OnboardingView:
 
     hr_view = not is_self and emp.user is not None
     roles = [RoleChoice(code=r.code, name=r.name, description=r.description) for r in sorted(emp.user.roles, key=lambda r: r.name)] if hr_view else []
+    hr_can_invite = not is_self and "onboarding.manage" in viewer.permission_codes
     return OnboardingView(
+        invite=user_service.invite_state(db, emp.user) if hr_can_invite else None,
         roles=roles,
         can_change_roles=hr_view and emp.onboarding_status not in (OnboardingStatus.active, OnboardingStatus.cancelled),
         status=emp.onboarding_status.value,
@@ -791,6 +793,15 @@ def resend_invite(db: Session, emp: Employee, actor: User, meta: RequestMeta) ->
     if emp.user is None:
         raise not_found("This person has no sign-in.")
     return user_service.resend_invite(db, emp.user, actor, meta)
+
+
+def send_invite_reminder(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
+    """HR reminds someone who hasn't signed in yet, keeping their current temporary password (5 Dec 2026)."""
+    if emp.onboarding_status == OnboardingStatus.cancelled:
+        raise conflict("onboarding_cancelled", "This onboarding has been cancelled.")
+    if emp.user is None:
+        raise not_found("This person has no sign-in.")
+    return user_service.send_invite_reminder(db, emp.user, actor, meta)
 
 
 def void_offer_if_any(emp: Employee) -> bool:

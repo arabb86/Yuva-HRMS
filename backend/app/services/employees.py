@@ -287,8 +287,16 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
         emergency_contacts=[
             EmergencyContactOut(name=c.name, relationship=c.relationship_, phone=c.phone) for c in emp.emergency_contacts
         ] if private else None,
+        invite=_invite_for_hr(db, emp, viewer),
         viewer=caps,
     )
+
+
+def _invite_for_hr(db: Session, emp: Employee, viewer: User):
+    """The invite state, for HR only (5 Dec 2026): never for the employee themselves or their manager."""
+    if "onboarding.manage" not in viewer.permission_codes or viewer.employee_id == emp.id:
+        return None
+    return user_service.invite_state(db, emp.user)
 
 
 # ---------------------------------------------------------------- listing

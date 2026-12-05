@@ -175,6 +175,18 @@ class ShiftRef(BaseModel):
     name: str
 
 
+class InviteState(BaseModel):
+    """Where someone's sign-in invite stands. Shown to HR (onboarding.manage) only (5 Dec 2026)."""
+
+    signed_in: bool
+    is_active: bool
+    last_invite_at: datetime | None = None
+    last_invite_status: Literal["queued", "sent", "failed"] | None = None
+    expires_at: datetime | None = None
+    expired: bool = False
+    can_remind: bool = False
+
+
 class EmployeeDetail(EmployeeListItem):
     onboarding_status: str
     probation_end_date: date | None = None
@@ -193,6 +205,7 @@ class EmployeeDetail(EmployeeListItem):
     bank_ifsc: str | None = None
     bank_name: str | None = None
     emergency_contacts: list[EmergencyContactOut] | None = None
+    invite: InviteState | None = None  # HR only
     viewer: Viewer
 
 
