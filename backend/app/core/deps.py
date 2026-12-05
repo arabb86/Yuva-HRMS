@@ -97,6 +97,18 @@ def require(*permissions: str) -> Callable[..., User]:
     return dependency
 
 
+def require_onboarding(*permissions: str) -> Callable[..., User]:
+    """Require ALL of the listed permissions, allowing signed-in users still in onboarding."""
+
+    def dependency(user: User = Depends(current_user_onboarding)) -> User:
+        missing = set(permissions) - user.permission_codes
+        if missing:
+            raise forbidden()
+        return user
+
+    return dependency
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 

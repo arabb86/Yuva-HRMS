@@ -72,21 +72,82 @@ def sync_roles(db: Session) -> None:
 RETIRED_ROLES: tuple[str, ...] = ()
 
 
-# Starting list, all optional. HR marks the ones it needs as mandatory in Onboarding settings.
+# Standard onboarding document types (2 Dec 2026).
 DEFAULT_DOCUMENT_TYPES = [
-    ("PAN card", "A clear copy of your PAN card.", DocumentCategory.id_proof),
-    ("Address proof", "A utility bill, rental agreement or passport page showing your current address.", DocumentCategory.address_proof),
-    ("Education certificate", "Your highest degree or diploma certificate.", DocumentCategory.education),
-    ("Photo", "A recent passport-size photo.", DocumentCategory.photo),
-    ("Previous employment letter", "Relieving or experience letter from your last employer, if any.", DocumentCategory.experience),
+    ("Passport-size photograph", "A recent passport-size photograph.", DocumentCategory.photo, True, False, False),
+    ("Aadhaar card", "Front and back copy of your Aadhaar card.", DocumentCategory.id_proof, True, False, False),
+    ("PAN card", "A clear copy of your PAN card.", DocumentCategory.id_proof, True, False, False),
+    (
+        "Address proof (only if different from Aadhaar)",
+        "Utility bill, rental agreement or passport page if your current address differs from Aadhaar.",
+        DocumentCategory.address_proof,
+        False,
+        False,
+        True,
+    ),
+    ("10th marks sheet", "Class 10 / SSC marks sheet.", DocumentCategory.education, True, False, False),
+    ("12th / Diploma marks sheet", "Class 12 / Intermediate / Diploma marks sheet.", DocumentCategory.education, True, False, False),
+    (
+        "Graduation degree and marks sheets",
+        "Degree certificate and consolidated or semester marks sheets.",
+        DocumentCategory.education,
+        True,
+        False,
+        False,
+    ),
+    (
+        "Post-graduation degree and marks sheets",
+        "Post-graduation degree and marks sheets, if applicable.",
+        DocumentCategory.education,
+        False,
+        False,
+        False,
+    ),
+    (
+        "Previous company offer / appointment letter",
+        "Offer or appointment letter from your previous employer.",
+        DocumentCategory.experience,
+        True,
+        True,
+        False,
+    ),
+    (
+        "Previous company relieving and experience letter",
+        "Relieving and experience letter from your previous employer.",
+        DocumentCategory.experience,
+        True,
+        True,
+        False,
+    ),
+    ("Last 3 months' payslips", "Payslips for the last 3 months from your previous employer.", DocumentCategory.experience, True, True, False),
+    (
+        "Bank proof (cancelled cheque or passbook)",
+        "Cancelled cheque or first page of bank passbook showing account number and IFSC.",
+        DocumentCategory.other,
+        True,
+        False,
+        False,
+    ),
+    ("UAN number", "Universal Account Number (EPFO) card or screenshot, if you have one.", DocumentCategory.other, False, False, False),
+    ("Passport", "Copy of passport, if you have one.", DocumentCategory.id_proof, False, False, False),
 ]
 
 
 def ensure_document_types(db: Session) -> None:
     if db.scalar(select(DocumentType.id).limit(1)) is not None:
         return
-    for i, (name, description, category) in enumerate(DEFAULT_DOCUMENT_TYPES):
-        db.add(DocumentType(name=name, description=description, category=category, position=i))
+    for i, (name, description, category, is_mandatory, experienced_only, mandatory_when_address_differs) in enumerate(DEFAULT_DOCUMENT_TYPES):
+        db.add(
+            DocumentType(
+                name=name,
+                description=description,
+                category=category,
+                is_mandatory=is_mandatory,
+                experienced_only=experienced_only,
+                mandatory_when_address_differs=mandatory_when_address_differs,
+                position=i,
+            )
+        )
     db.commit()
     print(f"Added {len(DEFAULT_DOCUMENT_TYPES)} default onboarding document types.")
 

@@ -141,7 +141,7 @@ ONBOARDING_EMAILS = {
     "offer_released": lambda c, s: (
         f"Your offer letter from {s.organization_name}",
         ["HR has verified your details and documents. Your offer letter is attached to this email.",
-         "If you accept the offer, sign the letter digitally, then sign in and upload the signed copy on your onboarding page.",
+         "If you accept the offer, sign a copy and upload the signed scanned copy on your onboarding page.",
          "Your account becomes fully active once HR has approved your signed copy."],
     ),
     "offer_signed_returned": lambda c, s: (
@@ -158,6 +158,37 @@ ONBOARDING_EMAILS = {
         f"Welcome to {s.organization_name}",
         ["HR has verified your onboarding. Your account is now fully active.",
          "Sign in to see your profile and everything else available to you."],
+    ),
+    "onboarding_manager_new_joiner": lambda c, s: (
+        f"New team member: {c['joiner_name']} ({c['joiner_code']})",
+        [f"{c['joiner_name']}’s onboarding is complete and they report to you.",
+         f"Name: {c['joiner_name']}\n"
+         f"Employee ID: {c['joiner_code']}\n"
+         f"Designation: {c['designation']}\n"
+         f"Department: {c['department']}\n"
+         f"Joining date: {c['joining_date']}\n"
+         f"Total experience: {c['experience']}"],
+    ),
+    "onboarding_probation_ending": lambda c, s: (
+        f"Probation ending soon: {c['employee_name']} ({c['employee_code']})",
+        [f"{c['employee_name']} ({c['employee_code']}) completes their 3-month probation on {c['probation_end']}.",
+         f"Joining date: {c['joining_date']}",
+         "Please review their progress and confirm their employment."],
+    ),
+    "invite_reminder": lambda c, s: (
+        f"Reminder: your {s.app_name} account is waiting",
+        [f"HR sent you an invite to {s.app_name} on {c['invited_on']}. You haven’t signed in yet.",
+         f"Employee ID (username): {c['employee_code']}",
+         "Use the temporary password from that earlier email. It still works until "
+         f"{c['expires_at']}. You will be asked to choose your own password when you sign in.",
+         "If you can’t find that email, ask HR to send you a new invite."],
+    ),
+    "onboarding_docs_purge_warning": lambda c, s: (
+        f"Documents for cancelled onboarding {c['employee_name']} ({c['employee_code']}) will be deleted on {c['purge_date']}",
+        [f"{c['employee_name']} ({c['employee_code']})’s onboarding was cancelled on {c['cancelled_date']}.",
+         f"Reason: {c['reason']}",
+         f"Their uploaded documents will be permanently deleted on {c['purge_date']} (7 days after cancellation). "
+         "The employee record, Employee ID, cancel reason and audit log will be kept."],
     ),
 }
 

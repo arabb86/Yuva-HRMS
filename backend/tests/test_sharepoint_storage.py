@@ -20,7 +20,18 @@ from app.services import email as email_service
 from app.services import employees as emp_service
 from app.services import ms_oauth
 from tests.conftest import make_user
-from tests.test_onboarding import LETTER, PDF, _fill_everything, _hr, _new_hire, _sign_in_first_time, _types
+from tests.test_onboarding import (
+    LETTER,
+    PDF,
+    _fill_everything,
+    _hr,
+    _new_hire,
+    _set_signatory,
+    _sign_in_first_time,
+    _types,
+    _upload_mandatory_docs,
+    _verify_all_pending,
+)
 
 SITE = "https://contoso.sharepoint.com/sites/Yuva-HRMS"
 
@@ -87,16 +98,14 @@ def graph(monkeypatch):
 def _offer_ready(client):
     """A new hire who has submitted, with HR ready to release the offer letter."""
     h = _hr(client)
+    _set_signatory(client, h)
     emp = _new_hire(client, h)
     eh = _sign_in_first_time(client, emp)
     _fill_everything(client, eh)
-    types = _types(client, h)
-    up = client.post("/api/v1/onboarding/me/documents", headers=eh, data={"document_type_id": types["PAN card"]},
-                     files={"file": ("pan.pdf", PDF, "application/pdf")})
-    assert up.status_code == 201, up.text
+    _types(client, h)
+    _upload_mandatory_docs(client, eh)
     assert client.post("/api/v1/onboarding/me/submit", headers=eh).status_code == 200
-    doc_id = next(r for r in up.json()["requirements"] if r["type"]["name"] == "PAN card")["documents"][0]["id"]
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/documents/{doc_id}/review", headers=h, json={"status": "verified"}).status_code == 200
+    _verify_all_pending(client, h, emp["id"])
     return h, eh, emp
 
 
@@ -114,7 +123,8 @@ def test_the_whole_onboarding_journey_is_saved_in_sharepoint(client, graph):
     offer_key = docs["Offer letter"]
     assert offer_key.startswith(f"sharepoint:Employee-Docs/{code}/Offer letter - {code} - ") and offer_key.endswith(".pdf")
     assert docs["PAN card"].startswith(f"sharepoint:Employee-Docs/{code}/PAN card - {code} - ")  # onboarding uploads too (4 Dec 2026)
-    assert len(graph.letters) == 2 and all(p.startswith(f"Employee-Docs/{code}/") for p in graph.letters)
+    assert len(graph.letters) >= 2 and offer_key.removeprefix("sharepoint:") in graph.letters
+    assert all(p.startswith(f"Employee-Docs/{code}/") for p in graph.letters)
     assert graph.letters[f"Employee-Docs/{code}/{offer_key.rsplit('/', 1)[1]}"].startswith(b"%PDF")
 
     # The email still carries the PDF, and the new hire reads the letter back through the API.
@@ -125,7 +135,8 @@ def test_the_whole_onboarding_journey_is_saved_in_sharepoint(client, graph):
 
     signed = client.post("/api/v1/onboarding/me/signed-offer", headers=eh, files={"file": ("signed.pdf", PDF, "application/pdf")})
     assert signed.status_code == 201, signed.text
-    assert sorted(p.split("/", 2)[2].split(" - ")[0] for p in graph.letters) == ["Offer letter", "PAN card", "Signed offer letter"]
+    uploaded_titles = {p.split("/", 2)[2].split(" - ")[0] for p in graph.letters}
+    assert {"Offer letter", "PAN card", "Signed offer letter"} <= uploaded_titles
     assert all(p.startswith(f"Employee-Docs/{code}/") for p in graph.letters)
 
 
@@ -165,6 +176,7 @@ def test_a_replaced_upload_keeps_the_old_file_and_gets_a_new_name(client, graph)
 
 def test_release_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph):
     h, eh, emp = _offer_ready(client)
+    letters_before = len(graph.letters)
     sent_before = len(email_service.OUTBOX)
     graph.down = True
     r = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
@@ -182,7 +194,7 @@ def test_release_stops_when_sharepoint_is_down_and_can_be_repeated(client, graph
     graph.down = False  # SharePoint is back: HR just clicks again
     again = client.post(f"/api/v1/onboarding/{emp['id']}/release-offer", headers=h, json=LETTER)
     assert again.status_code == 200 and again.json()["status"] == "offer_released"
-    assert len(graph.letters) == 2 and len(email_service.OUTBOX) == sent_before + 1  # the PAN card and the offer letter
+    assert len(graph.letters) == letters_before + 1 and len(email_service.OUTBOX) == sent_before + 1  # the offer letter was added
 
 
 def test_reading_a_sharepoint_letter_while_it_is_down_says_try_again_not_missing(client, graph):

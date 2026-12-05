@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
@@ -9,8 +10,14 @@ from app.services import email as email_service
 from app.services import users as user_service
 from tests.conftest import auth, login, make_user
 
-NEW_HIRE = {"full_name": "Priya  Sharma", "personal_email": "Priya.Sharma@Example.com", "mobile": "98765 43210",
-            "roles": ["hr_admin"]}
+NEW_EMPLOYEE = {
+    "full_name": "Priya  Sharma",
+    "personal_email": "Priya.Sharma@Example.com",
+    "mobile": "98765 43210",
+    "date_of_joining": (date.today() + timedelta(days=7)).isoformat(),
+    "employment_type": "full_time",
+    "roles": ["employee", "manager"],
+}
 
 
 def _temp_password_from(msg) -> str:
@@ -18,25 +25,49 @@ def _temp_password_from(msg) -> str:
     return body.split("Temporary password: ")[1].split("\n")[0]
 
 
-def test_super_admin_creates_hr_admin_end_to_end(client):
+def test_post_users_and_admin_resend_invite_are_refused(client):
     admin, _, _ = make_user(["super_admin"], "Admin One")
-    token = login(client, admin)["access_token"]
+    _, _, target_id = make_user(["employee"], "Target User", active_password=False)
+    admin_t = auth(login(client, admin)["access_token"])
 
-    r = client.post("/api/v1/users", headers=auth(token), json=NEW_HIRE)
+    # System Admin cannot create users or resend invites from /admin endpoints (route removed).
+    assert client.post("/api/v1/users", headers=admin_t, json=NEW_EMPLOYEE).status_code in (404, 405)
+    assert client.post(f"/api/v1/users/{target_id}/resend-invite", headers=admin_t).status_code in (404, 405)
+
+    # A custom role holding users.write also cannot create users or resend invites.
+    role_res = client.post(
+        "/api/v1/roles",
+        headers=admin_t,
+        json={"name": "Access Officer", "permissions": ["users.read", "users.write"]},
+    )
+    assert role_res.status_code == 201, role_res.text
+    officer_code, _, officer_id = make_user(["employee"], "Officer One")
+    assert client.put(f"/api/v1/users/{officer_id}/roles", headers=admin_t,
+                      json={"roles": ["employee", "access_officer"]}).status_code == 200
+    officer_t = auth(login(client, officer_code)["access_token"])
+    assert client.post("/api/v1/users", headers=officer_t, json=NEW_EMPLOYEE).status_code in (404, 405)
+    assert client.post(f"/api/v1/users/{target_id}/resend-invite", headers=officer_t).status_code in (404, 405)
+
+
+def test_hr_creates_employee_with_roles_and_invite_end_to_end(client):
+    admin, _, _ = make_user(["super_admin"], "Admin One")
+    hr, _, _ = make_user(["hr_admin"], "HR One")
+    admin_t = login(client, admin)["access_token"]
+    hr_t = login(client, hr)["access_token"]
+
+    r = client.post("/api/v1/employees", headers=auth(hr_t), json=NEW_EMPLOYEE)
     assert r.status_code == 201, r.text
     created = r.json()
-    assert created["employee_id"] == "YIS0002"
+    assert created["employee_id"] == "YIS0003"
     assert created["full_name"] == "Priya Sharma"
     assert created["personal_email"] == "priya.sharma@example.com"
-    assert created["roles"] == ["hr_admin"]
-    assert created["must_change_password"] is True
 
     # Invite went to the personal email, with Employee ID, temporary password and link.
     assert len(email_service.OUTBOX) == 1
     msg = email_service.OUTBOX[0]
     body = msg.get_body(("plain",)).get_content()
     assert msg["To"] == "priya.sharma@example.com"
-    assert "YIS0002" in body and "/login" in body
+    assert "YIS0003" in body and "/login" in body
     temp = _temp_password_from(msg)
     # The YUVA logo travels inside the email (no outside image to load) and the HTML points at it.
     logo = [p for p in msg.walk() if p.get_content_type() == "image/png"]
@@ -46,17 +77,17 @@ def test_super_admin_creates_hr_admin_end_to_end(client):
     with SessionLocal() as db:
         assert db.scalar(select(EmailLog.status)) == "sent"
         entries = db.scalars(select(AuditLog).where(AuditLog.action == "user.created",
-                                                    AuditLog.details["employee_id"].astext == "YIS0002")).all()
-    assert len(entries) == 1 and entries[0].details == {"employee_id": "YIS0002", "roles": ["hr_admin"]}
+                                                    AuditLog.details["employee_id"].astext == "YIS0003")).all()
+    assert len(entries) == 1 and set(entries[0].details["roles"]) == {"employee", "manager"}
     assert temp not in str(entries[0].details)
 
-    # The new HR Admin signs in with the temporary password and must change it.
-    assert login(client, "YIS0002", temp)["must_change_password"] is True
+    # The new hire signs in with the temporary password and must change it.
+    assert login(client, "YIS0003", temp)["must_change_password"] is True
 
-    # The audit log shows the action to an HR Admin.
-    listed = client.get("/api/v1/audit-logs", headers=auth(token), params={"action": "user.", "actor": admin}).json()
-    assert listed["total"] == 1
-    assert listed["items"][0]["actor_employee_id"] == admin and listed["items"][0]["actor_name"] == "Admin One"
+    # The audit log still shows user.created entries to the System Admin.
+    listed = client.get("/api/v1/audit-logs", headers=auth(admin_t), params={"action": "user.", "actor": hr}).json()
+    assert listed["total"] >= 1
+    assert any(i["action"] == "user.created" and i["actor_employee_id"] == hr for i in listed["items"])
 
 
 def test_employee_ids_are_sequential_and_unique_under_concurrency():
@@ -79,9 +110,8 @@ def test_permission_denials(client):
     admin, _, _ = make_user(["super_admin"], "Admin One")
     hr_t, emp_t, admin_t = (login(client, c)["access_token"] for c in (hr, emp, admin))
 
-    # Only the System Admin manages users and roles.
+    # Only the System Admin manages user access and roles.
     for t in (hr_t, emp_t):
-        assert client.post("/api/v1/users", headers=auth(t), json=NEW_HIRE).status_code == 403
         assert client.get("/api/v1/users", headers=auth(t)).status_code == 403
         assert client.post("/api/v1/roles", headers=auth(t), json={"name": "CEO", "permissions": ["employees.read"]}).status_code == 403
         assert client.get("/api/v1/audit-logs", headers=auth(t)).status_code == 403
@@ -189,46 +219,38 @@ def test_only_system_admin_can_grant_system_admin(db):
 
 
 def test_duplicate_personal_email_is_refused(client):
-    admin, _, _ = make_user(["super_admin"], "Admin One")
-    t = login(client, admin)["access_token"]
-    assert client.post("/api/v1/users", headers=auth(t), json=NEW_HIRE).status_code == 201
-    again = client.post("/api/v1/users", headers=auth(t), json={**NEW_HIRE, "personal_email": "PRIYA.sharma@example.com"})
+    hr, _, _ = make_user(["hr_admin"], "HR One")
+    t = login(client, hr)["access_token"]
+    assert client.post("/api/v1/employees", headers=auth(t), json=NEW_EMPLOYEE).status_code == 201
+    again = client.post("/api/v1/employees", headers=auth(t), json={**NEW_EMPLOYEE, "personal_email": "PRIYA.sharma@example.com"})
     assert again.status_code == 409 and "personal_email" in again.json()["details"]
 
 
-def test_employee_role_refused_when_creating_user_from_admin(client):
-    admin, _, _ = make_user(["super_admin"], "Admin One")
-    t = login(client, admin)["access_token"]
-    r = client.post("/api/v1/users", headers=auth(t), json={**NEW_HIRE, "roles": ["employee"]})
-    assert r.status_code == 400
-    assert r.json()["code"] == "employee_role_not_allowed"
-
-
 def test_validation_errors_have_field_details(client):
-    admin, _, _ = make_user(["super_admin"], "Admin One")
-    t = login(client, admin)["access_token"]
-    r = client.post("/api/v1/users", headers=auth(t),
-                    json={"full_name": "A", "personal_email": "not-an-email", "mobile": "12ab", "roles": []})
+    hr, _, _ = make_user(["hr_admin"], "HR One")
+    t = login(client, hr)["access_token"]
+    r = client.post("/api/v1/employees", headers=auth(t),
+                    json={"full_name": "A", "personal_email": "not-an-email", "mobile": "12ab"})
     assert r.status_code == 422
     details = r.json()["details"]
-    assert {"full_name", "personal_email", "mobile", "roles"} <= set(details)
+    assert {"full_name", "personal_email", "mobile", "date_of_joining", "employment_type"} <= set(details)
     assert r.json()["message"].startswith("Check these: Full name: ")  # the message names the fields
 
 
 def test_a_missing_field_is_named(client):
-    admin, _, _ = make_user(["super_admin"], "Admin One")
-    t = login(client, admin)["access_token"]
-    body = {k: v for k, v in NEW_HIRE.items() if k != "personal_email"}
-    r = client.post("/api/v1/users", headers=auth(t), json=body)
+    hr, _, _ = make_user(["hr_admin"], "HR One")
+    t = login(client, hr)["access_token"]
+    body = {k: v for k, v in NEW_EMPLOYEE.items() if k != "personal_email"}
+    r = client.post("/api/v1/employees", headers=auth(t), json=body)
     assert r.status_code == 422 and r.json()["message"] == "Personal email: This is required."
 
 
 def test_resend_invite_replaces_the_temporary_password(client):
-    admin, _, _ = make_user(["super_admin"], "Admin One")
-    t = login(client, admin)["access_token"]
-    created = client.post("/api/v1/users", headers=auth(t), json=NEW_HIRE).json()
+    hr, _, _ = make_user(["hr_admin"], "HR One")
+    t = login(client, hr)["access_token"]
+    created = client.post("/api/v1/employees", headers=auth(t), json=NEW_EMPLOYEE).json()
     first_temp = _temp_password_from(email_service.OUTBOX[0])
-    r = client.post(f"/api/v1/users/{created['id']}/resend-invite", headers=auth(t))
+    r = client.post(f"/api/v1/onboarding/{created['id']}/resend-invite", headers=auth(t))
     assert r.status_code == 200
     second_temp = _temp_password_from(email_service.OUTBOX[1])
     assert first_temp != second_temp

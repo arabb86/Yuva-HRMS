@@ -154,7 +154,7 @@ export function EmployeesPage() {
               <Button variant="secondary" onClick={() => { setQ(''); setParams({}, { replace: true }) }}>Clear filters</Button>
             ) : canWrite ? <Button onClick={() => setCreating(true)}>Add the first employee</Button> : undefined}
           >
-            {anyFilter ? 'Try a different search or filter.' : 'Add people here, or they appear when you create users.'}
+            {anyFilter ? 'Try a different search or filter.' : 'Add the first employee to get started.'}
           </EmptyState>
         ) : (
           <div className="overflow-x-auto">
@@ -253,6 +253,7 @@ const createSchema = z.object({
   employment_type: z.string().min(1, 'Choose the employment type.'),
   department_id: z.string(),
   designation_id: z.string(),
+  reporting_manager_id: z.string(),
 })
 type CreateValues = z.infer<typeof createSchema>
 
@@ -275,19 +276,35 @@ export function OrgSelect({ label, items, error, ...rest }: { label: string; ite
   )
 }
 
+function localDatePlusDays(days: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }: { open: boolean; onClose: () => void; onCreated: (e: EmployeeDetail) => void; newHire?: boolean }) {
   const queryClient = useQueryClient()
   const org = useOrgLists(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [existing, setExisting] = useState(false)
+  const [isFresher, setIsFresher] = useState(false)
+  const [expYears, setExpYears] = useState('0')
+  const [expMonths, setExpMonths] = useState('0')
   // Roles they start with (23 Nov 2026): HR's choice, Employee by default. Afterwards only the System Admin changes them.
   const roleChoices = useAssignableRoles(open)
+  const managers = useQuery({ queryKey: ['employees', 'managers'], queryFn: empApi.listManagers, enabled: open })
   const [roles, setRoles] = useState<string[]>(['employee'])
   const [rolesError, setRolesError] = useState<string | undefined>()
-  const today = new Date().toISOString().slice(0, 10)
-  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: today, employment_type: 'full_time', department_id: '', designation_id: '' }
+  const minJoiningDate = localDatePlusDays(3)
+  const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: minJoiningDate, employment_type: 'full_time', department_id: '', designation_id: '', reporting_manager_id: '' }
   const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
-  const close = () => { reset(blank); setFormError(null); setExisting(false); setRoles(['employee']); setRolesError(undefined); onClose() }
+  const close = () => {
+    reset(blank); setFormError(null); setExisting(false); setIsFresher(false); setExpYears('0'); setExpMonths('0')
+    setRoles(['employee']); setRolesError(undefined); onClose()
+  }
 
   const onSubmit = handleSubmit(async (v) => {
     setFormError(null)
@@ -303,6 +320,10 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         employment_type: v.employment_type as EmploymentType,
         department_id: v.department_id || null,
         designation_id: v.designation_id || null,
+        reporting_manager_id: v.reporting_manager_id || null,
+        is_fresher: isFresher,
+        experience_years: isFresher ? null : Number(expYears || 0),
+        experience_months: isFresher ? null : Number(expMonths || 0),
         skip_onboarding: !newHire && existing,
         roles,
       })
@@ -315,6 +336,9 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       ])
       reset(blank)
       setExisting(false)
+      setIsFresher(false)
+      setExpYears('0')
+      setExpMonths('0')
       setRoles(['employee'])
       onCreated(emp)
     } catch (err) {
@@ -322,7 +346,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       setFormError(applyServerErrors(err, setError, {
         full_name: 'full_name', personal_email: 'personal_email', work_email: 'work_email', mobile: 'mobile',
         date_of_joining: 'date_of_joining', employment_type: 'employment_type', department_id: 'department_id',
-        designation_id: 'designation_id',
+        designation_id: 'designation_id', reporting_manager_id: 'reporting_manager_id',
       }))
     }
   })
@@ -361,7 +385,14 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         <section className="flex flex-col gap-4 border-t border-line pt-5">
           <h3 className="text-[13px] font-bold text-ink-3">Employment</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <TextField label="Joining date" type="date" error={formState.errors.date_of_joining?.message} {...register('date_of_joining')} />
+            <TextField
+              label="Joining date"
+              type="date"
+              min={newHire || !existing ? minJoiningDate : undefined}
+              hint={newHire || !existing ? 'At least 3 days after today.' : undefined}
+              error={formState.errors.date_of_joining?.message}
+              {...register('date_of_joining')}
+            />
             <div className="flex flex-col gap-1.5">
               <label htmlFor="sel-type" className="text-[13.5px] font-semibold">Employment type</label>
               <select id="sel-type" className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15" {...register('employment_type')}>
@@ -371,6 +402,53 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
           </div>
           <OrgSelect label="Department" items={org.departments} error={formState.errors.department_id?.message} {...register('department_id')} />
           <OrgSelect label="Designation" items={org.designations} error={formState.errors.designation_id?.message} {...register('designation_id')} />
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="sel-reporting-manager" className="text-[13.5px] font-semibold">Reporting manager</label>
+            <select
+              id="sel-reporting-manager"
+              className={cx('h-11 w-full cursor-pointer rounded-[10px] border bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15',
+                formState.errors.reporting_manager_id ? 'border-bad' : 'border-line-2 hover:border-ink-3')}
+              {...register('reporting_manager_id')}
+            >
+              <option value="">Not set yet (required before activation)</option>
+              {managers.data?.map((m) => {
+                const desig = typeof m.designation === 'string' ? m.designation : (m.designation as OrgItem | null)?.name
+                return <option key={m.id} value={m.id}>{m.full_name} ({m.employee_id}){desig ? ` — ${desig}` : ''}</option>
+              })}
+            </select>
+            {formState.errors.reporting_manager_id && <p className="text-[13px] font-medium text-bad">{formState.errors.reporting_manager_id.message}</p>}
+          </div>
+          <div className="flex flex-col gap-2">
+            <span className="text-[13.5px] font-semibold">Experience</span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setIsFresher(true)}
+                className={cx(
+                  'h-10 rounded-[10px] border text-[14px] font-semibold transition-colors',
+                  isFresher ? 'border-brand bg-brand-soft text-brand-ink' : 'border-line-2 bg-surface text-ink-2 hover:bg-surface-2',
+                )}
+              >
+                Fresher
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsFresher(false)}
+                className={cx(
+                  'h-10 rounded-[10px] border text-[14px] font-semibold transition-colors',
+                  !isFresher ? 'border-brand bg-brand-soft text-brand-ink' : 'border-line-2 bg-surface text-ink-2 hover:bg-surface-2',
+                )}
+              >
+                Experienced
+              </button>
+            </div>
+            {!isFresher && (
+              <div className="mt-1 grid grid-cols-2 gap-3">
+                <TextField label="Years" type="number" min={0} max={50} value={expYears} onChange={(e) => setExpYears(e.target.value)} inputClassName="tabular" />
+                <TextField label="Months" type="number" min={0} max={11} value={expMonths} onChange={(e) => setExpMonths(e.target.value)} inputClassName="tabular" />
+              </div>
+            )}
+          </div>
           {org.departments.length === 0 && (
             <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">
               <Building2 aria-hidden className="mt-0.5 size-4 shrink-0" />

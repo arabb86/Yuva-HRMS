@@ -18,6 +18,7 @@ import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
 import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, ONBOARDING_STATUS, formatBytes, formatDate } from '@/lib/labels'
 import { OrgSelect, useOrgLists } from './EmployeesPage'
+import { InviteActions, InviteStatus } from '@/features/onboarding/InviteActions'
 import { ShiftSelect } from '@/features/attendance/ShiftSelect'
 
 type Tab = 'overview' | 'documents' | 'history'
@@ -86,6 +87,7 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
       </Card>
 
       {v.relation === 'hr' && <OnboardingStrip emp={emp} />}
+      {v.relation === 'hr' && <InviteStrip emp={emp} />}
       <ExitPanel emp={emp} />
 
       {tab === 'overview' && <Overview emp={emp} onEdit={setEditing} />}
@@ -174,6 +176,10 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
           // "Joining" until the date arrives (20 Nov 2026); compared as YYYY-MM-DD in local time.
           [emp.date_of_joining && emp.date_of_joining > new Date().toLocaleDateString('en-CA') ? 'Joining' : 'Joined',
             emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
+          ['Probation ends', emp.probation_end_date ? formatDate(emp.probation_end_date) : null],
+          ['Experience', emp.is_fresher ? 'Fresher' : (emp.experience_years != null || emp.experience_months != null)
+            ? `${emp.experience_years ?? 0} yr ${emp.experience_months ?? 0} mo`
+            : null],
           ['Shift', emp.shift ? emp.shift.name : 'Default shift'],
         ]} />
       </InfoCard>
@@ -688,6 +694,25 @@ function useOnboardingAction(emp: EmployeeDetail): { items: MenuItem[]; dialogs:
     </Dialog>
   )
   return { items, dialogs }
+}
+
+/** Invite actions for someone who hasn't signed in yet, including staff added with "Already works here" (HR only, 5 Dec 2026). */
+function InviteStrip({ emp }: { emp: EmployeeDetail }) {
+  const qc = useQueryClient()
+  const invite = emp.invite
+  if (!invite || invite.signed_in || !invite.is_active || emp.employment_status !== 'active') return null
+  if (emp.onboarding_status === 'cancelled') return null
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-2 px-5 py-3.5">
+      <Mail aria-hidden className="size-5 text-ink-2" />
+      <p className="flex flex-1 flex-wrap items-center gap-2 font-medium">Hasn’t signed in yet <InviteStatus invite={invite} /></p>
+      <InviteActions employeeId={emp.id} name={emp.full_name} email={emp.personal_email} invite={invite}
+        onDone={async (v) => {
+          qc.setQueryData(['employee', emp.id], v.employee)
+          await qc.invalidateQueries({ queryKey: ['dashboard', 'hr'] })
+        }} />
+    </div>
+  )
 }
 
 /** Onboarding status on a profile while it isn't finished (HR only). */

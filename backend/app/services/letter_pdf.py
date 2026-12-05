@@ -15,7 +15,9 @@ from xml.sax.saxutils import escape
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import Flowable, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.schemas.letters import LetterBlock, LetterContent
 
@@ -119,7 +121,34 @@ def _flowables(block: LetterBlock, st: dict[str, ParagraphStyle], width: float) 
     return [table, Spacer(1, 10)]
 
 
-def _body_pages(content: LetterContent, page: tuple[float, float], title: str, author: str) -> bytes:
+class SignatureImage(Flowable):
+    """Renders the Director's scanned signature scaled proportionally inside a fixed bounding box."""
+
+    def __init__(self, image_bytes: bytes, max_width: float = 48 * mm, max_height: float = 18 * mm):
+        super().__init__()
+        self.reader = ImageReader(io.BytesIO(image_bytes))
+        iw, ih = self.reader.getSize()
+        scale = min(max_width / max(iw, 1), max_height / max(ih, 1))
+        self.width = iw * scale
+        self.height = ih * scale
+
+    def wrap(self, *_):
+        return self.width, self.height
+
+    def draw(self):
+        self.canv.drawImage(self.reader, 0, 0, self.width, self.height, mask="auto")
+
+
+def _body_pages(
+    content: LetterContent,
+    page: tuple[float, float],
+    title: str,
+    author: str,
+    *,
+    director_name: str | None = None,
+    director_designation: str | None = None,
+    signature_bytes: bytes | None = None,
+) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=page, leftMargin=SIDE, rightMargin=SIDE, topMargin=HEADER_BOTTOM + GAP,
                             bottomMargin=FOOTER_HEIGHT + GAP, title=title, author=author)
@@ -127,14 +156,33 @@ def _body_pages(content: LetterContent, page: tuple[float, float], title: str, a
     story: list = []
     for block in content.blocks:
         story += _flowables(block, st, doc.width)
+    if signature_bytes or director_name:
+        so = ParagraphStyle("so", parent=st["body"], spaceAfter=2)
+        so_bold = ParagraphStyle("so_bold", parent=so, fontName="Helvetica-Bold")
+        story.append(Spacer(1, 10))
+        if signature_bytes:
+            story.append(SignatureImage(signature_bytes))
+            story.append(Spacer(1, 4))
+        if director_name:
+            story.append(Paragraph(escape(printable(director_name)), so_bold))
+            story.append(Paragraph(escape(printable(director_designation or "Director")), so))
     if not story:
         story = [Spacer(1, 1)]
     doc.build(story)
     return buf.getvalue()
 
 
-def render(content: LetterContent, *, letterhead: bytes, annexures: bytes | None = None, title: str = "Letter",
-           author: str = "") -> bytes:
+def render(
+    content: LetterContent,
+    *,
+    letterhead: bytes,
+    annexures: bytes | None = None,
+    title: str = "Letter",
+    author: str = "",
+    director_name: str | None = None,
+    director_designation: str | None = None,
+    signature_bytes: bytes | None = None,
+) -> bytes:
     """The letter as a PDF on the letterhead, with the annexures (if any) after it. `content` already has its markers
     filled in."""
     try:
@@ -142,7 +190,15 @@ def render(content: LetterContent, *, letterhead: bytes, annexures: bytes | None
     except Exception as exc:  # a damaged or empty file, whatever the reader makes of it
         raise LetterheadError("The letterhead isn't a readable PDF.") from exc
     width, height = float(first.mediabox.width), float(first.mediabox.height)
-    body = PdfReader(io.BytesIO(_body_pages(content, (width, height), title, author)))
+    body = PdfReader(io.BytesIO(_body_pages(
+        content,
+        (width, height),
+        title,
+        author,
+        director_name=director_name,
+        director_designation=director_designation,
+        signature_bytes=signature_bytes,
+    )))
     out = PdfWriter()
     for page in body.pages:
         base = PdfReader(io.BytesIO(letterhead)).pages[0]  # a fresh copy of the letterhead for every page

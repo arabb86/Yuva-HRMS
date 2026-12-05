@@ -16,7 +16,9 @@ from app.schemas.onboarding import (
     DocumentTypeIn,
     DocumentTypeOut,
     DocumentTypePatch,
+    JoiningDateIn,
     NoteIn,
+    OfferSignatoryOut,
     OnboardingListItem,
     OnboardingSelfIn,
     OnboardingSettings,
@@ -110,12 +112,13 @@ def submit_my_onboarding(request: Request, user: User = Depends(current_user_onb
 
 
 @router.post("/onboarding/me/signed-offer", response_model=OnboardingView, status_code=status.HTTP_201_CREATED)
-async def upload_my_signed_offer(request: Request, file: UploadFile = File(...),
+async def upload_my_signed_offer(request: Request, background: BackgroundTasks, file: UploadFile = File(...),
                                  user: User = Depends(current_user_onboarding), db: Session = Depends(get_db)):
     """The new hire sends back the offer letter, signed (19 Nov 2026)."""
     emp, rel = _me(db, user)
     data = await _read_upload(file)
-    svc.upload_signed_offer(db, emp, data=data, filename=file.filename, actor=user, meta=RequestMeta.from_request(request))
+    if (mail := svc.upload_signed_offer(db, emp, data=data, filename=file.filename, actor=user, meta=RequestMeta.from_request(request))) is not None:
+        background.add_task(deliver, mail)
     return svc.view(db, emp, user, rel)
 
 
@@ -124,7 +127,8 @@ async def upload_my_signed_offer(request: Request, file: UploadFile = File(...),
 @router.get("/onboarding", response_model=list[OnboardingListItem])
 def onboarding_list(
     status_filter: str | None = Query(
-        default=None, alias="status", pattern="^(invited|in_progress|submitted|offer_released|offer_signed|returned|overdue)$"),
+        default=None, alias="status",
+        pattern="^(invited|in_progress|submitted|offer_released|offer_signed|returned|overdue|cancelled)$"),
     q: str | None = Query(default=None, max_length=100),
     _: User = Depends(require("onboarding.manage")),
     db: Session = Depends(get_db),
@@ -146,6 +150,37 @@ def get_onboarding_settings(_: User = Depends(require("onboarding.manage")), db:
 def put_onboarding_settings(body: OnboardingSettings, request: Request, actor: User = Depends(require("onboarding.manage")),
                             db: Session = Depends(get_db)):
     return OnboardingSettings(**settings_service.put(db, "onboarding", body.model_dump(), actor, RequestMeta.from_request(request)))
+
+
+@router.get("/onboarding/offer-signatory", response_model=OfferSignatoryOut)
+def get_offer_signatory(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    return svc.get_offer_signatory(db)
+
+
+@router.put("/onboarding/offer-signatory", response_model=OfferSignatoryOut)
+async def put_offer_signatory(
+    request: Request,
+    director_name: str = Form(...),
+    director_designation: str = Form(...),
+    signature: UploadFile | None = File(default=None),
+    actor: User = Depends(require("onboarding.manage")),
+    db: Session = Depends(get_db),
+):
+    sig_data = await _read_upload(signature) if signature is not None else None
+    return svc.set_offer_signatory(
+        db,
+        director_name=director_name,
+        director_designation=director_designation,
+        signature_data=sig_data,
+        actor=actor,
+        meta=RequestMeta.from_request(request),
+    )
+
+
+@router.get("/onboarding/offer-signatory/signature")
+def get_offer_signature(_: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    data, media_type = svc.read_offer_signature(db)
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/onboarding/roles", response_model=list[RoleChoice])
@@ -296,4 +331,29 @@ def resend_onboarding_invite(employee_id: uuid.UUID, request: Request, backgroun
                              actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
     emp, rel = _hr_target(db, actor, employee_id)
     background.add_task(deliver, svc.resend_invite(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/invite-reminder", response_model=OnboardingView)
+def send_invite_reminder(employee_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    """A reminder about the invite already sent, with no password in it (5 Dec 2026)."""
+    emp, rel = _hr_target(db, actor, employee_id)
+    background.add_task(deliver, svc.send_invite_reminder(db, emp, actor, RequestMeta.from_request(request)))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/change-joining-date", response_model=OnboardingView)
+def change_joining_date(employee_id: uuid.UUID, body: JoiningDateIn, request: Request,
+                        actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    svc.change_joining_date(db, emp, body.date_of_joining, body.note, actor, RequestMeta.from_request(request))
+    return svc.view(db, emp, actor, rel)
+
+
+@router.post("/onboarding/{employee_id}/cancel", response_model=OnboardingView)
+def cancel_onboarding(employee_id: uuid.UUID, body: NoteIn, request: Request,
+                      actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
+    emp, rel = _hr_target(db, actor, employee_id)
+    svc.cancel_onboarding(db, emp, body.note, actor, RequestMeta.from_request(request))
     return svc.view(db, emp, actor, rel)

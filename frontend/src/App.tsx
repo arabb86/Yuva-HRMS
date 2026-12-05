@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { ToastProvider } from '@/components/toast'
@@ -30,7 +31,7 @@ import { TeamApprovalsPage } from '@/features/team/TeamApprovalsPage'
 import { TeamAttendancePage } from '@/features/team/TeamAttendancePage'
 import { TeamLeavePage } from '@/features/team/TeamLeavePage'
 import { TeamTimesheetsPage } from '@/features/team/TeamTimesheetsPage'
-import { NewHirePage } from '@/features/onboarding/NewHirePage'
+import { NewHirePage, OnboardingFrame } from '@/features/onboarding/NewHirePage'
 import { AppShell } from '@/features/shell/AppShell'
 import { PublicOnly, RequireAuth, RequirePermission, RequireSignedIn } from '@/features/shell/Guards'
 import { PLACEHOLDERS } from '@/features/shell/nav'
@@ -60,6 +61,20 @@ function OnboardingRoute() {
   return <NewHirePage />
 }
 
+function TrainingShell({ children }: { children: ReactNode }) {
+  const { me } = useAuth()
+  if (me && me.onboarding_status !== 'active') {
+    return <OnboardingFrame backToOnboarding>{children}</OnboardingFrame>
+  }
+  return <>{children}</>
+}
+
+function ActiveOrOnboardingTrainingLayout() {
+  const { me } = useAuth()
+  if (me && me.onboarding_status !== 'active') return <Outlet />
+  return <AppShell />
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -76,6 +91,10 @@ export default function App() {
             <Route path="/onboarding" element={<RequireSignedIn><OnboardingRoute /></RequireSignedIn>} />
 
             <Route element={<RequireAuth />}>
+              <Route element={<ActiveOrOnboardingTrainingLayout />}>
+                <Route path="/me/training" element={<RequirePermission permission="me.training"><TrainingShell><MyTrainingPage /></TrainingShell></RequirePermission>} />
+                <Route path="/me/training/:id" element={<RequirePermission permission="me.training"><TrainingShell><MyTrainingDetailPage /></TrainingShell></RequirePermission>} />
+              </Route>
               <Route element={<AppShell />}>
                 <Route index element={<HomePage />} />
                 <Route path="/admin/users" element={<RequirePermission permission="users.read"><UsersPage /></RequirePermission>} />
@@ -97,8 +116,6 @@ export default function App() {
                 <Route path="/me/payslips" element={<RequirePermission permission="me.payslips"><MyPayslipsPage /></RequirePermission>} />
                 <Route path="/hr/payroll" element={<RequirePermission permission="payroll.read"><PayrollPage /></RequirePermission>} />
                 <Route path="/hr/payroll/:month" element={<RequirePermission permission="payroll.read"><RunPage /></RequirePermission>} />
-                <Route path="/me/training" element={<RequirePermission permission="me.training"><MyTrainingPage /></RequirePermission>} />
-                <Route path="/me/training/:id" element={<RequirePermission permission="me.training"><MyTrainingDetailPage /></RequirePermission>} />
                 <Route path="/hr/training" element={<RequirePermission permission="training.manage"><HrTrainingPage /></RequirePermission>} />
                 <Route path="/hr/training/:id" element={<RequirePermission permission="training.manage"><ProgramPage /></RequirePermission>} />
                 <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />

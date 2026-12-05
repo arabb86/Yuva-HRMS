@@ -22,6 +22,7 @@ from app.models import (
 from app.schemas.dashboard import (
     AttendanceToday,
     Count,
+    FailedInvite,
     HrDashboard,
     MonthPeople,
     PayrollNow,
@@ -38,6 +39,7 @@ from app.services import offboarding as off_service
 from app.services import onboarding as onb_service
 from app.services import payroll as pay_service
 from app.services import timesheets as ts_service
+from app.services import users as user_service
 from app.services.staff import staff
 
 TYPES = {"full_time": "Full-time", "intern": "Intern", "contract": "Contract", "consultant": "Consultant"}
@@ -152,6 +154,10 @@ def hr(db: Session, viewer: User) -> HrDashboard:
         waiting=waiting, onboarding=onb, exits=exits,
         training=training(db, today) if "training.manage" in perms else None,
         payroll=payroll(db, today) if "payroll.read" in perms else None,
+        failed_invites=[
+            FailedInvite(id=str(u.employee_id), employee_id=u.username, full_name=u.employee.full_name)
+            for u in user_service.failed_invite_users(db)
+        ] if "onboarding.manage" in perms else None,
     )
 
 

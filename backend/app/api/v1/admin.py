@@ -1,13 +1,12 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.db import get_db
 from app.core.deps import require
-from app.core.errors import bad_request
 from app.core.permissions import PERMISSIONS
 from app.models import AuditLog, EmailLog, Employee, User
 from app.schemas.admin import (
@@ -20,7 +19,6 @@ from app.schemas.admin import (
     PermissionOut,
     RoleIn,
     RoleOut,
-    UserCreateIn,
     UserOut,
     UserRolesIn,
 )
@@ -28,7 +26,6 @@ from app.services import access_review, approvals
 from app.services import roles as role_service
 from app.services import users as user_service
 from app.services.audit import RequestMeta
-from app.services.email import deliver
 
 router = APIRouter(tags=["admin"])
 
@@ -45,26 +42,6 @@ def list_users(
 ):
     rows, total = user_service.list_users(db, q=q, role=role, status=status_filter, page=page, page_size=page_size)
     return Page(items=[user_service.to_out(db, u) for u in rows], total=total, page=page, page_size=page_size)
-
-
-@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_user(
-    body: UserCreateIn,
-    request: Request,
-    background: BackgroundTasks,
-    actor: User = Depends(require("users.write")),
-    db: Session = Depends(get_db),
-):
-    if "employee" in body.roles:
-        raise bad_request(
-            "employee_role_not_allowed",
-            "The Employee role cannot be assigned when creating a user from System Admin. Please add employees through HR onboarding.",
-            {"roles": "The Employee role cannot be assigned here."},
-        )
-    user, outgoing, _ = user_service.create_user(db, body, actor, RequestMeta.from_request(request))
-    if outgoing is not None:
-        background.add_task(deliver, outgoing)
-    return user_service.to_out(db, user)
 
 
 @router.get("/users/{user_id}", response_model=UserOut)
@@ -98,15 +75,6 @@ def activate(user_id: uuid.UUID, request: Request, actor: User = Depends(require
              db: Session = Depends(get_db)):
     target = user_service.get_user(db, user_id)
     user_service.set_active(db, target, True, actor, RequestMeta.from_request(request))
-    return user_service.to_out(db, target)
-
-
-@router.post("/users/{user_id}/resend-invite", response_model=UserOut)
-def resend_invite(user_id: uuid.UUID, request: Request, background: BackgroundTasks,
-                  actor: User = Depends(require("users.write")), db: Session = Depends(get_db)):
-    target = user_service.get_user(db, user_id)
-    outgoing = user_service.resend_invite(db, target, actor, RequestMeta.from_request(request))
-    background.add_task(deliver, outgoing)
     return user_service.to_out(db, target)
 
 

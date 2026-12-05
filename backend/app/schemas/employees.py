@@ -175,8 +175,25 @@ class ShiftRef(BaseModel):
     name: str
 
 
+class InviteState(BaseModel):
+    """Where someone's sign-in invite stands. Shown to HR (onboarding.manage) only (5 Dec 2026)."""
+
+    signed_in: bool
+    is_active: bool
+    last_invite_at: datetime | None = None
+    last_invite_status: Literal["queued", "sent", "failed"] | None = None
+    expires_at: datetime | None = None
+    expired: bool = False
+    can_remind: bool = False
+
+
 class EmployeeDetail(EmployeeListItem):
     onboarding_status: str
+    probation_end_date: date | None = None
+    is_fresher: bool = False
+    experience_years: int | None = None
+    experience_months: int | None = None
+    address_differs_from_aadhaar: bool = False
     shift: ShiftRef | None = None  # empty = the default shift
     has_login: bool
     # Present only for HR and the employee themselves:
@@ -188,6 +205,7 @@ class EmployeeDetail(EmployeeListItem):
     bank_ifsc: str | None = None
     bank_name: str | None = None
     emergency_contacts: list[EmergencyContactOut] | None = None
+    invite: InviteState | None = None  # HR only
     viewer: Viewer
 
 
@@ -220,6 +238,9 @@ class EmployeeCreateIn(BaseModel):
     designation_id: uuid.UUID | None = None
     location_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
+    is_fresher: bool = False
+    experience_years: int | None = Field(default=None, ge=0, le=50)
+    experience_months: int | None = Field(default=None, ge=0, le=11)
     # Someone who already works here is added as active; a new hire goes through onboarding.
     skip_onboarding: bool = False
     # Roles HR gives at the start (23 Nov 2026). Any role except the System Admin's; Employee if left out.
@@ -246,6 +267,10 @@ class EmployeeUpdateIn(_AddressFields):
     location_id: uuid.UUID | None = None
     shift_id: uuid.UUID | None = None
     reporting_manager_id: uuid.UUID | None = None
+    is_fresher: bool | None = None
+    experience_years: int | None = Field(default=None, ge=0, le=50)
+    experience_months: int | None = Field(default=None, ge=0, le=11)
+    address_differs_from_aadhaar: bool | None = None
     bank_account_number: str | None = Field(default=None, max_length=24)
     bank_ifsc: str | None = Field(default=None, max_length=11)
     bank_name: str | None = Field(default=None, max_length=120)

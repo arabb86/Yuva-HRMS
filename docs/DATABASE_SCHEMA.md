@@ -1,6 +1,6 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0015** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0020** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
 **44 tables, 23 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
@@ -193,6 +193,16 @@ Opaque refresh tokens, stored only as SHA-256 hashes.
 | `offer_released_at` | timestamp with time zone |  |  |  |
 | `offer_signed_at` | timestamp with time zone |  |  |  |
 | `reporting_manager_id` | uuid |  |  | FK → `employees(id)`, on delete set null |
+| `onboarding_cancelled_at` | timestamp with time zone |  |  |  |
+| `onboarding_cancel_reason` | text |  |  |  |
+| `probation_end_date` | date |  |  |  |
+| `probation_reminder_sent_at` | timestamp with time zone |  |  |  |
+| `is_fresher` | boolean | yes | `false` |  |
+| `experience_years` | integer |  |  |  |
+| `experience_months` | integer |  |  |  |
+| `address_differs_from_aadhaar` | boolean | yes | `false` |  |
+| `onboarding_docs_warned_at` | timestamp with time zone |  |  |  |
+| `onboarding_docs_purged_at` | timestamp with time zone |  |  |  |
 
 - Check `ck_employees_ck_employees_not_own_manager`: `CHECK (((reporting_manager_id IS NULL) OR (reporting_manager_id <> id)))`
 - Check `ck_employees_employee_code_upper`: `CHECK (((employee_code)::text = upper((employee_code)::text)))`
@@ -256,6 +266,8 @@ A kind of document collected at onboarding (e.g. PAN card). HR decides which are
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `experienced_only` | boolean | yes | `false` |  |
+| `mandatory_when_address_differs` | boolean | yes | `false` |  |
 
 ## Offboarding
 
@@ -479,7 +491,6 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `cancelled_at` | timestamp with time zone |  |  |  |
 | `cancel_note` | character varying(500) |  |  |  |
 | `original_end_date` | date |  |  |  |
-| `worked_dates` | date[] | yes | `'{}'` | Days of this leave the person checked in on (each given back with a refund line) |
 | `document_key` | character varying(300) |  |  |  |
 | `document_name` | character varying(255) |  |  |  |
 | `document_type` | character varying(100) |  |  |  |
@@ -490,6 +501,7 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `manager_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `manager_action_at` | timestamp with time zone |  |  |  |
 | `manager_note` | character varying(500) |  |  |  |
+| `worked_dates` | date[] | yes | `'{}'::date[]` |  |
 
 - Check `ck_leave_requests_dates_in_order`: `CHECK ((end_date >= start_date))`
 - Check `ck_leave_requests_half_day_single_date`: `CHECK (((half_day IS NULL) OR (start_date = end_date)))`
@@ -946,7 +958,7 @@ Used by: `leave_requests.status`
 
 ### enum onboarding_status
 
-Values, in order: `invited`, `in_progress`, `submitted`, `offer_released`, `offer_signed`, `returned`, `active`
+Values, in order: `invited`, `in_progress`, `submitted`, `offer_released`, `offer_signed`, `returned`, `active`, `cancelled`
 
 Used by: `employees.onboarding_status`
 

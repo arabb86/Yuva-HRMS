@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import require, require_onboarding
 from app.core.errors import bad_request
 from app.models import User
 from app.schemas.training import (
@@ -30,7 +30,7 @@ from app.services.email import deliver
 
 router = APIRouter(tags=["training"])
 
-me_dep = require("me.training")
+me_dep = require_onboarding("me.training")
 hr_dep = require("training.manage")
 
 

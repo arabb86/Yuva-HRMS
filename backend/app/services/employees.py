@@ -8,6 +8,7 @@ the employee, never from what the screen shows:
 - Anyone else: the employee "doesn't exist" (404), so IDs can't be probed.
 """
 
+import calendar
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -64,7 +65,10 @@ from app.services.staff import staff
 ORG_MODELS = {"departments": Department, "designations": Designation, "locations": Location}
 ORG_FK = {Department: Employee.department_id, Designation: Employee.designation_id, Location: Employee.location_id}
 
-EMPLOYMENT_FIELDS = {"employment_type", "date_of_joining", "department_id", "designation_id", "location_id", "shift_id", "reporting_manager_id"}
+EMPLOYMENT_FIELDS = {
+    "employment_type", "date_of_joining", "department_id", "designation_id", "location_id",
+    "shift_id", "reporting_manager_id", "is_fresher", "experience_years", "experience_months",
+}
 SELF_FIELDS = {"mobile", "address_line1", "address_line2", "city", "state", "postal_code", "country"}
 
 FIELD_LABELS = {
@@ -88,11 +92,28 @@ FIELD_LABELS = {
     "location_id": "Work location",
     "shift_id": "Shift",
     "reporting_manager_id": "Reporting manager",
+    "is_fresher": "Fresher",
+    "experience_years": "Experience (years)",
+    "experience_months": "Experience (months)",
+    "address_differs_from_aadhaar": "Address differs from Aadhaar",
     "emergency_contacts": "Emergency contacts",
     "bank_account_number": "Bank account number",
     "bank_ifsc": "IFSC",
     "bank_name": "Bank name",
 }
+
+def add_months(d: date, months: int) -> date:
+    """Add calendar months to a date, clamping to the last day of the target month."""
+    month_index = d.month - 1 + months
+    year = d.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def probation_end_for(joining_date: date | None) -> date | None:
+    return add_months(joining_date, 3) if joining_date else None
+
 
 # Fields stored encrypted: form field -> (column, masking function)
 ENCRYPTED = {"pan": ("pan_encrypted", mask_pan), "bank_account_number": ("bank_account_encrypted", mask_account)}
@@ -246,6 +267,11 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
     return EmployeeDetail(
         **to_list_item(emp, personal=private).model_dump(),
         onboarding_status=emp.onboarding_status.value,
+        probation_end_date=emp.probation_end_date,
+        is_fresher=emp.is_fresher,
+        experience_years=emp.experience_years,
+        experience_months=emp.experience_months,
+        address_differs_from_aadhaar=emp.address_differs_from_aadhaar,
         shift=ShiftRef(id=emp.shift.id, name=emp.shift.name) if emp.shift else None,
         has_login=emp.user is not None,
         date_of_birth=emp.date_of_birth if private else None,
@@ -261,8 +287,16 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
         emergency_contacts=[
             EmergencyContactOut(name=c.name, relationship=c.relationship_, phone=c.phone) for c in emp.emergency_contacts
         ] if private else None,
+        invite=_invite_for_hr(db, emp, viewer),
         viewer=caps,
     )
+
+
+def _invite_for_hr(db: Session, emp: Employee, viewer: User):
+    """The invite state, for HR only (5 Dec 2026): never for the employee themselves or their manager."""
+    if "onboarding.manage" not in viewer.permission_codes or viewer.employee_id == emp.id:
+        return None
+    return user_service.invite_state(db, emp.user)
 
 
 # ---------------------------------------------------------------- listing
@@ -360,6 +394,10 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     _active_org(db, Department, data.department_id, "department_id")
     _active_org(db, Designation, data.designation_id, "designation_id")
     _active_org(db, Location, data.location_id, "location_id")
+    if not data.skip_onboarding:
+        from app.services.onboarding import require_three_day_notice
+
+        require_three_day_notice(data.date_of_joining)
     if data.reporting_manager_id:
         from app.models import Role
         mgr_user = db.scalar(select(User).join(User.roles).where(User.employee_id == data.reporting_manager_id, Role.code == "manager"))
@@ -369,14 +407,20 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
                 "Only people with the Manager role can be someone's manager.",
                 {"reporting_manager_id": "Must have Manager role."},
             )
+    exp_years = None if data.is_fresher else data.experience_years
+    exp_months = None if data.is_fresher else data.experience_months
     fields = {
         "work_email": data.work_email.lower() if data.work_email else None,
         "date_of_joining": data.date_of_joining,
+        "probation_end_date": None if data.skip_onboarding else probation_end_for(data.date_of_joining),
         "employment_type": data.employment_type,
         "department_id": data.department_id,
         "designation_id": data.designation_id,
         "location_id": data.location_id,
         "reporting_manager_id": data.reporting_manager_id,
+        "is_fresher": data.is_fresher,
+        "experience_years": exp_years,
+        "experience_months": exp_months,
         "onboarding_status": OnboardingStatus.active if data.skip_onboarding else OnboardingStatus.invited,
     }
     if data.skip_onboarding:
@@ -455,12 +499,62 @@ def update_employee(db: Session, emp: Employee, data: EmployeeUpdateIn, actor: U
         sh = db.get(Shift, values["shift_id"])
         if sh is None or not sh.is_active:
             raise bad_request("invalid_shift", "Choose an active shift.", {"shift_id": "Choose an active shift."})
+    if values.get("is_fresher") is True:
+        values["experience_years"] = None
+        values["experience_months"] = None
     _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
-    return _save(db, emp, values, actor, meta, self_service=False)
+    joining_changed_in_onboarding = (
+        "date_of_joining" in values
+        and values["date_of_joining"] != emp.date_of_joining
+        and emp.onboarding_status not in (OnboardingStatus.active, OnboardingStatus.cancelled)
+    )
+    if "date_of_joining" in values and values["date_of_joining"] is not None and values["date_of_joining"] != emp.date_of_joining:
+        from app.services.onboarding import is_new_hire, require_three_day_notice
+
+        if is_new_hire(emp):
+            require_three_day_notice(values["date_of_joining"])
+    old_joining = emp.date_of_joining
+    changes = _apply(db, emp, values)
+    if "date_of_joining" in values and emp.date_of_joining != old_joining:
+        from app.services.onboarding import is_new_hire
+
+        if is_new_hire(emp):
+            emp.probation_end_date = probation_end_for(emp.date_of_joining)
+            emp.probation_reminder_sent_at = None
+    if joining_changed_in_onboarding:
+        from app.services.onboarding import notify_offer_voided, void_offer_if_any
+
+        voided = void_offer_if_any(emp)
+        if voided and emp.date_of_joining is not None:
+            notify_offer_voided(db, emp, emp.date_of_joining, actor.id)
+        audit.record(
+            db,
+            "onboarding.joining_date_changed",
+            actor_id=actor.id,
+            meta=meta,
+            entity_type="employee",
+            entity_id=emp.id,
+            details={
+                "employee_id": emp.employee_code,
+                "before": old_joining.isoformat() if old_joining else None,
+                "after": emp.date_of_joining.isoformat() if emp.date_of_joining else None,
+                "offer_voided": voided,
+            },
+        )
+    if changes:
+        audit.record(db, "employee.updated", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "self_service": False,
+                              "changes": [c.model_dump() for c in changes]})
+    db.commit()
+    db.refresh(emp)
+    return emp
 
 
 def update_self(db: Session, emp: Employee, data: SelfUpdateIn, actor: User, meta: RequestMeta) -> Employee:
     values = {k: v for k, v in data.model_dump(include=data.model_fields_set).items() if k in SELF_FIELDS}
+    if values.get("is_fresher") is True:
+        values["experience_years"] = None
+        values["experience_months"] = None
     _check_pin(values.get("country", emp.country), values.get("postal_code", emp.postal_code))
     return _save(db, emp, values, actor, meta, self_service=True)
 
@@ -637,6 +731,13 @@ _HISTORY_NOTES = {
     "onboarding.completed": "Onboarding verified and completed",
     "onboarding.flagged": "Asked to complete onboarding",
     "onboarding.reminder.sent": "Onboarding reminder emailed",
+    "onboarding.joining_date_changed": "Onboarding joining date changed",
+    "onboarding.cancelled": "Onboarding cancelled",
+    "onboarding.documents.purge_warned": "Cancelled onboarding document deletion warning emailed to HR",
+    "onboarding.documents.purged": "Cancelled onboarding documents deleted after 7 days",
+    "onboarding.offer.released": "Offer letter released",
+    "onboarding.offer.signed": "Signed offer letter uploaded",
+    "onboarding.offer.returned": "Signed offer letter sent back",
     "onboarding.document.verified": "Document verified",
     "onboarding.document.rejected": "Document rejected",
     "employee.document.uploaded": "Document uploaded",

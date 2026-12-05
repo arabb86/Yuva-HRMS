@@ -1,19 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useForm } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Mail, MoreHorizontal, Search, ShieldCheck, Unlock, UserCheck, UserMinus, UserPlus, Users } from 'lucide-react'
+import { MoreHorizontal, Search, ShieldCheck, Unlock, UserCheck, UserMinus, Users } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
-import { z } from 'zod'
 
 import * as adminApi from '@/api/admin'
 import { ApiError } from '@/api/client'
 import type { Role, UserRow } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHeader, Segmented, Select, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, EmptyState, Menu, PageHeader, Segmented, Select, Skeleton, StatusPill, Tag } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { ROLE_LABELS } from '@/features/shell/nav'
-import { applyServerErrors, formatMobileInput } from '@/lib/forms'
 import { formatRelativeHours, timeAgo } from '@/lib/format'
 import { cx } from '@/lib/cx'
 
@@ -61,17 +57,8 @@ export function UsersPage() {
   const [search, setSearch] = useState(params.get('q') ?? '')
   const [role, setRole] = useState('')
   const [page, setPage] = useState(1)
-  const [creating, setCreating] = useState(params.get('new') === '1' && canWrite)
   const [editing, setEditing] = useState<UserRow | null>(null)
   const [confirm, setConfirm] = useState<{ user: UserRow; action: keyof typeof CONFIRM_COPY } | null>(null)
-
-  useEffect(() => {
-    if (params.get('new') === '1') {
-      const next = new URLSearchParams(params)
-      next.delete('new')
-      setParams(next, { replace: true })
-    }
-  }, [params, setParams])
 
   const setStatus = (value: StatusFilter) => {
     const next = new URLSearchParams(params)
@@ -94,13 +81,8 @@ export function UsersPage() {
   return (
     <>
       <PageHeader
-        title="Users"
+        title="User access"
         description="Everyone who can sign in to YUVA HRMS, and what their role lets them do."
-        actions={canWrite && (
-          <Button onClick={() => setCreating(true)}>
-            <UserPlus aria-hidden className="size-[18px]" /> Add user
-          </Button>
-        )}
       />
 
       <Card>
@@ -145,7 +127,7 @@ export function UsersPage() {
           <TableSkeleton />
         ) : users.isError ? (
           <div className="p-5">
-            <Banner kind="bad" title="Couldn’t load users">
+            <Banner kind="bad" title="Couldn’t load user access">
               {users.error instanceof ApiError ? users.error.message : 'Try again.'}{' '}
               <button className="font-semibold underline" onClick={() => users.refetch()}>Retry</button>
             </Banner>
@@ -154,7 +136,7 @@ export function UsersPage() {
           <EmptyState icon={Users} title="No one matches" action={(search || role || status) && (
             <Button variant="secondary" onClick={() => { setQ(''); setSearch(''); setRole(''); setStatus('') }}>Clear filters</Button>
           )}>
-            {search || role || status ? 'Try a different search or filter.' : 'Add the first user to get started.'}
+            {search || role || status ? 'Try a different search or filter.' : 'Accounts appear here when HR adds employees.'}
           </EmptyState>
         ) : (
           <div className="overflow-x-auto">
@@ -202,7 +184,6 @@ export function UsersPage() {
                             label={`Actions for ${u.full_name}`}
                             items={[
                               { label: 'Change roles', icon: ShieldCheck, onSelect: () => setEditing(u), hidden: !u.is_active },
-                              { label: 'Send a new invite', icon: Mail, onSelect: () => setConfirm({ user: u, action: 'resend' }), hidden: !(u.is_active && u.must_change_password) },
                               { label: 'Unlock account', icon: Unlock, onSelect: () => setConfirm({ user: u, action: 'unlock' }), hidden: !u.is_locked },
                               { label: 'Reactivate', icon: UserCheck, onSelect: () => setConfirm({ user: u, action: 'activate' }), hidden: u.is_active },
                               { label: 'Deactivate', icon: UserMinus, onSelect: () => setConfirm({ user: u, action: 'deactivate' }), hidden: !u.is_active, tone: 'danger' },
@@ -238,15 +219,6 @@ export function UsersPage() {
         )}
       </Card>
 
-      <CreateUserDrawer
-        open={creating}
-        roles={(roles.data ?? []).filter((r) => r.code !== 'employee')}
-        onClose={() => setCreating(false)}
-        onCreated={(u) => {
-          setCreating(false)
-          toast('good', `${u.full_name} added as ${u.employee_id}. Their invite is on its way to ${u.personal_email}.`)
-        }}
-      />
       <EditRolesDialog user={editing} roles={roles.data ?? []} onClose={() => setEditing(null)} onSaved={(u) => {
         setEditing(null)
         toast('good', `Roles updated for ${u.full_name}.`)
@@ -256,7 +228,7 @@ export function UsersPage() {
   )
 }
 
-/* ---------------- Role choice (shared by add and edit) ---------------- */
+/* ---------------- Role choice ---------------- */
 
 function RoleOption({ role, checked, onChange, inputProps }: {
   role: Role; checked?: boolean; onChange?: (checked: boolean) => void; inputProps?: React.InputHTMLAttributes<HTMLInputElement>
@@ -275,76 +247,6 @@ function RoleOption({ role, checked, onChange, inputProps }: {
         <span className="block text-[13.5px] text-ink-2">{role.description}</span>
       </span>
     </label>
-  )
-}
-
-/* ---------------- Add user ---------------- */
-
-const createSchema = z.object({
-  full_name: z.string().trim().min(2, 'Enter the full name.'),
-  personal_email: z.string().trim().email('Enter a valid email address.'),
-  mobile: z.string().trim().optional().refine(
-    (v) => !v || /^[6-9]\d{9}$/.test(formatMobileInput(v)),
-    'Enter a 10-digit mobile number starting with 6, 7, 8 or 9.'
-  ),
-  roles: z.array(z.string()).min(1, 'Choose at least one role.'),
-})
-type CreateValues = z.infer<typeof createSchema>
-
-function CreateUserDrawer({ open, roles, onClose, onCreated }: { open: boolean; roles: Role[]; onClose: () => void; onCreated: (u: UserRow) => void }) {
-  const queryClient = useQueryClient()
-  const [formError, setFormError] = useState<string | null>(null)
-  const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({
-    resolver: zodResolver(createSchema),
-    defaultValues: { full_name: '', personal_email: '', mobile: '', roles: [] },
-  })
-
-  const close = () => { reset(); setFormError(null); onClose() }
-
-  const onSubmit = handleSubmit(async (values) => {
-    setFormError(null)
-    try {
-      const user = await adminApi.createUser({ ...values, mobile: values.mobile || null })
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['users'] }),
-        queryClient.invalidateQueries({ queryKey: ['summary'] }),
-      ])
-      reset()
-      onCreated(user)
-    } catch (err) {
-      setFormError(applyServerErrors(err, setError, { full_name: 'full_name', personal_email: 'personal_email', mobile: 'mobile', roles: 'roles' }))
-    }
-  })
-
-  return (
-    <Drawer
-      open={open}
-      onClose={close}
-      title="Add user"
-      description="They’ll get an email with their Employee ID and a temporary password."
-      footer={
-        <>
-          <Button variant="secondary" onClick={close}>Cancel</Button>
-          <Button type="submit" form="create-user" busy={formState.isSubmitting}>Add user and send invite</Button>
-        </>
-      }
-    >
-      <form id="create-user" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
-        {formError && <Banner kind="bad">{formError}</Banner>}
-        <TextField label="Full name" autoFocus error={formState.errors.full_name?.message} {...register('full_name')} />
-        <TextField label="Personal email" type="email" autoComplete="off" hint="The invite is sent here." error={formState.errors.personal_email?.message} {...register('personal_email')} />
-        <TextField label="Mobile (optional)" type="tel" maxLength={17} error={formState.errors.mobile?.message}
-          {...register('mobile', { onChange: (e) => { e.target.value = formatMobileInput(e.target.value) } })} />
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1.5 text-[13.5px] font-semibold">Role</legend>
-          {roles.map((r) => <RoleOption key={r.code} role={r} inputProps={register('roles')} />)}
-          {formState.errors.roles?.message && <p className="text-[13px] font-medium text-bad">{formState.errors.roles.message}</p>}
-        </fieldset>
-        <p className="rounded-xl bg-surface-2 px-3.5 py-3 text-[13.5px] text-ink-2">
-          The Employee ID is assigned automatically, in order (YIS0001, YIS0002, …).
-        </p>
-      </form>
-    </Drawer>
   )
 }
 
@@ -400,12 +302,6 @@ const CONFIRM_COPY = {
     button: 'Reactivate',
     done: (u: UserRow) => `${u.full_name} can sign in again.`,
   },
-  resend: {
-    title: 'Send a new invite?',
-    body: (u: UserRow) => `A new temporary password goes to ${u.personal_email}. The previous one stops working immediately.`,
-    button: 'Send new invite',
-    done: (u: UserRow) => `A new invite is on its way to ${u.personal_email}.`,
-  },
   unlock: {
     title: 'Unlock this account?',
     body: (u: UserRow) => `${u.full_name} was locked after repeated failed sign-ins. Unlock only if you’re sure it was them.`,
@@ -423,7 +319,6 @@ function ConfirmDialog({ value, onClose, onDone }: {
       const { user, action } = value!
       if (action === 'deactivate') return adminApi.deactivateUser(user.id)
       if (action === 'activate') return adminApi.activateUser(user.id)
-      if (action === 'resend') return adminApi.resendInvite(user.id)
       return adminApi.unlockUser(user.id)
     },
     onSuccess: async () => {

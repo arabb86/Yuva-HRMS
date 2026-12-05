@@ -5,7 +5,9 @@ import {
   ShieldAlert, Signature, Trash2, Upload, type LucideIcon,
 } from 'lucide-react'
 
+import { Link } from 'react-router-dom'
 import * as onbApi from '@/api/onboarding'
+import * as trApi from '@/api/training'
 import { ApiError } from '@/api/client'
 import type { DocumentRequirement, EmergencyContact, Gender, OnboardingView } from '@/api/types'
 import { Banner, Button, Card, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
@@ -27,7 +29,7 @@ const STEPS: { key: StepKey; label: string; icon: LucideIcon; covers: string[] }
   { key: 'review', label: 'Review and submit', icon: CheckCircle2, covers: [] },
 ]
 
-function Frame({ children }: { children: ReactNode }) {
+export function OnboardingFrame({ children, backToOnboarding = false }: { children: ReactNode; backToOnboarding?: boolean }) {
   const { signOut } = useAuth()
   return (
     <div className="min-h-dvh">
@@ -36,6 +38,9 @@ function Frame({ children }: { children: ReactNode }) {
           <LogoMark />
           <span className="text-[15.5px] font-bold tracking-[-0.01em]">YUVA HRMS</span>
           <div className="ml-auto flex items-center gap-2">
+            {backToOnboarding && (
+              <Link to="/onboarding"><Button variant="secondary" size="sm">Back to onboarding</Button></Link>
+            )}
             <Button variant="ghost" size="sm" onClick={() => signOut()}><LogOut aria-hidden className="size-4" /> Sign out</Button>
           </div>
         </div>
@@ -48,19 +53,19 @@ function Frame({ children }: { children: ReactNode }) {
 export function NewHirePage() {
   const q = useQuery({ queryKey: ['onboarding', 'me'], queryFn: onbApi.getMine })
   if (q.isPending) {
-    return <Frame><Skeleton className="mb-6 h-28 rounded-2xl" /><Skeleton className="h-96 rounded-2xl" /></Frame>
+    return <OnboardingFrame><Skeleton className="mb-6 h-28 rounded-2xl" /><Skeleton className="h-96 rounded-2xl" /></OnboardingFrame>
   }
   if (q.isError) {
-    return <Frame><Banner kind="bad" title="Couldn’t load your onboarding">{q.error instanceof ApiError ? q.error.message : 'Refresh to try again.'}</Banner></Frame>
+    return <OnboardingFrame><Banner kind="bad" title="Couldn’t load your onboarding">{q.error instanceof ApiError ? q.error.message : 'Refresh to try again.'}</Banner></OnboardingFrame>
   }
   const st = q.data.status
   return (
-    <Frame>
+    <OnboardingFrame>
       {st === 'submitted' ? <Submitted view={q.data} />
         : st === 'offer_released' ? <OfferToSign view={q.data} />
           : st === 'offer_signed' ? <OfferSent view={q.data} />
             : <Wizard view={q.data} />}
-    </Frame>
+    </OnboardingFrame>
   )
 }
 
@@ -347,6 +352,7 @@ function AddressStep({ view, onNext, onBack, registerActions }: {
   const initial = useRef({
     mobile: e.mobile ?? '', address_line1: a?.address_line1 ?? '', address_line2: a?.address_line2 ?? '', city: a?.city ?? '',
     state: a?.state ?? '', postal_code: a?.postal_code ?? '', country: a?.country ?? 'India',
+    address_differs_from_aadhaar: !!e.address_differs_from_aadhaar,
   })
   const [values, setValues] = useState(() => initial.current)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -443,6 +449,18 @@ function AddressStep({ view, onNext, onBack, registerActions }: {
         <TextField label="Country" autoComplete="country-name"
           value={values.country} onChange={(e) => setValues((v) => ({ ...v, country: e.target.value }))} error={errors.country} />
       </div>
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 px-3.5 py-3 hover:bg-surface-2 has-[:checked]:border-brand has-[:checked]:bg-brand-soft">
+        <input
+          type="checkbox"
+          checked={values.address_differs_from_aadhaar}
+          onChange={(ev) => setValues((v) => ({ ...v, address_differs_from_aadhaar: ev.target.checked }))}
+          className="mt-0.5 size-[18px] accent-[var(--brand)]"
+        />
+        <span className="text-[14px]">
+          <span className="block font-semibold">Current address is different from Aadhaar</span>
+          <span className="block text-[13px] text-ink-2">If checked, you’ll need to upload a current address proof in the Documents step.</span>
+        </span>
+      </label>
     </StepCard>
   )
 }
@@ -923,7 +941,7 @@ function Submitted({ view }: { view: OnboardingView }) {
 /* ---------------------------------------------------------------- the offer letter (19 Nov 2026) */
 
 function OfferSteps({ at }: { at: 1 | 2 | 3 | 4 }) {
-  const steps = ['Download your offer letter', 'Sign it digitally', 'Upload the signed copy']
+  const steps = ['Download your offer letter', 'Sign and scan it', 'Upload the signed copy']
   return (
     <ol className="mt-6 grid gap-3 text-left sm:grid-cols-3">
       {steps.map((label, i) => {
@@ -964,13 +982,13 @@ function OfferToSign({ view }: { view: OnboardingView }) {
       <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Congratulations, {first}! Your offer letter is here</h1>
       <p className="mx-auto mt-2 max-w-lg text-ink-2">
         HR has checked your details and documents{offer.released_at ? ` and sent your offer letter on ${formatDateTime(offer.released_at)}` : ''}.
-        It’s also in your email. If you accept, sign it digitally and upload the signed copy here.
+        It’s also in your email. If you accept, sign a copy and upload the signed scanned copy here.
       </p>
       {view.note && <div className="mt-6 text-left"><Banner kind="attention" title="HR asked you to upload it again">{view.note}</Banner></div>}
       <OfferSteps at={downloaded ? 2 : 1} />
       <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
         <Button variant={downloaded ? 'secondary' : 'primary'} onClick={download}><Download aria-hidden className="size-4" /> Download offer letter</Button>
-        <input ref={input} type="file" accept="application/pdf,.pdf" className="sr-only" aria-label="Signed offer letter (PDF)"
+        <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only" aria-label="Signed offer letter (PDF, JPG or PNG)"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = '' }} />
         <Button variant={downloaded ? 'primary' : 'secondary'} busy={upload.isPending} onClick={() => input.current?.click()}>
           <Upload aria-hidden className="size-4" /> Upload signed copy
@@ -978,7 +996,7 @@ function OfferToSign({ view }: { view: OnboardingView }) {
       </div>
       <p className="mt-4 text-[13px] text-ink-3">
         <Signature aria-hidden className="mr-1 inline size-4 align-[-3px]" />
-        Upload the signed letter as a PDF, up to 10 MB. You can sign it in any PDF app, such as Adobe Acrobat Reader (Fill &amp; Sign).
+        Upload the signed scanned copy as a PDF, JPG or PNG, up to 10 MB.
         Your details can’t be changed at this stage.
       </p>
     </Card>
@@ -988,15 +1006,31 @@ function OfferToSign({ view }: { view: OnboardingView }) {
 function OfferSent({ view }: { view: OnboardingView }) {
   const toast = useToast()
   const offer = view.offer!
+  const trainings = useQuery({ queryKey: ['training', 'mine'], queryFn: trApi.mine })
+  const openTraining = (trainings.data ?? []).filter((a) => !a.completed_at)
+  const totalTraining = (trainings.data ?? []).length
   return (
     <Card className="mx-auto max-w-3xl p-8 text-center sm:p-10">
       <span className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-good-soft text-good"><CheckCircle2 aria-hidden className="size-8" /></span>
       <h1 className="mt-5 text-[26px] font-bold tracking-[-0.02em]">Thanks, HR has your signed offer letter</h1>
       <p className="mx-auto mt-2 max-w-lg text-ink-2">
-        You sent it {offer.signed_at ? `on ${formatDateTime(offer.signed_at)}` : ''}. Once HR approves it, your account becomes fully active
-        and you’ll get a welcome email.
+        You sent it {offer.signed_at ? `on ${formatDateTime(offer.signed_at)}` : ''}.
+        {openTraining.length > 0
+          ? ' Complete your assigned new-joiner training so HR can activate your account.'
+          : ' Once HR approves it, your account becomes fully active and you’ll get a welcome email.'}
       </p>
       <OfferSteps at={4} />
+      {totalTraining > 0 && (
+        <div className="mt-6 text-left">
+          <Banner kind={openTraining.length > 0 ? 'attention' : 'good'}
+            title={openTraining.length > 0 ? `${openTraining.length} training${openTraining.length === 1 ? '' : 's'} to finish before activation` : 'All assigned training complete'}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>{openTraining.length > 0 ? openTraining.map((t) => t.program.title).join(', ') : 'You’ve completed all required new-joiner training.'}</span>
+              <Link to="/me/training"><Button size="sm" variant={openTraining.length > 0 ? 'primary' : 'secondary'}>{openTraining.length > 0 ? 'Open my training' : 'View training'}</Button></Link>
+            </div>
+          </Banner>
+        </div>
+      )}
       {offer.signed_id && (
         <div className="mt-6">
           <Button variant="secondary" onClick={async () => {

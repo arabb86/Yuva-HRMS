@@ -77,6 +77,12 @@ class PayrollOverview(BaseModel):
     trend: list[PayTotals]  # finalised months among the last 6, oldest first
 
 
+class FailedInvite(BaseModel):
+    id: str  # the employee's id, for their profile link
+    employee_id: str
+    full_name: str
+
+
 class HrDashboard(BaseModel):
     people: People | None = None
     attendance: AttendanceToday | None = None
@@ -85,6 +91,7 @@ class HrDashboard(BaseModel):
     exits: ExitSummary | None = None
     training: TrainingNumbers | None = None
     payroll: PayrollOverview | None = None
+    failed_invites: list[FailedInvite] | None = None  # HR with onboarding.manage only
 
 
 class UnsentTimesheets(BaseModel):

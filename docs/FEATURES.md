@@ -5,8 +5,8 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Who uses it
 
-- **System Admin:** user accounts, roles and the audit log. No HR data, no pay.
-  - Home shows what needs attention (leavers who can still sign in, strong roles HR gave during onboarding, locked accounts, failed invites, HR's requests), an access review (who holds which role and strong powers) and sign-in health (wrong passwords per account, unused accounts).
+- **System Admin:** user access (no user creation, no resending invites), roles and the audit log. No HR data, no pay.
+  - Home shows what needs attention (leavers who can still sign in, strong roles HR gave during onboarding, locked accounts, HR's requests), an access review (who holds which role and strong powers) and sign-in health (wrong passwords per account, unused accounts).
 - **HR Admin:** everything about employees and their work. Approves everyone's leave, timesheets and attendance requests (step 2 if the employee has a manager, or step 1 if no manager).
 - **Manager:** built-in role for team leaders (`team.read`, `team.approve`, `team.manage`). Views own direct reports, manages team members, and approves team leave, timesheets, and attendance requests before final HR sign-off.
 - **Employee:** self-service for their own profile, attendance, leave, timesheets, payslips and training.
@@ -57,6 +57,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 - When everything is correct, HR releases the offer letter: emailed to the new hire as a PDF with their name and the date.
 - The new hire signs it digitally and uploads it; HR approves the signed copy and the account becomes active. Until then the account is temporary and locked.
 - One reminder email before the joining date, if onboarding isn't finished (the timing can be changed).
+- **Invites (5 Dec 2026):** for anyone who hasn't signed in yet (new hires and "Already works here" staff), HR sees the invite status on the profile and onboarding page and can **Send a reminder** (no password; the first one keeps working) or **Send a new invite** (replaces the password, confirmed first while it still works). Failed invite emails are listed on HR's Home.
 - HR decides which document types are required.
 - Trainings marked for new joiners are assigned automatically when onboarding is completed.
 
@@ -128,7 +129,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 ## HR's requests and administration
 
 - **HR's requests:** the chosen approver sees and decides HR staff's own leave, timesheets and attendance requests.
-- **Users:** add, deactivate and reset accounts, and assign roles.
+- **User access:** view logins (read-only), assign or change roles, deactivate/reactivate and unlock accounts. Adding people and resending invites belong to HR.
 - **Roles:** built-in roles plus custom roles with fine-grained permissions.
 - **Audit log:** who did what and when, filtered by area. Pay amounts are hidden from people without pay access.
 

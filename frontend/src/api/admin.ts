@@ -1,15 +1,13 @@
 import { api } from './client'
-import type { AccessReview, AdminSummary, AuditEntry, HrApprover, Page, PermissionInfo, Role, UserCreate, UserRow } from './types'
+import type { AccessReview, AdminSummary, AuditEntry, HrApprover, Page, PermissionInfo, Role, UserRow } from './types'
 
 export type UserQuery = { q?: string; role?: string; status?: string; page?: number; page_size?: number }
 
 export const listUsers = (query: UserQuery) => api<Page<UserRow>>('/users', { query })
-export const createUser = (body: UserCreate) => api<UserRow>('/users', { method: 'POST', body })
 export const setUserRoles = (id: string, roles: string[]) =>
   api<UserRow>(`/users/${id}/roles`, { method: 'PUT', body: { roles } })
 export const deactivateUser = (id: string) => api<UserRow>(`/users/${id}/deactivate`, { method: 'POST' })
 export const activateUser = (id: string) => api<UserRow>(`/users/${id}/activate`, { method: 'POST' })
-export const resendInvite = (id: string) => api<UserRow>(`/users/${id}/resend-invite`, { method: 'POST' })
 export const unlockUser = (id: string) => api<UserRow>(`/users/${id}/unlock`, { method: 'POST' })
 
 export const listRoles = () => api<Role[]>('/roles')

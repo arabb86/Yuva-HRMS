@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BellRing, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
-  ShieldCheck, UserPlus, X,
+  ArrowLeft, Ban, BellRing, CalendarClock, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
+  ShieldCheck, Upload, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -19,6 +19,7 @@ import { cx } from '@/lib/cx'
 import { formatDateTime, timeAgo } from '@/lib/format'
 import { GENDERS, ONBOARDING_STATUS, formatDate } from '@/lib/labels'
 import { OfferLetterEditor } from './OfferLetterEditor'
+import { InviteActions } from './InviteActions'
 import { DocumentRow } from './NewHirePage'
 import { RolePicker, useAssignableRoles } from './RolePicker'
 
@@ -81,6 +82,7 @@ export function OnboardingListPage() {
                 { value: 'invited', label: 'Invited', count: s?.invited },
                 { value: 'returned', label: 'Sent back', count: s?.returned },
                 { value: 'overdue', label: 'Past joining date', count: s?.overdue },
+                { value: 'cancelled', label: 'Cancelled', count: s?.cancelled },
                 { value: '', label: 'All' },
               ]}
             />
@@ -230,11 +232,6 @@ function Review({ view }: { view: OnboardingView }) {
   const letterName = `Offer letter - ${e.full_name}.pdf`
   const [viewing, setViewing] = useState<ViewedFile | null>(null)
   const viewDoc = (docId: string, title: string, filename: string) => setViewing({ title, filename, path: onbApi.employeeFilePath(e.id, docId) })
-  const resend = useMutation({
-    mutationFn: () => onbApi.resendInvite(e.id),
-    onSuccess: async (v) => { await apply(v); toast('good', `A new invite is on its way to ${e.personal_email}.`) },
-    onError: fail,
-  })
   // Roles: HR's choice until onboarding is complete (23 Nov 2026).
   const roleChoices = useAssignableRoles(view.can_change_roles)
   const [changingRoles, setChangingRoles] = useState(false)
@@ -242,6 +239,31 @@ function Review({ view }: { view: OnboardingView }) {
   const saveRoles = useMutation({
     mutationFn: () => onbApi.setRoles(e.id, roleDraft),
     onSuccess: async (v) => { await apply(v); setChangingRoles(false); toast('good', `Role updated for ${e.full_name}.`) },
+    onError: fail,
+  })
+  const [changingJoining, setChangingJoining] = useState(false)
+  const [newJoiningDate, setNewJoiningDate] = useState('')
+  const [joiningNote, setJoiningNote] = useState('')
+  const changeJoining = useMutation({
+    mutationFn: () => onbApi.changeJoiningDate(e.id, newJoiningDate, joiningNote.trim() || undefined),
+    onSuccess: async (v) => {
+      await apply(v)
+      setChangingJoining(false)
+      setJoiningNote('')
+      toast('good', 'Joining date updated. Any previous offer letter was voided so you can issue a new one.')
+    },
+    onError: fail,
+  })
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelReason, setCancelReason] = useState('')
+  const cancelOnb = useMutation({
+    mutationFn: () => onbApi.cancelOnboarding(e.id, cancelReason.trim()),
+    onSuccess: async (v) => {
+      await apply(v)
+      setCancelling(false)
+      setCancelReason('')
+      toast('good', `Onboarding cancelled for ${e.full_name}. Their temporary sign-in has been closed.`)
+    },
     onError: fail,
   })
   const done = (key: string) => view.checklist.find((i) => i.key === key)?.done
@@ -269,6 +291,7 @@ function Review({ view }: { view: OnboardingView }) {
               <span className="tabular font-semibold">{e.employee_id}</span>
               {e.designation && <>, {e.designation.name}</>}
               {e.date_of_joining && <>, joining {formatDate(e.date_of_joining)}</>}
+              {e.reporting_manager ? <>, reports to {e.reporting_manager.full_name}</> : view.new_hire && view.status !== 'cancelled' ? <>, <span className="text-attention">no reporting manager yet</span></> : null}
             </p>
             <p className="mt-1.5 text-[13.5px] text-ink-3">
               {view.submitted_at ? `Submitted ${timeAgo(view.submitted_at)}` : view.status === 'invited' ? 'Hasn’t signed in yet' : 'Filling in their details'}
@@ -276,7 +299,9 @@ function Review({ view }: { view: OnboardingView }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {view.status === 'invited' && <Button variant="secondary" busy={resend.isPending} onClick={() => resend.mutate()}><Mail aria-hidden className="size-4" /> Send a new invite</Button>}
+            {view.invite && !view.invite.signed_in && view.status !== 'cancelled' && (
+              <InviteActions employeeId={e.id} name={e.full_name} email={e.personal_email} invite={view.invite} onDone={apply} />
+            )}
             {view.status === 'submitted' && <Button variant="secondary" onClick={() => setSendingBack(true)}><RotateCcw aria-hidden className="size-4" /> Send back</Button>}
             {view.status === 'submitted' && !view.new_hire && (
               <Button busy={activate.isPending} disabled={!view.can_activate} onClick={() => activate.mutate()}>
@@ -297,6 +322,24 @@ function Review({ view }: { view: OnboardingView }) {
                 </Button>
               </>
             )}
+            {view.status !== 'active' && view.status !== 'cancelled' && view.new_hire && (
+              <Menu
+                label="More onboarding actions"
+                items={[
+                  {
+                    label: 'Change joining date',
+                    icon: CalendarClock,
+                    onSelect: () => { setNewJoiningDate(e.date_of_joining ?? ''); setJoiningNote(''); setChangingJoining(true) },
+                  },
+                  {
+                    label: 'Cancel onboarding',
+                    icon: Ban,
+                    onSelect: () => { setCancelReason(''); setCancelling(true) },
+                  },
+                ]}
+                trigger={(p) => <Button {...p} variant="secondary"><MoreHorizontal aria-hidden className="size-4" /> More</Button>}
+              />
+            )}
           </div>
         </div>
         {view.status === 'submitted' && !view.new_hire && view.activate_blockers.length > 0 && (
@@ -304,6 +347,27 @@ function Review({ view }: { view: OnboardingView }) {
         )}
         {view.status === 'submitted' && view.new_hire && view.release_blockers.length > 0 && (
           <div className="mt-5"><Banner kind="attention" title="Before you can release the offer letter">{view.release_blockers.join(' ')}</Banner></div>
+        )}
+        {view.status === 'offer_signed' && view.activate_blockers.length > 0 && (
+          <div className="mt-5">
+            <Banner kind="attention" title="Before you can activate">
+              <div className="flex flex-col gap-1.5">
+                <ul className="list-disc pl-5">
+                  {view.activate_blockers.map((b, i) => (
+                    <li key={i}>
+                      {b}{' '}
+                      {b.toLowerCase().includes('reporting manager') && (
+                        <Link className="font-semibold underline" to={`/hr/employees/${e.id}`}>Choose reporting manager in profile</Link>
+                      )}
+                      {b.toLowerCase().includes('salary') && (
+                        <Link className="font-semibold underline" to={`/hr/payroll?view=salaries&employee=${e.id}`}>Revise salary</Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Banner>
+          </div>
         )}
         {view.offer && (view.status === 'offer_released' || view.status === 'offer_signed') && (
           <div className="mt-5 flex flex-col gap-3 rounded-xl border border-line bg-surface-2 p-4 sm:flex-row sm:items-center">
@@ -352,6 +416,13 @@ function Review({ view }: { view: OnboardingView }) {
         {view.status === 'active' && (
           <div className="mt-5"><Banner kind="good" title="Onboarding complete">
             {view.completed_at ? `Verified ${formatDateTime(view.completed_at)}. ` : ''}<Link className="font-semibold underline" to={`/hr/employees/${e.id}`}>Open their profile</Link>
+          </Banner></div>
+        )}
+        {view.status === 'cancelled' && (
+          <div className="mt-5"><Banner kind="bad" title="Onboarding cancelled">
+            {view.cancelled_at ? `Cancelled ${formatDateTime(view.cancelled_at)}. ` : ''}
+            {view.cancel_reason ? `Reason: “${view.cancel_reason}”. ` : ''}
+            Temporary sign-in has been closed.
           </Banner></div>
         )}
       </Card>
@@ -460,6 +531,27 @@ function Review({ view }: { view: OnboardingView }) {
           </div>
         </form>
       </Dialog>
+      <Dialog open={changingJoining} onClose={() => setChangingJoining(false)} title="Change joining date?"
+        description="Updates their joining date. Any previously released or signed offer letter is voided so you can release a fresh offer letter for them to sign again.">
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (newJoiningDate && newJoiningDate !== e.date_of_joining) changeJoining.mutate() }}>
+          <TextField label="New joining date" type="date" value={newJoiningDate} onChange={(ev) => setNewJoiningDate(ev.target.value)} required autoFocus />
+          <TextField label="Note (optional)" value={joiningNote} onChange={(ev) => setJoiningNote(ev.target.value)} placeholder="e.g. Notice period extended at previous company" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setChangingJoining(false)}>Cancel</Button>
+            <Button type="submit" busy={changeJoining.isPending} disabled={!newJoiningDate || newJoiningDate === e.date_of_joining}>Update joining date</Button>
+          </div>
+        </form>
+      </Dialog>
+      <Dialog open={cancelling} onClose={() => setCancelling(false)} title={`Cancel onboarding for ${e.full_name}?`}
+        description="Closes their temporary sign-in immediately. Their record and Employee ID are kept for audit, and uploaded documents are deleted after 7 days.">
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (cancelReason.trim().length >= 3) cancelOnb.mutate() }}>
+          <TextField label="Reason" value={cancelReason} onChange={(ev) => setCancelReason(ev.target.value)} autoFocus required placeholder="e.g. Candidate declined the offer" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setCancelling(false)}>Keep open</Button>
+            <Button type="submit" variant="danger" busy={cancelOnb.isPending} disabled={cancelReason.trim().length < 3}>Cancel onboarding</Button>
+          </div>
+        </form>
+      </Dialog>
     </div>
   )
 }
@@ -469,9 +561,101 @@ function Review({ view }: { view: OnboardingView }) {
 function OnboardingSettings() {
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-      <ReminderSetting />
+      <div className="flex flex-col gap-6">
+        <ReminderSetting />
+        <OfferSignatorySetting />
+      </div>
       <DocumentTypes />
     </div>
+  )
+}
+
+function OfferSignatorySetting() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['onboarding', 'offer-signatory'], queryFn: onbApi.getOfferSignatory })
+  const [name, setName] = useState<string | null>(null)
+  const [desig, setDesig] = useState<string | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [sigVersion, setSigVersion] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (file) {
+      const url = URL.createObjectURL(file)
+      setPreviewUrl(url)
+      return () => URL.revokeObjectURL(url)
+    }
+    if (!q.data?.has_signature) {
+      setPreviewUrl(null)
+      return
+    }
+    let active = true
+    let loadedUrl: string | null = null
+    onbApi.fetchOfferSignature().then((blob) => {
+      if (!active) return
+      loadedUrl = URL.createObjectURL(blob)
+      setPreviewUrl(loadedUrl)
+    }).catch(() => { if (active) setPreviewUrl(null) })
+    return () => {
+      active = false
+      if (loadedUrl) URL.revokeObjectURL(loadedUrl)
+    }
+  }, [file, q.data?.has_signature, sigVersion])
+
+  const currentName = name ?? q.data?.director_name ?? ''
+  const currentDesig = desig ?? q.data?.director_designation ?? 'Director'
+  const dirty = name !== null || desig !== null || file !== null
+  const canSave = currentName.trim().length >= 2 && currentDesig.trim().length >= 2 && (!!file || !!q.data?.has_signature)
+
+  const save = useMutation({
+    mutationFn: () => onbApi.putOfferSignatory(currentName.trim(), currentDesig.trim(), file),
+    onSuccess: async (v) => {
+      qc.setQueryData(['onboarding', 'offer-signatory'], v)
+      setName(null)
+      setDesig(null)
+      setFile(null)
+      setSigVersion((n) => n + 1)
+      await qc.invalidateQueries({ queryKey: ['onboarding', 'one'] })
+      toast('good', 'Director’s signature settings saved.')
+    },
+    onError: (e) => toast('bad', e instanceof ApiError ? (Object.values(e.details)[0] ?? e.message) : 'Couldn’t save signature settings.'),
+  })
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2.5">
+        <span className="flex size-9 items-center justify-center rounded-lg bg-accent-soft text-accent-ink"><FileSignature aria-hidden className="size-[18px]" /></span>
+        <h2 className="text-[16px] font-bold">Director’s offer letter signature</h2>
+      </div>
+      <p className="mb-5 text-[13.5px] text-ink-2">Uploaded once and printed automatically on every offer letter PDF alongside the Director’s name and designation.</p>
+      {q.isPending ? <Skeleton className="h-36" /> : (
+        <form className="flex flex-col gap-4" onSubmit={(ev) => { ev.preventDefault(); if (canSave) save.mutate() }}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField label="Director’s name" value={currentName} onChange={(e) => setName(e.target.value)} placeholder="e.g. Rajesh Kumar" required />
+            <TextField label="Designation" value={currentDesig} onChange={(e) => setDesig(e.target.value)} placeholder="e.g. Managing Director" required />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 p-3.5">
+            {previewUrl ? (
+              <img src={previewUrl} alt="Director signature preview" className="h-12 max-w-[200px] rounded bg-white object-contain px-2 py-1" />
+            ) : (
+              <span className="text-[13.5px] text-ink-3">No signature image uploaded yet (PNG or JPG).</span>
+            )}
+            <div>
+              <input ref={inputRef} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" className="sr-only"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = '' }} />
+              <Button size="sm" variant="secondary" onClick={() => inputRef.current?.click()}>
+                <Upload aria-hidden className="size-3.5" /> {q.data?.has_signature || file ? 'Replace image' : 'Upload signature'}
+              </Button>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button type="submit" busy={save.isPending} disabled={!dirty || !canSave}>Save signatory</Button>
+          </div>
+        </form>
+      )}
+    </Card>
   )
 }
 

@@ -38,6 +38,7 @@ class OnboardingStatus(str, enum.Enum):
     offer_signed = "offer_signed"  # the new hire uploaded the signed offer letter; HR approves it to finish
     returned = "returned"
     active = "active"
+    cancelled = "cancelled"  # candidate did not join; temporary account closed (2 Dec 2026)
 
 
 class EmploymentStatus(str, enum.Enum):
@@ -118,6 +119,12 @@ class Employee(UUIDPk, Timestamps, Base):
     # Employment
     employment_type: Mapped[EmploymentType | None] = mapped_column(Enum(EmploymentType, name="employment_type"))
     date_of_joining: Mapped[date | None] = mapped_column(Date)
+    probation_end_date: Mapped[date | None] = mapped_column(Date)
+    probation_reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_fresher: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    experience_years: Mapped[int | None] = mapped_column(Integer)
+    experience_months: Mapped[int | None] = mapped_column(Integer)
+    address_differs_from_aadhaar: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), index=True)
     designation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("designations.id", ondelete="RESTRICT"), index=True)
     location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("locations.id", ondelete="RESTRICT"), index=True)
@@ -151,6 +158,10 @@ class Employee(UUIDPk, Timestamps, Base):
         UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL", name="fk_employees_signed_offer"))
     offer_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     offer_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_cancel_reason: Mapped[str | None] = mapped_column(Text)
+    onboarding_docs_warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_docs_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped["User"] = relationship(back_populates="employee", uselist=False)  # noqa: F821
     department: Mapped[Department | None] = relationship(lazy="joined")
@@ -201,6 +212,8 @@ class DocumentType(UUIDPk, Timestamps, Base):
     description: Mapped[str | None] = mapped_column(String(300))
     category: Mapped[DocumentCategory] = mapped_column(Enum(DocumentCategory, name="document_category"), nullable=False)
     is_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    experienced_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    mandatory_when_address_differs: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 

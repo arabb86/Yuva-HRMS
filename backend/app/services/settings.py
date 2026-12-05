@@ -9,6 +9,13 @@ from app.services.audit import RequestMeta
 DEFAULTS: dict[str, dict] = {
     # One reminder, sent this many days from the joining date: negative = before, positive = after.
     "onboarding": {"reminder_offset_days": -2},
+    # Director's name, designation and scanned signature image printed on every offer letter (2 Dec 2026).
+    "offer_letter": {
+        "director_name": "",
+        "director_designation": "Director",
+        "signature_key": None,
+        "signature_content_type": None,
+    },
     # "Left early" is recorded but not flagged until HR switches it on (each shift sets the minutes).
     "attendance": {"left_early_enabled": False},
     # Leave year: 1 = January to December, 4 = April to March.

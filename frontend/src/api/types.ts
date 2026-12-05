@@ -1,6 +1,6 @@
 /** Types mirror the backend schemas (backend/app/schemas). Keep them in sync. */
 
-export type OnboardingStatus = 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'active'
+export type OnboardingStatus = 'invited' | 'in_progress' | 'submitted' | 'offer_released' | 'offer_signed' | 'returned' | 'active' | 'cancelled'
 
 export type TokenOut = {
   access_token: string
@@ -42,13 +42,6 @@ export type UserRow = {
   last_login_at: string | null
   created_at: string
   last_invite_status: 'queued' | 'sent' | 'failed' | null
-}
-
-export type UserCreate = {
-  full_name: string
-  personal_email: string
-  mobile?: string | null
-  roles: string[]
 }
 
 export type Role = {
@@ -160,6 +153,11 @@ export type EmergencyContact = { name: string; relationship: string; phone: stri
 
 export type EmployeeDetail = EmployeeListItem & {
   onboarding_status: OnboardingStatus
+  probation_end_date?: string | null
+  is_fresher?: boolean
+  experience_years?: number | null
+  experience_months?: number | null
+  address_differs_from_aadhaar?: boolean
   shift: { id: string; name: string } | null
   has_login: boolean
   date_of_birth: string | null
@@ -170,7 +168,19 @@ export type EmployeeDetail = EmployeeListItem & {
   bank_ifsc: string | null
   bank_name: string | null
   emergency_contacts: EmergencyContact[] | null
+  invite?: InviteState | null // HR only (5 Dec 2026)
   viewer: Viewer
+}
+
+/** Where someone's sign-in invite stands. HR only. */
+export type InviteState = {
+  signed_in: boolean
+  is_active: boolean
+  last_invite_at: string | null
+  last_invite_status: 'queued' | 'sent' | 'failed' | null
+  expires_at: string | null
+  expired: boolean
+  can_remind: boolean
 }
 
 export type EmployeeDocument = {
@@ -206,6 +216,8 @@ export type DocumentType = {
   description: string | null
   category: DocumentCategory
   is_mandatory: boolean
+  experienced_only?: boolean
+  mandatory_when_address_differs?: boolean
   is_active: boolean
 }
 
@@ -229,6 +241,9 @@ export type OnboardingView = {
   submitted_at: string | null
   completed_at: string | null
   flagged_at: string | null
+  cancelled_at?: string | null
+  cancel_reason?: string | null
+  invite?: InviteState | null
   reminder_sent_at: string | null
   reminder_due_on: string | null
   checklist: ChecklistItem[]
@@ -280,6 +295,12 @@ export type OfferInfo = {
   signed_filename: string | null
 }
 
+export type OfferSignatory = {
+  director_name: string
+  director_designation: string
+  has_signature: boolean
+}
+
 export type OnboardingListItem = EmployeeListItem & {
   onboarding_status: OnboardingStatus
   progress_done: number
@@ -290,7 +311,7 @@ export type OnboardingListItem = EmployeeListItem & {
   overdue: boolean
 }
 
-export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; offer_released: number; offer_signed: number; returned: number; overdue: number }
+export type OnboardingSummary = { invited: number; in_progress: number; submitted: number; offer_released: number; offer_signed: number; returned: number; overdue: number; cancelled?: number }
 
 /* ---------------- Offboarding ---------------- */
 
@@ -652,6 +673,7 @@ export type HrDashboard = {
     current: { month: string; status: 'not_started' | 'draft' | 'finalized'; people: number; blocking: number; warnings: number }
     trend: MonthPay[]
   } | null
+  failed_invites?: { id: string; employee_id: string; full_name: string }[] | null
 }
 
 /* ---------------- Team (Manager Role) ---------------- */

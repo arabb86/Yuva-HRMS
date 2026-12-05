@@ -3,9 +3,10 @@
 import io
 import zipfile
 from datetime import timedelta
+from decimal import Decimal
 
 from app.core.db import SessionLocal
-from app.models import Employee, EmploymentStatus, OnboardingStatus, User
+from app.models import Employee, EmployeeSalary, EmploymentStatus, OnboardingStatus, User
 from app.services import attendance as att
 from app.services import email as email_service
 from tests.conftest import auth, login, make_user
@@ -217,7 +218,7 @@ def test_overdue_and_removed_steps(client):
     assert ravi["steps_total"] == 3 and ravi["state"] == "not_started"
 
 
-def test_new_joiners_get_training_on_activation(client):
+def test_new_joiners_get_training_when_signed_offer_uploaded(client):
     s = _setup(client)
     h = s["hr"]
     auto = _steps(client, h, _program(client, h, "Induction", for_new_joiners=True, due_days=7)["id"])
@@ -226,19 +227,36 @@ def test_new_joiners_get_training_on_activation(client):
     other = _steps(client, h, _program(client, h, "Optional")["id"])
     _publish(client, h, other)
 
-    _, _, uid = make_user(["employee"], "Nina Paul", "nina@example.com")
+    nina_code, _, uid = make_user(["employee"], "Nina Paul", "nina@example.com")
+    _, _, mgr_uid = make_user(["employee", "manager"], "Mani Boss", "mani@example.com")
     with SessionLocal() as db:
         emp = db.get(User, uid).employee
-        emp.onboarding_status = OnboardingStatus.offer_signed  # a new hire: HR approves the signed offer letter (19 Nov 2026)
+        emp.onboarding_status = OnboardingStatus.offer_released
+        emp.reporting_manager_id = db.get(User, mgr_uid).employee_id
+        emp.bank_account_encrypted = "enc"
+        emp.bank_ifsc = "HDFC0001234"
+        emp.bank_name = "HDFC Bank"
+        db.add(EmployeeSalary(employee_id=emp.id, effective_from=TODAY, annual_ctc=Decimal("600000")))
         eid = str(emp.id)
         db.commit()
+    nina = auth(login(client, nina_code)["access_token"])
     email_service.OUTBOX.clear()
-    r = client.post(f"/api/v1/onboarding/{eid}/activate", headers=h)
-    assert r.status_code == 200, r.text
+    up = client.post("/api/v1/onboarding/me/signed-offer", headers=nina,
+                     files={"file": ("signed.pdf", b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF", "application/pdf")})
+    assert up.status_code == 201, up.text
     subjects = [m["Subject"] for m in email_service.OUTBOX if m["To"] == "nina@example.com"]
-    assert any("Induction" in x for x in subjects) and len(subjects) == 2
+    assert any("Induction" in x for x in subjects)
     track = client.get("/api/v1/training/assignments", headers=h, params={"q": "nina"}).json()
     assert [(t["program"]["title"], t["source"], t["due_date"]) for t in track] == [("Induction", "new_joiner", str(TODAY + timedelta(days=7)))]
+
+    # HR cannot activate until Nina finishes the assigned training.
+    assert client.post(f"/api/v1/onboarding/{eid}/activate", headers=h).status_code == 400
+    aid = track[0]["id"]
+    detail = client.get(f"/api/v1/me/training/{aid}", headers=nina).json()
+    for step in detail["steps"]:
+        assert client.put(f"/api/v1/me/training/{aid}/steps/{step['id']}", headers=nina, json={"done": True}).status_code == 200
+    r = client.post(f"/api/v1/onboarding/{eid}/activate", headers=h)
+    assert r.status_code == 200, r.text
 
 
 def test_only_hr_tracks_and_leavers_get_nothing(client):

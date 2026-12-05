@@ -10,6 +10,7 @@ from app.schemas.employees import (
     DocumentOut,
     EmployeeDetail,
     EmployeeListItem,
+    InviteState,
     _account,
     _AddressFields,
     _clean,
@@ -25,6 +26,8 @@ class DocumentTypeIn(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     category: DocumentCategory = DocumentCategory.other
     is_mandatory: bool = False
+    experienced_only: bool = False
+    mandatory_when_address_differs: bool = False
 
     clean = field_validator("name", "description")(classmethod(lambda cls, v: _clean(v)))
 
@@ -33,6 +36,8 @@ class DocumentTypePatch(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=300)
     is_mandatory: bool | None = None
+    experienced_only: bool | None = None
+    mandatory_when_address_differs: bool | None = None
     is_active: bool | None = None
 
     clean = field_validator("name", "description")(classmethod(lambda cls, v: _clean(v)))
@@ -44,6 +49,8 @@ class DocumentTypeOut(BaseModel):
     description: str | None
     category: DocumentCategory
     is_mandatory: bool
+    experienced_only: bool = False
+    mandatory_when_address_differs: bool = False
     is_active: bool
 
 
@@ -53,6 +60,12 @@ class DocumentTypeOut(BaseModel):
 class OnboardingSettings(BaseModel):
     # Negative = days before the joining date, positive = days after. Limited to a sensible range.
     reminder_offset_days: int = Field(ge=-30, le=60)
+
+
+class OfferSignatoryOut(BaseModel):
+    director_name: str
+    director_designation: str
+    has_signature: bool
 
 
 # ---------------- What the new hire fills in ----------------
@@ -68,6 +81,7 @@ class OnboardingSelfIn(_AddressFields):
     bank_account_number: str | None = Field(default=None, max_length=24)
     bank_ifsc: str | None = Field(default=None, max_length=11)
     bank_name: str | None = Field(default=None, max_length=120)
+    address_differs_from_aadhaar: bool | None = None
 
     clean_m = field_validator("mobile")(classmethod(lambda cls, v: _mobile(v)))
     clean_b = field_validator("bank_name")(classmethod(lambda cls, v: _clean(v)))
@@ -103,6 +117,13 @@ class NoteIn(BaseModel):
 
 class OptionalNoteIn(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
+
+    clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
+
+
+class JoiningDateIn(BaseModel):
+    date_of_joining: date
+    note: str | None = Field(default=None, max_length=500)
 
     clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
 
@@ -159,6 +180,8 @@ class OnboardingView(BaseModel):
     submitted_at: datetime | None
     completed_at: datetime | None
     flagged_at: datetime | None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
     reminder_sent_at: datetime | None
     reminder_due_on: date | None
     checklist: list[ChecklistItem]
@@ -178,6 +201,8 @@ class OnboardingView(BaseModel):
     # The new hire's roles; HR can change them until onboarding is complete (23 Nov 2026). Shown to HR only.
     roles: list[RoleChoice] = []
     can_change_roles: bool = False
+    # Where their sign-in invite stands (5 Dec 2026). Shown to HR only.
+    invite: InviteState | None = None
 
 
 class OnboardingListItem(EmployeeListItem):
@@ -198,3 +223,4 @@ class OnboardingSummary(BaseModel):
     offer_signed: int
     returned: int
     overdue: int
+    cancelled: int = 0

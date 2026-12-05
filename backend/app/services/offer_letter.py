@@ -131,7 +131,15 @@ def _annexures() -> bytes | None:
     return _template(s.sharepoint_annexures_file)
 
 
-def render(emp: Employee, content: LetterContent, released_on: date) -> bytes:
+def render(
+    emp: Employee,
+    content: LetterContent,
+    released_on: date,
+    *,
+    director_name: str | None = None,
+    director_designation: str | None = None,
+    signature_bytes: bytes | None = None,
+) -> bytes:
     """The letter exactly as it would go out. Nothing is saved or sent. Raises AppError for anything HR can fix."""
     if _is_blank(content):
         raise bad_request("empty_letter", "Write the letter first.", {"letter": "The letter is empty."})
@@ -149,8 +157,16 @@ def render(emp: Employee, content: LetterContent, released_on: date) -> bytes:
     letterhead = _letterhead()
     annexures = _annexures()
     try:
-        return letter_pdf.render(filled, letterhead=letterhead, annexures=annexures, title=f"Offer letter - {emp.full_name}",
-                                 author=get_settings().organization_name)
+        return letter_pdf.render(
+            filled,
+            letterhead=letterhead,
+            annexures=annexures,
+            title=f"Offer letter - {emp.full_name}",
+            author=get_settings().organization_name,
+            director_name=director_name,
+            director_designation=director_designation,
+            signature_bytes=signature_bytes,
+        )
     except letter_pdf.LetterheadError as exc:
         raise AppError(409, "template_invalid", f"{exc} Replace the file in SharePoint and try again.") from None
 
