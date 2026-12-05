@@ -6,6 +6,7 @@ import type {
   EmployeeDocument,
   EmployeeListItem,
   EmploymentType,
+  FormerEmployee,
   HistoryItem,
   OrgItem,
   OrgKind,
@@ -55,7 +56,9 @@ export type EmployeeCreate = {
   skip_onboarding?: boolean
   /** Roles they start with; Employee if left out (23 Nov 2026). */
   roles?: string[]
+  previous_employee_id?: string | null
 }
+export const listFormerForRehire = () => api<FormerEmployee[]>('/employees/former-for-rehire')
 export const createEmployee = (body: EmployeeCreate) => api<EmployeeDetail>('/employees', { method: 'POST', body })
 
 /* One employee */

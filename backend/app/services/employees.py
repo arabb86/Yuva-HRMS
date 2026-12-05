@@ -46,11 +46,13 @@ from app.schemas.employees import (
     EmployeeDetail,
     EmployeeListItem,
     EmployeeUpdateIn,
+    FormerEmployeeOut,
     HistoryItem,
     OrgItemIn,
     OrgItemOut,
     OrgItemPatch,
     PersonRef,
+    PreviousEmploymentOut,
     Ref,
     SelfUpdateIn,
     ShiftRef,
@@ -288,6 +290,13 @@ def to_detail(db: Session, emp: Employee, viewer: User, rel: str) -> EmployeeDet
             EmergencyContactOut(name=c.name, relationship=c.relationship_, phone=c.phone) for c in emp.emergency_contacts
         ] if private else None,
         invite=_invite_for_hr(db, emp, viewer),
+        previous_employee=PreviousEmploymentOut(
+            id=emp.previous_employee.id,
+            employee_id=emp.previous_employee.employee_code,
+            full_name=emp.previous_employee.full_name,
+            date_of_joining=emp.previous_employee.date_of_joining,
+            date_of_exit=emp.previous_employee.date_of_exit,
+        ) if emp.previous_employee else None,
         viewer=caps,
     )
 
@@ -390,6 +399,64 @@ def _display(db: Session, field: str, value) -> str | None:
 
 # ---------------------------------------------------------------- create and update
 
+def check_rehire_eligibility(db: Session, old_emp: Employee) -> tuple[bool, str | None, str | None]:
+    """Allowed only if their exit was a resignation that served the full 60 days or had an approved buy-out."""
+    from app.models.offboarding import ExitCase, ExitStatus, ExitType
+    from app.services import settings as settings_svc
+
+    if old_emp.employment_status != EmploymentStatus.exited:
+        return False, None, "Only exited employees can be rehired."
+    exit_case = db.scalar(
+        select(ExitCase)
+        .where(ExitCase.employee_id == old_emp.id, ExitCase.status == ExitStatus.completed)
+        .order_by(ExitCase.completed_at.desc())
+        .limit(1)
+    )
+    if exit_case is None:
+        return False, None, "No completed exit record found for this employee."
+    et = exit_case.exit_type
+    if et != ExitType.resignation:
+        labels = {
+            ExitType.termination: "Termination",
+            ExitType.contract_end: "End of contract",
+            ExitType.absconding: "Absconding",
+            ExitType.other: "Other",
+        }
+        return False, et.value, f"Rehire is only allowed for resignations (exit type was {labels.get(et, et.value)})."
+    if exit_case.buyout_status == "approved":
+        return True, et.value, None
+    notice_days = int(settings_svc.get(db, "offboarding").get("notice_period_days", 60))
+    if exit_case.last_working_day and exit_case.notice_given_on:
+        served = (exit_case.last_working_day - exit_case.notice_given_on).days
+    else:
+        served = 0
+    if served < notice_days:
+        return False, et.value, f"Served {served} days of the {notice_days}-day notice period without an approved buy-out."
+    return True, et.value, None
+
+
+def list_former_for_rehire(db: Session) -> list[FormerEmployeeOut]:
+    exited = list(db.scalars(
+        select(Employee).where(staff(), Employee.employment_status == EmploymentStatus.exited).order_by(Employee.full_name)
+    ).unique().all())
+    out: list[FormerEmployeeOut] = []
+    for emp in exited:
+        ok, et, reason = check_rehire_eligibility(db, emp)
+        out.append(FormerEmployeeOut(
+            id=emp.id,
+            employee_id=emp.employee_code,
+            full_name=emp.full_name,
+            personal_email=emp.personal_email,
+            mobile=emp.mobile,
+            date_of_joining=emp.date_of_joining,
+            date_of_exit=emp.date_of_exit,
+            exit_type=et,
+            eligible=ok,
+            ineligible_reason=reason,
+        ))
+    return out
+
+
 def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: RequestMeta) -> tuple[Employee, OutgoingEmail | None]:
     _active_org(db, Department, data.department_id, "department_id")
     _active_org(db, Designation, data.designation_id, "designation_id")
@@ -425,6 +492,14 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     }
     if data.skip_onboarding:
         fields["onboarding_completed_at"] = datetime.now(timezone.utc)
+    if data.previous_employee_id is not None:
+        old_emp = db.get(Employee, data.previous_employee_id)
+        if old_emp is None:
+            raise not_found("Former employee record not found.")
+        ok, _, reason = check_rehire_eligibility(db, old_emp)
+        if not ok:
+            raise conflict("rehire_not_allowed", reason or "This former employee is not eligible for rehire.")
+        fields["previous_employee_id"] = old_emp.id
     codes = sorted(r.code for r in user_service.resolve_hr_roles(db, data.roles))  # checked before anything is created
     user, outgoing, _ = user_service.create_user(
         db,
@@ -434,7 +509,8 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     emp = user.employee
     user_service.record_hr_roles(db, user, [], actor, meta)
     audit.record(db, "employee.created", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
-                 details={"employee_id": emp.employee_code, "onboarding": not data.skip_onboarding})
+                 details={"employee_id": emp.employee_code, "onboarding": not data.skip_onboarding,
+                          **({"previous_employee_id": str(data.previous_employee_id)} if data.previous_employee_id else {})})
     db.commit()
     return emp, outgoing
 

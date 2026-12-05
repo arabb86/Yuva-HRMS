@@ -169,7 +169,27 @@ export type EmployeeDetail = EmployeeListItem & {
   bank_name: string | null
   emergency_contacts: EmergencyContact[] | null
   invite?: InviteState | null // HR only (5 Dec 2026)
+  previous_employee?: {
+    id: string
+    employee_id: string
+    full_name: string
+    date_of_joining: string | null
+    date_of_exit: string | null
+  } | null
   viewer: Viewer
+}
+
+export type FormerEmployee = {
+  id: string
+  employee_id: string
+  full_name: string
+  personal_email: string
+  mobile: string | null
+  date_of_joining: string | null
+  date_of_exit: string | null
+  exit_type: string | null
+  eligible: boolean
+  ineligible_reason: string | null
 }
 
 /** Where someone's sign-in invite stands. HR only. */

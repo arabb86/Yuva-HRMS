@@ -290,21 +290,25 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
   const org = useOrgLists(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [existing, setExisting] = useState(false)
+  const [isRehire, setIsRehire] = useState(false)
+  const [prevEmpId, setPrevEmpId] = useState('')
   const [isFresher, setIsFresher] = useState(false)
   const [expYears, setExpYears] = useState('0')
   const [expMonths, setExpMonths] = useState('0')
   // Roles they start with (23 Nov 2026): HR's choice, Employee by default. Afterwards only the System Admin changes them.
   const roleChoices = useAssignableRoles(open)
   const managers = useQuery({ queryKey: ['employees', 'managers'], queryFn: empApi.listManagers, enabled: open })
+  const former = useQuery({ queryKey: ['employees', 'former-for-rehire'], queryFn: empApi.listFormerForRehire, enabled: open && isRehire })
   const [roles, setRoles] = useState<string[]>(['employee'])
   const [rolesError, setRolesError] = useState<string | undefined>()
   const minJoiningDate = localDatePlusDays(3)
   const blank: CreateValues = { full_name: '', personal_email: '', work_email: '', mobile: '', date_of_joining: minJoiningDate, employment_type: 'full_time', department_id: '', designation_id: '', reporting_manager_id: '' }
-  const { register, handleSubmit, setError, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
+  const { register, handleSubmit, setError, setValue, reset, formState } = useForm<CreateValues>({ resolver: zodResolver(createSchema), defaultValues: blank })
   const close = () => {
-    reset(blank); setFormError(null); setExisting(false); setIsFresher(false); setExpYears('0'); setExpMonths('0')
+    reset(blank); setFormError(null); setExisting(false); setIsRehire(false); setPrevEmpId(''); setIsFresher(false); setExpYears('0'); setExpMonths('0')
     setRoles(['employee']); setRolesError(undefined); onClose()
   }
+  const pickedFormer = (former.data ?? []).find((f) => f.id === prevEmpId) ?? null
 
   const onSubmit = handleSubmit(async (v) => {
     setFormError(null)
@@ -324,8 +328,9 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
         is_fresher: isFresher,
         experience_years: isFresher ? null : Number(expYears || 0),
         experience_months: isFresher ? null : Number(expMonths || 0),
-        skip_onboarding: !newHire && existing,
+        skip_onboarding: !newHire && !isRehire && existing,
         roles,
+        previous_employee_id: isRehire && prevEmpId ? prevEmpId : null,
       })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['employees'] }),
@@ -364,13 +369,47 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
       <form id="add-employee" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
         {formError && <Banner kind="bad">{formError}</Banner>}
         {!newHire && (
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 px-3.5 py-3 hover:bg-surface-2 has-[:checked]:border-brand has-[:checked]:bg-brand-soft">
-            <input type="checkbox" checked={existing} onChange={(e) => setExisting(e.target.checked)} className="mt-0.5 size-[18px] accent-[var(--brand)]" />
-            <span>
-              <span className="block font-semibold">Already works here</span>
-              <span className="block text-[13.5px] text-ink-2">Skip onboarding. Use this when entering current staff into the system.</span>
-            </span>
-          </label>
+          <div className="flex flex-col gap-3">
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 px-3.5 py-3 hover:bg-surface-2 has-[:checked]:border-brand has-[:checked]:bg-brand-soft">
+              <input type="checkbox" checked={existing} disabled={isRehire} onChange={(e) => setExisting(e.target.checked)} className="mt-0.5 size-[18px] accent-[var(--brand)]" />
+              <span>
+                <span className="block font-semibold">Already works here</span>
+                <span className="block text-[13.5px] text-ink-2">Skip onboarding. Use this when entering current staff into the system.</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line-2 px-3.5 py-3 hover:bg-surface-2 has-[:checked]:border-brand has-[:checked]:bg-brand-soft">
+              <input type="checkbox" checked={isRehire} onChange={(e) => { setIsRehire(e.target.checked); if (e.target.checked) setExisting(false); else setPrevEmpId('') }} className="mt-0.5 size-[18px] accent-[var(--brand)]" />
+              <span>
+                <span className="block font-semibold">Rehire of a former employee</span>
+                <span className="block text-[13.5px] text-ink-2">Gets a new Employee ID and goes through onboarding, linked to their previous record.</span>
+              </span>
+            </label>
+            {isRehire && (
+              <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2/60 p-3.5">
+                <label htmlFor="rehire-select" className="text-[13.5px] font-semibold">Previous employee record</label>
+                <select id="rehire-select" value={prevEmpId} onChange={(e) => {
+                  const id = e.target.value
+                  setPrevEmpId(id)
+                  const f = (former.data ?? []).find((x) => x.id === id)
+                  if (f) {
+                    setValue('full_name', f.full_name)
+                    setValue('personal_email', f.personal_email)
+                    if (f.mobile) setValue('mobile', f.mobile)
+                  }
+                }} className={selectCls}>
+                  <option value="">Choose a former employee</option>
+                  {(former.data ?? []).map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.full_name} ({f.employee_id}){f.eligible ? '' : ' — Not eligible'}
+                    </option>
+                  ))}
+                </select>
+                {pickedFormer && !pickedFormer.eligible && (
+                  <Banner kind="bad">{pickedFormer.ineligible_reason}</Banner>
+                )}
+              </div>
+            )}
+          </div>
         )}
         <section className="flex flex-col gap-4">
           <h3 className="text-[13px] font-bold text-ink-3">Person</h3>

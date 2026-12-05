@@ -162,12 +162,18 @@ class Employee(UUIDPk, Timestamps, Base):
     onboarding_cancel_reason: Mapped[str | None] = mapped_column(Text)
     onboarding_docs_warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     onboarding_docs_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    previous_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="SET NULL", name="fk_employees_previous_employee")
+    )
 
     user: Mapped["User"] = relationship(back_populates="employee", uselist=False)  # noqa: F821
     department: Mapped[Department | None] = relationship(lazy="joined")
     designation: Mapped[Designation | None] = relationship(lazy="joined")
     location: Mapped[Location | None] = relationship(lazy="joined")
     shift: Mapped["Shift | None"] = relationship(lazy="joined")  # noqa: F821
+    previous_employee: Mapped["Employee | None"] = relationship(
+        remote_side="Employee.id", foreign_keys=[previous_employee_id], lazy="selectin"
+    )
     reporting_manager: Mapped["Employee | None"] = relationship(
         "Employee", remote_side="Employee.id", foreign_keys=[reporting_manager_id], lazy="joined"
     )

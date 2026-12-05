@@ -621,3 +621,64 @@ def test_final_settlement_due_date(client, monkeypatch):
     fs_item = next(i for i in case["items"] if i["title"].startswith("Final settlement"))
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{fs_item['id']}", headers=s["hr"], json={"done": True}).status_code == 200
     assert client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["settlements_due"] == []
+
+
+def test_rehire_former_employee(client):
+    """Task 9: Completed resignation with full 60d notice can be rehired; Absconding/Termination refused; old record stays exited."""
+    s = _setup(client)
+    today = org_today()
+    notice_date = (today - timedelta(days=60)).isoformat()
+    last_day = today.isoformat()
+
+    # 1. Completed resignation with 60 days served -> CAN be rehired
+    c1 = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"], "exit_type": "resignation",
+        "notice_given_on": notice_date, "last_working_day": last_day,
+    }).json()
+    assert client.post(f"/api/v1/exits/{c1['id']}/complete", headers=s["hr"]).status_code == 200
+
+    rehire_join = (today + timedelta(days=5)).isoformat()
+    r_ok = client.post("/api/v1/employees", headers=s["hr"], json={
+        "full_name": "Esha Nair",
+        "personal_email": "esha@example.com",
+        "mobile": "9876543210",
+        "date_of_joining": rehire_join,
+        "employment_type": "full_time",
+        "previous_employee_id": s["emp_id"],
+    })
+    assert r_ok.status_code == 201, r_ok.text
+    new_emp = r_ok.json()
+    assert new_emp["employee_id"] != s["emp_code"]
+    assert new_emp["onboarding_status"] == "invited"
+    assert new_emp["previous_employee"]["id"] == s["emp_id"]
+    assert new_emp["previous_employee"]["employee_id"] == s["emp_code"]
+    old_emp = client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()
+    assert old_emp["employment_status"] == "exited"
+
+    # 2. Absconding exit -> REFUSED
+    abs_code, _, abs_uid = make_user(["employee"], "Absconder One", "abs@example.com")
+    with SessionLocal() as db:
+        abs_id = str(db.get(User, abs_uid).employee_id)
+    c_abs = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": abs_id, "exit_type": "absconding", "last_working_day": last_day,
+    }).json()
+    client.post(f"/api/v1/exits/{c_abs['id']}/complete", headers=s["hr"])
+    r_abs = client.post("/api/v1/employees", headers=s["hr"], json={
+        "full_name": "Absconder One", "personal_email": "abs@example.com", "mobile": "9876543211",
+        "date_of_joining": rehire_join, "employment_type": "full_time", "previous_employee_id": abs_id,
+    })
+    assert r_abs.status_code == 409 and r_abs.json()["code"] == "rehire_not_allowed"
+
+    # 3. Termination exit -> REFUSED
+    term_code, _, term_uid = make_user(["employee"], "Terminated One", "term@example.com")
+    with SessionLocal() as db:
+        term_id = str(db.get(User, term_uid).employee_id)
+    c_term = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": term_id, "exit_type": "termination", "last_working_day": last_day,
+    }).json()
+    client.post(f"/api/v1/exits/{c_term['id']}/complete", headers=s["hr"])
+    r_term = client.post("/api/v1/employees", headers=s["hr"], json={
+        "full_name": "Terminated One", "personal_email": "term@example.com", "mobile": "9876543212",
+        "date_of_joining": rehire_join, "employment_type": "full_time", "previous_employee_id": term_id,
+    })
+    assert r_term.status_code == 409 and r_term.json()["code"] == "rehire_not_allowed"
