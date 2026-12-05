@@ -255,3 +255,13 @@ These were given to be assessed. They were not approved mechanism by mechanism, 
 | Statutory deduction logic, Indian payroll requirements and recovery limits for adjustments | Open (accountant or counsel) |
 
 The proposed designs are in BUSINESS_RULES.md section 7.6.
+
+## Invites handled by HR (5 Dec 2026)
+
+| Topic | Decision |
+| --- | --- |
+| Who sends invites | HR, for everyone who hasn't signed in yet, including staff added with "Already works here". The System Admin still cannot (26 Nov 2026) |
+| Send a reminder | An email with no password in it, pointing to the earlier invite. The first temporary password keeps working. Only while that password is valid (not expired, and the invite email didn't fail) |
+| Send a new invite | A new temporary password; the old one stops working at once; a fresh 72 hours. Within the 72 hours HR confirms first, because the earlier password stops working |
+| Why two actions | Temporary passwords are stored scrambled (hashed), so the first one can never be sent again; it also expires after 72 hours |
+| Failed invite emails | Shown on HR's Home with links to each profile, no longer on the System Admin's Home |

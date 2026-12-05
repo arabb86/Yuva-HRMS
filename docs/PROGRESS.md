@@ -9,6 +9,15 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Sat 5 Dec 2026
+
+- **HR invite reminder and new invite (branch `claude/invite-reminder`, on top of `Rizwana/feature`):**
+  - `POST /api/v1/onboarding/{id}/invite-reminder` (`onboarding.manage`): emails a reminder with no password; refused (409) once signed in, after the 72 hours, or when the invite email failed. Audit action `user.invite_reminder.sent`.
+  - Invite state (`invite`) on the employee detail and onboarding view, for HR only.
+  - Profile and onboarding page: Send a reminder / Send a new invite, with a confirm dialog before replacing a password that still works. Works for "Already works here" staff too.
+  - Failed invite emails listed on HR's Home; removed from the System Admin's Home. "Users" link there renamed "User access".
+  - Tests: `backend/tests/test_invites.py` (5), `frontend/src/features/onboarding/InviteActions.test.tsx` (4).
+
 ## Thu 26 Nov 2026
 
 - **System Admin portal: removed user creation and resend-invite; Users renamed to User access (branch `Rizwana/feature`):**
