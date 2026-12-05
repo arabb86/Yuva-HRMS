@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowRight, Check, Inbox, KeyRound, Lock, LogIn, MailWarning, ShieldAlert, ShieldCheck, UserMinus, UserRoundX, type LucideIcon,
+  ArrowRight, Check, Inbox, KeyRound, Lock, LogIn, ShieldAlert, ShieldCheck, UserMinus, UserRoundX, type LucideIcon,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
@@ -56,7 +56,7 @@ function NeedsAttention({ s, r }: { s: AdminSummary; r: AccessReview }) {
     ...(r.hr_grants.length ? [{ n: r.hr_grants.length, one: 'strong role given by HR to check', many: 'strong roles given by HR to check', to: '#access-review', icon: ShieldAlert }] : []),
     ...(hr.on ? [{ n: hr.total, one: 'request from HR to approve', many: 'requests from HR to approve', to: '/approvals', icon: Inbox }] : []),
     { n: s.locked_accounts, one: 'locked account', many: 'locked accounts', to: '/admin/users?status=locked', icon: Lock },
-    { n: s.failed_invite_emails, one: 'invite email failed', many: 'invite emails failed', to: '/admin/users?status=pending', icon: MailWarning },
+    // Failed invite emails moved to HR's Home: HR sends the new invite (5 Dec 2026).
     { n: s.pending_invites, one: 'person not signed in yet', many: 'people not signed in yet', to: '/admin/users?status=pending', icon: LogIn },
   ]
   const total = items.reduce((a, i) => a + i.n, 0)
@@ -208,7 +208,7 @@ function Shortlist({ title, empty, people, max = 4 }: { title: React.ReactNode; 
 function SignInCard({ s, r }: { s: AdminSummary; r: AccessReview }) {
   return (
     <Card className="p-6">
-      <Head icon={KeyRound} tone="orange" title="Sign-ins" sub="The last 24 hours, and accounts to look at" to="/admin/users" link="Users" />
+      <Head icon={KeyRound} tone="orange" title="Sign-ins" sub="The last 24 hours, and accounts to look at" to="/admin/users" link="User access" />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Num label="Active users" value={s.active_users} />
         <Num label="Signed in" value={s.sign_ins_24h} />

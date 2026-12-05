@@ -274,6 +274,21 @@ function TrainingCard({ t }: { t: NonNullable<Data['training']> }) {
   )
 }
 
+/** People whose invite email failed: HR sends them a new invite from their profile (5 Dec 2026). */
+function FailedInvites({ people }: { people: NonNullable<Data['failed_invites']> }) {
+  return (
+    <Banner kind="bad" title={people.length === 1 ? '1 invite email failed' : `${people.length} invite emails failed`}>
+      They can’t sign in until they get a new invite. Open their profile and choose Send a new invite:{' '}
+      {people.map((p, i) => (
+        <span key={p.id}>
+          {i > 0 && ', '}
+          <Link to={`/hr/employees/${p.id}`} className="font-semibold underline">{p.full_name} ({p.employee_id})</Link>
+        </span>
+      ))}
+    </Banner>
+  )
+}
+
 /* ---------------------------------------------------------------- the dashboard */
 
 export function HrDashboard() {
@@ -284,6 +299,7 @@ export function HrDashboard() {
   return (
     <div className="flex flex-col gap-6">
       <Waiting w={d.waiting} />
+      {d.failed_invites && d.failed_invites.length > 0 && <FailedInvites people={d.failed_invites} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
         <div className="flex flex-col gap-6">
           {d.attendance && <AttendanceCard a={d.attendance} />}
