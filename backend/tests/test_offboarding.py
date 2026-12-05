@@ -248,7 +248,7 @@ def test_manager_and_hr_handle_resignation(client):
     r = client.patch(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"], json={"reporting_manager_id": mgr_emp_id})
     assert r.status_code == 200, r.text
 
-    later = (org_today() + timedelta(days=10)).isoformat()
+    later = (org_today() + timedelta(days=60)).isoformat()
     res = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": later, "reason": "Private reason"})
     assert res.status_code == 201, res.text
     case_id = res.json()["id"]
@@ -283,3 +283,50 @@ def test_manager_and_hr_handle_resignation(client):
     assert hr_view["status"] == "scheduled"
     assert hr_view["viewer"]["can_accept"] is False
     assert client.post(f"/api/v1/exits/{case_id}/accept", headers=s["hr"], json={"last_working_day": later}).status_code == 409
+
+
+def test_notice_period_and_buyout(client, monkeypatch):
+    """Task 2: 60-day default notice (1 Jan 2027 -> 2 Mar 2027); earlier date is buy-out; HR can't accept before manager approves."""
+    from app.services import offboarding as off_svc
+
+    monkeypatch.setattr(off_svc, "org_today", lambda: date(2027, 1, 1))
+    s = _setup(client)
+    mgr_code, _, mgr_uid = make_user(["manager"], "Manoj Verma", "manoj@example.com")
+    mgr_headers = auth(login(client, mgr_code)["access_token"])
+    with SessionLocal() as db:
+        mgr_emp_id = str(db.get(User, mgr_uid).employee_id)
+    client.patch(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"], json={"reporting_manager_id": mgr_emp_id})
+
+    # Offboarding settings default to 60 days
+    assert client.get("/api/v1/offboarding/settings", headers=s["emp"]).json()["notice_period_days"] == 60
+
+    # Notice on 1 Jan 2027 with omitted date defaults to 2 Mar 2027
+    r_def = client.post("/api/v1/me/resignation", headers=s["emp"], json={})
+    assert r_def.status_code == 201, r_def.text
+    assert r_def.json()["requested_last_day"] == "2027-03-02"
+    assert r_def.json()["buyout_status"] == "none"
+    client.post("/api/v1/me/resignation/withdraw", headers=s["emp"])
+
+    # Request for 1 Feb 2027 -> buyout_status == requested
+    r_buy = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": "2027-02-01"})
+    assert r_buy.status_code == 201, r_buy.text
+    case_id = r_buy.json()["id"]
+    assert r_buy.json()["buyout_status"] == "requested"
+
+    # HR can't accept or decide buy-out before manager decides
+    assert client.post(f"/api/v1/exits/{case_id}/accept", headers=s["hr"], json={"last_working_day": "2027-02-01"}).status_code == 409
+    assert client.post(f"/api/v1/exits/{case_id}/buyout", headers=s["hr"], json={"approved": True}).status_code == 403
+
+    # Manager rejects -> requested_last_day becomes 2027-03-02
+    rej = client.post(f"/api/v1/exits/{case_id}/buyout", headers=mgr_headers, json={"approved": False})
+    assert rej.status_code == 200, rej.text
+    assert rej.json()["buyout_status"] == "rejected"
+    assert rej.json()["requested_last_day"] == "2027-03-02"
+
+    # Withdraw and submit another buy-out, manager approves, then HR accepts
+    client.post("/api/v1/me/resignation/withdraw", headers=s["emp"])
+    case2 = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": "2027-02-01"}).json()["id"]
+    app = client.post(f"/api/v1/exits/{case2}/buyout", headers=mgr_headers, json={"approved": True})
+    assert app.status_code == 200 and app.json()["buyout_status"] == "approved"
+    acc = client.post(f"/api/v1/exits/{case2}/accept", headers=s["hr"], json={"last_working_day": "2027-02-01"})
+    assert acc.status_code == 200 and acc.json()["status"] == "scheduled"

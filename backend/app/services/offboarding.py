@@ -46,6 +46,7 @@ from app.schemas.offboarding import (
 from app.services import audit, exit_letter_pdf
 from app.services import employees as emp_service
 from app.services import notifications as notif
+from app.services import settings as settings_svc
 from app.services.audit import RequestMeta
 from app.services.auth import revoke_all_refresh_tokens
 from app.services.email import OutgoingEmail, queue_email
@@ -58,6 +59,17 @@ EXIT_LABELS = {ExitType.resignation: "Resignation", ExitType.termination: "Termi
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def notice_period_days(db: Session) -> int:
+    return int(settings_svc.get(db, "offboarding").get("notice_period_days", 60))
+
+
+def _can_decide_buyout(case: ExitCase, rel: str) -> bool:
+    if case.status != ExitStatus.requested or case.buyout_status != "requested":
+        return False
+    has_mgr = case.employee.reporting_manager_id is not None
+    return rel == "manager" if has_mgr else rel == "hr"
 
 
 # ---------------------------------------------------------------- checklist template
@@ -176,6 +188,8 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         completed_at=case.completed_at,
         cancelled_at=case.cancelled_at,
         cancel_reason=case.cancel_reason,
+        buyout_status=case.buyout_status,
+        buyout_decided_at=case.buyout_decided_at,
         settlement_status=case.settlement_status,
         created_at=case.created_at,
         days_left=_days_left(case),
@@ -190,7 +204,8 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         ],
         viewer=ExitViewer(
             relation=rel,
-            can_accept=(hr or rel == "manager") and case.status == ExitStatus.requested,
+            can_accept=(hr or rel == "manager") and case.status == ExitStatus.requested and case.buyout_status != "requested",
+            can_decide_buyout=_can_decide_buyout(case, rel),
             can_edit=hr and case.status == ExitStatus.scheduled,
             can_cancel=hr and case.status in OPEN,
             can_complete=hr and case.status == ExitStatus.scheduled and case.last_working_day is not None
@@ -296,7 +311,9 @@ def _list_item(case: ExitCase, *, personal: bool = True) -> ExitListItem:
         id=case.id, status=case.status.value, exit_type=case.exit_type, requested_last_day=case.requested_last_day,
         last_working_day=case.last_working_day, days_left=_days_left(case),
         progress_done=sum(1 for i in case.items if i.done_at), progress_total=len(case.items), created_at=case.created_at,
-        employee=emp_service.to_list_item(case.employee, personal=personal), letter_released=case.letter_released_at is not None,
+        employee=emp_service.to_list_item(case.employee, personal=personal),
+        buyout_status=case.buyout_status,
+        letter_released=case.letter_released_at is not None,
     )
 
 
@@ -348,33 +365,68 @@ def start_exit(db: Session, data: ExitStartIn, actor: User, meta: RequestMeta) -
         raise conflict("not_active", "This person has already left.")
     if _open_case(db, emp.id):
         raise conflict("exit_exists", "This person already has an exit in progress.", {"employee_id": "Already has an exit in progress."})
-    _check_last_day(emp, data.last_working_day, "last_working_day")
+    if data.exit_type == ExitType.resignation:
+        notice_date = data.notice_given_on or org_today()
+        default_last = notice_date + timedelta(days=notice_period_days(db))
+        last_day = data.last_working_day or default_last
+        _check_last_day(emp, last_day, "last_working_day")
+        if last_day < default_last:
+            case = ExitCase(employee_id=emp.id, exit_type=data.exit_type, status=ExitStatus.requested,
+                            requested_last_day=last_day, notice_given_on=notice_date, reason=data.reason,
+                            initiated_by_id=actor.id, buyout_status="requested")
+            db.add(case)
+            db.flush()
+            audit.record(db, "offboarding.started", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                         details={"employee_id": emp.employee_code, "type": data.exit_type.value,
+                                  "requested_last_day": last_day.isoformat(), "buyout_requested": True})
+            if emp.reporting_manager_id and emp.reporting_manager_id != emp.id:
+                mgr_emp = db.get(Employee, emp.reporting_manager_id)
+                mgr_uid = notif.active_user_id(mgr_emp) if mgr_emp else None
+                if mgr_uid:
+                    notif.notify(
+                        db, mgr_uid, "resignation_submitted", "offboarding",
+                        f"{emp.full_name} requested an early last working day ({notif.short_date(last_day)}) — buy-out approval needed",
+                        link=f"/team/exits/{case.id}", entity=("exit_case", case.id), actor_id=actor.id,
+                    )
+            _commit_new(db)
+            return case
+    else:
+        if data.last_working_day is None:
+            raise bad_request("invalid_date", "Choose their last working day.", {"last_working_day": "Required."})
+        last_day = data.last_working_day
+    _check_last_day(emp, last_day, "last_working_day")
     case = ExitCase(employee_id=emp.id, exit_type=data.exit_type, status=ExitStatus.scheduled,
-                    last_working_day=data.last_working_day, notice_given_on=data.notice_given_on, reason=data.reason,
+                    last_working_day=last_day, notice_given_on=data.notice_given_on, reason=data.reason,
                     initiated_by_id=actor.id, accepted_by_id=actor.id, accepted_at=_now())
     db.add(case)
     _copy_checklist(db, case)
-    emp.date_of_exit = data.last_working_day
+    emp.date_of_exit = last_day
     db.flush()
     audit.record(db, "offboarding.started", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "type": data.exit_type.value,
-                          "last_working_day": data.last_working_day.isoformat()})
+                          "last_working_day": last_day.isoformat()})
     _commit_new(db)
     return case
 
 
-def resign(db: Session, actor: User, requested_last_day: date, reason: str | None, meta: RequestMeta) -> ExitCase:
+def resign(db: Session, actor: User, requested_last_day: date | None, reason: str | None, meta: RequestMeta) -> ExitCase:
     emp = actor.employee
     if _open_case(db, emp.id):
         raise conflict("exit_exists", "You already have a resignation or exit in progress.")
-    if requested_last_day < org_today():
+    notice_date = org_today()
+    default_last = notice_date + timedelta(days=notice_period_days(db))
+    req_day = requested_last_day or default_last
+    if req_day < notice_date:
         raise bad_request("invalid_date", "Choose a date from today onwards.", {"requested_last_day": "Choose today or a later date."})
+    buyout_status = "requested" if req_day < default_last else "none"
     case = ExitCase(employee_id=emp.id, exit_type=ExitType.resignation, status=ExitStatus.requested,
-                    requested_last_day=requested_last_day, notice_given_on=org_today(), reason=reason, initiated_by_id=actor.id)
+                    requested_last_day=req_day, notice_given_on=notice_date, reason=reason,
+                    initiated_by_id=actor.id, buyout_status=buyout_status)
     db.add(case)
     db.flush()
     audit.record(db, "offboarding.resignation.submitted", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
-                 details={"employee_id": emp.employee_code, "requested_last_day": requested_last_day.isoformat()})
+                 details={"employee_id": emp.employee_code, "requested_last_day": req_day.isoformat(),
+                          "buyout_requested": buyout_status == "requested"})
     hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=emp.id)
     hr_ids = [u.id for u in hr_users]
     notif.notify_many(
@@ -382,7 +434,7 @@ def resign(db: Session, actor: User, requested_last_day: date, reason: str | Non
         hr_ids,
         "resignation_submitted",
         "offboarding",
-        f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(requested_last_day)})",
+        f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(req_day)})",
         link=f"/hr/offboarding/{case.id}",
         entity=("exit_case", case.id),
         actor_id=actor.id,
@@ -396,7 +448,7 @@ def resign(db: Session, actor: User, requested_last_day: date, reason: str | Non
                 mgr_uid,
                 "resignation_submitted",
                 "offboarding",
-                f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(requested_last_day)})",
+                f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(req_day)})",
                 link=f"/team/exits/{case.id}",
                 entity=("exit_case", case.id),
                 actor_id=actor.id,
@@ -418,10 +470,57 @@ def withdraw(db: Session, case: ExitCase, actor: User, meta: RequestMeta) -> Non
     db.commit()
 
 
+def decide_buyout(db: Session, case: ExitCase, rel: str, approved: bool, actor: User, meta: RequestMeta) -> None:
+    _require_hr_or_manager(actor, case, rel)
+    if case.status != ExitStatus.requested or case.buyout_status != "requested":
+        raise conflict("no_buyout_request", "No buy-out request is waiting for a decision.")
+    has_mgr = case.employee.reporting_manager_id is not None
+    if has_mgr and rel != "manager":
+        raise forbidden("manager_only", "Only the reporting manager can approve or reject this buy-out.")
+    if not has_mgr and rel != "hr":
+        raise forbidden()
+    case.buyout_status = "approved" if approved else "rejected"
+    case.buyout_decided_by_id = actor.id
+    case.buyout_decided_at = _now()
+    if not approved:
+        notice_base = case.notice_given_on or org_today()
+        case.requested_last_day = notice_base + timedelta(days=notice_period_days(db))
+    audit.record(
+        db,
+        "offboarding.buyout.approved" if approved else "offboarding.buyout.rejected",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="employee",
+        entity_id=case.employee_id,
+        details={"employee_id": case.employee.employee_code, "requested_last_day": case.requested_last_day.isoformat() if case.requested_last_day else None},
+    )
+    msg = (
+        f"Your notice buy-out was approved (requested last day {notif.short_date(case.requested_last_day)})"
+        if approved
+        else f"Your notice buy-out was rejected; last working day updated to {notif.short_date(case.requested_last_day)}"
+    )
+    notif.notify(db, notif.active_user_id(case.employee), "buyout_decided", "offboarding", msg, link="/me/profile", entity=("exit_case", case.id), actor_id=actor.id)
+    if rel == "manager":
+        hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=case.employee_id)
+        notif.notify_many(
+            db,
+            [u.id for u in hr_users if u.id != actor.id],
+            "buyout_decided",
+            "offboarding",
+            f"Manager {'approved' if approved else 'rejected'} {case.employee.full_name}’s buy-out request",
+            link=f"/hr/offboarding/{case.id}",
+            entity=("exit_case", case.id),
+            actor_id=actor.id,
+        )
+    db.commit()
+
+
 def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_on: date | None, actor: User, meta: RequestMeta) -> None:
     _require_hr_or_manager(actor, case, rel)
     if case.status != ExitStatus.requested:
         raise conflict("not_requested", "Only a resignation waiting for review can be accepted.")
+    if case.buyout_status == "requested":
+        raise conflict("buyout_pending", "The buy-out request must be approved or rejected first.")
     _check_last_day(case.employee, last_day, "last_working_day")
     case.status = ExitStatus.scheduled
     case.last_working_day = last_day

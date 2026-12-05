@@ -19,6 +19,11 @@ import { cx } from '@/lib/cx'
 import { formatDateTime, timeAgo } from '@/lib/format'
 import { EXIT_STATUS, EXIT_TYPES, daysLeftLabel, formatDate } from '@/lib/labels'
 
+const addDays = (iso: string, days: number) => {
+  const d = new Date(`${iso}T00:00:00`)
+  d.setDate(d.getDate() + days)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 const today = () => {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -318,6 +323,11 @@ function ExitDetail({ c }: { c: ExitCase }) {
           </div>
           <div className="flex flex-wrap gap-2">
             {v.relation === 'hr' && <Link to={`/hr/employees/${e.id}`}><Button variant="secondary">Open profile</Button></Link>}
+            {v.can_decide_buyout && (
+              <>
+                <BuyoutButtons caseId={c.id} />
+              </>
+            )}
             {v.can_accept && <Button onClick={() => setDialog('accept')}><CheckCircle2 aria-hidden className="size-4" /> Accept resignation</Button>}
             {v.relation === 'hr' && c.status === 'scheduled' && (
               <Button disabled={!v.can_complete} onClick={() => setDialog('complete')}
@@ -332,8 +342,10 @@ function ExitDetail({ c }: { c: ExitCase }) {
           </div>
         </div>
         {c.status === 'requested' && (
-          <div className="mt-5"><Banner kind="attention" title="Resignation waiting for you">
-            {e.full_name.split(' ')[0]} asked to leave on {formatDate(c.requested_last_day)}. {v.relation === 'manager' ? 'Accept it with the agreed last working day.' : 'Accept it with the agreed last working day, or decline it.'}
+          <div className="mt-5"><Banner kind="attention" title={c.buyout_status === 'requested' ? 'Buy-out requested' : 'Resignation waiting for you'}>
+            {c.buyout_status === 'requested'
+              ? `${e.full_name.split(' ')[0]} asked for an early last day (${formatDate(c.requested_last_day)}). ${v.can_decide_buyout ? 'Approve or reject the buy-out first.' : 'Waiting for buy-out decision before it can be accepted.'}`
+              : `${e.full_name.split(' ')[0]} asked to leave on ${formatDate(c.requested_last_day)}. ${v.relation === 'manager' ? 'Accept it with the agreed last working day.' : 'Accept it with the agreed last working day, or decline it.'}`}
           </Banner></div>
         )}
         {c.status === 'completed' && (
@@ -353,6 +365,11 @@ function ExitDetail({ c }: { c: ExitCase }) {
             <Fact label="Type">{EXIT_TYPES[c.exit_type]}</Fact>
             <Fact label="Last working day">{c.last_working_day ? formatDate(c.last_working_day) : <span className="text-ink-3">Not agreed yet</span>}</Fact>
             {c.requested_last_day && <Fact label="They asked for">{formatDate(c.requested_last_day)}</Fact>}
+            {c.buyout_status !== 'none' && (
+              <Fact label="Notice buy-out">
+                {c.buyout_status === 'requested' ? 'Buy-out requested' : c.buyout_status === 'approved' ? 'Approved' : 'Rejected'}
+              </Fact>
+            )}
             <Fact label="Notice given on">{c.notice_given_on && formatDate(c.notice_given_on)}</Fact>
             <Fact label="Joined">{e.date_of_joining && formatDate(e.date_of_joining)}</Fact>
             <Fact label="Started by">{c.initiated_by && <>{c.initiated_by}, {timeAgo(c.created_at)}</>}</Fact>
@@ -591,27 +608,52 @@ export function ExitPanel({ emp }: { emp: EmployeeDetail }) {
   return null
 }
 
+function BuyoutButtons({ caseId }: { caseId: string }) {
+  const cache = useExitCache()
+  const toast = useToast()
+  const m = useMutation({
+    mutationFn: (approved: boolean) => offApi.decideBuyout(caseId, approved),
+    onSuccess: async (c, approved) => {
+      await cache(c)
+      toast('good', approved ? 'Buy-out approved.' : 'Buy-out rejected; last day reset to full notice period.')
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  return (
+    <>
+      <Button variant="secondary" busy={m.isPending} onClick={() => m.mutate(false)}>Reject buy-out</Button>
+      <Button busy={m.isPending} onClick={() => m.mutate(true)}>Approve buy-out</Button>
+    </>
+  )
+}
+
 function ResignDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
+  const settingsQ = useQuery({ queryKey: ['offboarding-settings'], queryFn: offApi.getSettings })
+  const noticeDays = settingsQ.data?.notice_period_days ?? 60
+  const defaultDay = addDays(today(), noticeDays)
   const [day, setDay] = useState('')
+  const effectiveDay = day || defaultDay
+  const isBuyout = effectiveDay < defaultDay
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
   const m = useMutation({
-    mutationFn: () => offApi.resign(day, reason.trim() || null),
+    mutationFn: () => offApi.resign(effectiveDay, reason.trim() || null),
     onSuccess: async (c) => {
       qc.setQueryData(['exit', 'employee', c.employee.id], c)
       await qc.invalidateQueries({ queryKey: ['my-exit'] })
       onClose()
-      toast('good', 'Your resignation has been sent to HR.')
+      toast('good', 'Your resignation has been sent.')
     },
     onError: (e) => setError(errText(e)),
   })
   return (
     <Dialog open onClose={onClose} title="Submit your resignation"
-      description="HR reviews it and agrees your last working day with you. You can withdraw it until HR accepts it.">
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (day) m.mutate(); else setError('Choose the last day you’d like to work.') }}>
-        <TextField label="Last day you’d like to work" type="date" min={today()} value={day} onChange={(e) => { setDay(e.target.value); setError(null) }} error={error ?? undefined} autoFocus />
+      description={`Standard notice period is ${noticeDays} days (${formatDate(defaultDay)}). Choosing an earlier date submits a buy-out request.`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (effectiveDay) m.mutate(); else setError('Choose the last day you’d like to work.') }}>
+        <TextField label="Last day you’d like to work" type="date" min={today()} value={effectiveDay} onChange={(e) => { setDay(e.target.value); setError(null) }} error={error ?? undefined} autoFocus />
+        {isBuyout && <Banner kind="attention">Earlier than {noticeDays}-day notice — this will be marked as a buy-out request for your manager.</Banner>}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="resign-reason" className="text-[13.5px] font-semibold">Reason (optional)</label>
           <textarea id="resign-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} className={areaCls}
@@ -679,6 +721,17 @@ function MyExitCard({ c }: { c: ExitCase }) {
 function TemplateSettings() {
   const qc = useQueryClient()
   const toast = useToast()
+  const settingsQ = useQuery({ queryKey: ['offboarding-settings'], queryFn: offApi.getSettings })
+  const [noticeDays, setNoticeDays] = useState<string>('')
+  const saveNotice = useMutation({
+    mutationFn: () => offApi.updateSettings(Number(noticeDays || (settingsQ.data?.notice_period_days ?? 60))),
+    onSuccess: async (d) => {
+      qc.setQueryData(['offboarding-settings'], d)
+      setNoticeDays('')
+      toast('good', `Notice period updated to ${d.notice_period_days} days.`)
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
   const q = useQuery({ queryKey: ['exit-checklist'], queryFn: offApi.listTemplate })
   const [editing, setEditing] = useState<ExitTemplateItem | 'new' | null>(null)
   const toggle = useMutation({
@@ -686,8 +739,22 @@ function TemplateSettings() {
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['exit-checklist'] }) },
     onError: (e) => toast('bad', errText(e)),
   })
+  const shownNotice = noticeDays || String(settingsQ.data?.notice_period_days ?? 60)
   return (
-    <Card className="max-w-3xl">
+    <div className="flex max-w-3xl flex-col gap-6">
+      <Card className="p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-[16px] font-bold">Notice period</h2>
+            <p className="text-[13.5px] text-ink-3">Default notice period in calendar days when submitting a resignation.</p>
+          </div>
+          <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); saveNotice.mutate() }}>
+            <TextField label="Days" type="number" min={0} max={365} value={shownNotice} onChange={(e) => setNoticeDays(e.target.value)} className="w-28" />
+            <Button type="submit" busy={saveNotice.isPending}>Save</Button>
+          </form>
+        </div>
+      </Card>
+      <Card>
       <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-4">
         <div>
           <h2 className="text-[16px] font-bold">Standard exit checklist</h2>
@@ -718,7 +785,8 @@ function TemplateSettings() {
         </ul>
       )}
       {editing && <TemplateDialog value={editing} onClose={() => setEditing(null)} />}
-    </Card>
+      </Card>
+    </div>
   )
 }
 

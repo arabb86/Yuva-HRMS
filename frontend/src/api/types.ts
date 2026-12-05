@@ -342,6 +342,8 @@ export type ExitCase = {
   completed_at: string | null
   cancelled_at: string | null
   cancel_reason: string | null
+  buyout_status: 'none' | 'requested' | 'approved' | 'rejected'
+  buyout_decided_at: string | null
   settlement_status: string
   created_at: string
   days_left: number | null
@@ -352,6 +354,7 @@ export type ExitCase = {
   viewer: {
     relation: 'hr' | 'manager' | 'self'
     can_accept: boolean
+    can_decide_buyout: boolean
     can_edit: boolean
     can_cancel: boolean
     can_complete: boolean
@@ -367,7 +370,7 @@ export type ExitCase = {
 export type ExitLetter = { doc_id: string | null; filename: string | null; released_at: string; released_by: string | null; emailed_at: string | null }
 
 export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'requested_last_day' | 'last_working_day' | 'days_left'
-  | 'progress_done' | 'progress_total' | 'created_at' | 'employee'> & { letter_released: boolean }
+  | 'progress_done' | 'progress_total' | 'created_at' | 'employee' | 'buyout_status'> & { letter_released: boolean }
 
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number; letters_to_release: number }
 

@@ -9,6 +9,7 @@ from app.core.deps import current_user, require
 from app.core.errors import not_found
 from app.models import User
 from app.schemas.offboarding import (
+    BuyoutDecisionIn,
     CancelIn,
     ExitAcceptIn,
     ExitListItem,
@@ -16,6 +17,8 @@ from app.schemas.offboarding import (
     ExitStartIn,
     ExitSummary,
     ExitUpdateIn,
+    OffboardingSettingsOut,
+    OffboardingSettingsPatch,
     ResignationIn,
     TemplateItemIn,
     TemplateItemOut,
@@ -23,6 +26,7 @@ from app.schemas.offboarding import (
     TickIn,
 )
 from app.services import offboarding as svc
+from app.services import settings as settings_svc
 from app.services.audit import RequestMeta
 from app.services.email import deliver
 
@@ -57,6 +61,18 @@ def withdraw_resignation(request: Request, user: User = Depends(current_user), d
 
 
 # ---------------------------------------------------------------- HR lists and settings
+
+@router.get("/offboarding/settings", response_model=OffboardingSettingsOut)
+def get_offboarding_settings(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    return OffboardingSettingsOut(**settings_svc.get(db, "offboarding"))
+
+
+@router.patch("/offboarding/settings", response_model=OffboardingSettingsOut)
+def update_offboarding_settings(body: OffboardingSettingsPatch, request: Request,
+                                actor: User = Depends(require("offboarding.manage")), db: Session = Depends(get_db)):
+    return OffboardingSettingsOut(**settings_svc.put(db, "offboarding", {"notice_period_days": body.notice_period_days},
+                                                      actor, RequestMeta.from_request(request)))
+
 
 @router.get("/exits", response_model=list[ExitListItem])
 def exits(
@@ -114,6 +130,14 @@ def exit_for_employee(employee_id: uuid.UUID, user: User = Depends(current_user)
 def get_exit(case_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
     return svc.to_out(db, case, user, rel)
+
+
+@router.post("/exits/{case_id}/buyout", response_model=ExitOut)
+def decide_buyout(case_id: uuid.UUID, body: BuyoutDecisionIn, request: Request, user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    svc.decide_buyout(db, case, rel, body.approved, user, RequestMeta.from_request(request))
+    return _out(db, case, user)
 
 
 @router.post("/exits/{case_id}/accept", response_model=ExitOut)

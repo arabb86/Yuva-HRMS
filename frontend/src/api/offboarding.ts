@@ -31,6 +31,12 @@ export const letterPreviewPath = (id: string) => `/exits/${id}/letter-preview`
 export const releaseLetter = (id: string) => api<ExitCase>(`/exits/${id}/release-letter`, { method: 'POST' })
 export const emailLetter = (id: string) => api<ExitCase>(`/exits/${id}/email-letter`, { method: 'POST' })
 
+export const getSettings = () => api<{ notice_period_days: number }>('/offboarding/settings')
+export const updateSettings = (notice_period_days: number) =>
+  api<{ notice_period_days: number }>('/offboarding/settings', { method: 'PATCH', body: { notice_period_days } })
+export const decideBuyout = (id: string, approved: boolean) =>
+  api<ExitCase>(`/exits/${id}/buyout`, { method: 'POST', body: { approved } })
+
 /* Checklist template */
 export const listTemplate = () => api<ExitTemplateItem[]>('/exit-checklist')
 export const addTemplate = (body: { title: string; description: string | null }) =>

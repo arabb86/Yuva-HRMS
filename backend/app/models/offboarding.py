@@ -57,6 +57,9 @@ class ExitCase(UUIDPk, Timestamps, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
+    buyout_status: Mapped[str] = mapped_column(String(20), nullable=False, default="none")  # none | requested | approved | rejected
+    buyout_decided_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    buyout_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Final settlement rules belong to payroll (Phase 8); until then it is only tracked.
     settlement_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending_payroll")
     # The relieving and experience letter (19 Nov 2026): released by HR, emailed, kept as a document.

@@ -27,6 +27,8 @@ DEFAULTS: dict[str, dict] = {
     "payroll": {"lop_basis": "calendar", "absent_as_unpaid": False},
     # Who decides HR's own leave, timesheets and attendance requests. None = the System Admins.
     "approvals": {"hr_requests_approver": None},
+    # Standard notice period in calendar days (5 Dec 2026).
+    "offboarding": {"notice_period_days": 60},
 }
 
 

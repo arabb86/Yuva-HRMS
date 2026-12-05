@@ -15,7 +15,7 @@ def _note(cls, v):
 class ExitStartIn(BaseModel):
     employee_id: uuid.UUID
     exit_type: ExitType
-    last_working_day: date
+    last_working_day: date | None = None
     notice_given_on: date | None = None
     reason: str | None = Field(default=None, max_length=2000)
 
@@ -23,10 +23,22 @@ class ExitStartIn(BaseModel):
 
 
 class ResignationIn(BaseModel):
-    requested_last_day: date
+    requested_last_day: date | None = None
     reason: str | None = Field(default=None, max_length=2000)
 
     clean = field_validator("reason")(classmethod(_note))
+
+
+class OffboardingSettingsOut(BaseModel):
+    notice_period_days: int
+
+
+class OffboardingSettingsPatch(BaseModel):
+    notice_period_days: int = Field(ge=0, le=365)
+
+
+class BuyoutDecisionIn(BaseModel):
+    approved: bool
 
 
 class ExitAcceptIn(BaseModel):
@@ -102,6 +114,7 @@ class ExitLetterOut(BaseModel):
 class ExitViewer(BaseModel):
     relation: Literal["hr", "manager", "self"]
     can_accept: bool
+    can_decide_buyout: bool
     can_edit: bool
     can_cancel: bool
     can_complete: bool
@@ -125,6 +138,8 @@ class ExitOut(BaseModel):
     completed_at: datetime | None
     cancelled_at: datetime | None
     cancel_reason: str | None
+    buyout_status: str
+    buyout_decided_at: datetime | None
     settlement_status: str
     created_at: datetime
     days_left: int | None
@@ -147,6 +162,7 @@ class ExitListItem(BaseModel):
     progress_total: int
     created_at: datetime
     employee: EmployeeListItem
+    buyout_status: str
     letter_released: bool
 
 
