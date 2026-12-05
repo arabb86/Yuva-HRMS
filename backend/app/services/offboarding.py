@@ -312,7 +312,13 @@ def _days_left(case: ExitCase) -> int | None:
 
 
 def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
-    names = _names(db, {case.initiated_by_id, case.letter_released_by_id, *(i.done_by_id for i in case.items)})
+    names = _names(db, {
+        case.initiated_by_id,
+        case.letter_released_by_id,
+        case.relieving_letter_released_by_id,
+        case.experience_letter_released_by_id,
+        *(i.done_by_id for i in case.items),
+    })
     today = org_today()
     hr = rel == "hr"
     blockers = letter_blockers(case, viewer) if hr else []
@@ -368,6 +374,10 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
             letter_warnings=[],
         ),
         letter=_letter_out(db, case, names) if hr else None,
+        relieving_letter=_split_letter_out(db, case.relieving_letter_doc_id, case.relieving_letter_released_at,
+                                           case.relieving_letter_released_by_id, case.relieving_letter_emailed_at, names) if hr else None,
+        experience_letter=_split_letter_out(db, case.experience_letter_doc_id, case.experience_letter_released_at,
+                                            case.experience_letter_released_by_id, case.experience_letter_emailed_at, names) if hr else None,
     )
 
 
@@ -401,64 +411,133 @@ def _letter_out(db: Session, case: ExitCase, names: dict) -> ExitLetterOut | Non
                          emailed_at=case.letter_emailed_at)
 
 
-def _letter_filename(emp: Employee) -> str:
+def _split_letter_out(db: Session, doc_id: uuid.UUID | None, released_at: datetime | None,
+                      released_by_id: uuid.UUID | None, emailed_at: datetime | None, names: dict) -> ExitLetterOut | None:
+    if released_at is None:
+        return None
+    doc = db.get(EmployeeDocument, doc_id) if doc_id else None
+    return ExitLetterOut(doc_id=doc.id if doc else None, filename=doc.original_filename if doc else None,
+                         released_at=released_at, released_by=names.get(released_by_id), emailed_at=emailed_at)
+
+
+def _letter_filename(emp: Employee, kind: str = "combined") -> str:
+    if kind == "relieving":
+        return f"Relieving letter - {emp.full_name}.pdf"
+    if kind == "experience":
+        return f"Experience letter - {emp.full_name}.pdf"
     return f"Relieving and experience letter - {emp.full_name}.pdf"
 
 
-def preview_letter(case: ExitCase) -> tuple[bytes, str]:
+def _director_signatory(db: Session) -> tuple[str | None, str | None, bytes | None]:
+    ol = settings_svc.get(db, "offer_letter")
+    sig_key = ol.get("signature_key")
+    sig_bytes = None
+    if sig_key:
+        try:
+            sig_bytes = storage.read(sig_key)
+        except storage.StorageUnavailable:
+            sig_bytes = None
+    return ol.get("director_name") or None, ol.get("director_designation") or None, sig_bytes
+
+
+def preview_letter(case: ExitCase, db: Session | None = None, kind: str = "relieving") -> tuple[bytes, str]:
     """The letter as it would go out today. Nothing is saved or sent."""
     emp = case.employee
     last_day = case.last_working_day or org_today()
-    pdf = exit_letter_pdf.render(exit_letter_pdf.LetterDetails(
-        name=emp.full_name, employee_code=emp.employee_code, designation=emp.designation.name if emp.designation else None,
-        department=emp.department.name if emp.department else None, joined=emp.date_of_joining, last_day=last_day,
-        issued_on=org_today()))
-    return pdf, _letter_filename(emp)
+    dir_name, dir_desig, sig_bytes = _director_signatory(db) if db is not None else (None, None, None)
+    pdf = exit_letter_pdf.render(
+        exit_letter_pdf.LetterDetails(
+            name=emp.full_name, employee_code=emp.employee_code,
+            designation=emp.designation.name if emp.designation else None,
+            department=emp.department.name if emp.department else None,
+            joined=emp.date_of_joining, last_day=last_day, issued_on=org_today(),
+            director_name=dir_name, director_designation=dir_desig, signature_bytes=sig_bytes,
+        ),
+        kind=kind,
+    )
+    return pdf, _letter_filename(emp, kind)
 
 
-def _send_letter(db: Session, case: ExitCase, pdf: bytes, filename: str) -> OutgoingEmail:
+def _send_letters(db: Session, case: ExitCase, attachments: list[tuple[str, bytes]]) -> OutgoingEmail:
     emp = case.employee
-    case.letter_emailed_at = _now()
     return queue_email(db, to=emp.personal_email, template="exit_letter", context={"full_name": emp.full_name},
-                       related_user_id=emp.user.id if emp.user else None, attachments=[(filename, pdf)])
+                       related_user_id=emp.user.id if emp.user else None, attachments=attachments)
 
 
-def release_letter(db: Session, case: ExitCase, rel: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
-    """HR releases the letter (or reissues it with up-to-date details): saved as a document and emailed."""
+def release_letter(db: Session, case: ExitCase, rel: str, actor: User, meta: RequestMeta, kind: str | None = None) -> OutgoingEmail:
+    """HR releases (or reissues) the Relieving and/or Experience letter: saved as documents and emailed."""
     _require_hr(actor, case, rel)
     blockers = letter_blockers(case, actor)
     if blockers:
         raise conflict("cannot_release_letter", " ".join(blockers))
-    reissue = case.letter_released_at is not None
-    pdf, filename = preview_letter(case)
-    doc = emp_service.upload_document(db, case.employee, data=pdf, filename=filename, category=DocumentCategory.exit_letter,
-                                      title="Relieving and experience letter", actor=actor, meta=meta)
-    case.letter_doc_id = doc.id
-    case.letter_released_at = _now()
+    kinds = [kind] if kind in ("relieving", "experience") else ["relieving", "experience"]
+    now = _now()
+    attachments: list[tuple[str, bytes]] = []
+    reissue = False
+    for k in kinds:
+        title = "Relieving letter" if k == "relieving" else "Experience letter"
+        pdf, filename = preview_letter(case, db=db, kind=k)
+        doc = emp_service.upload_document(db, case.employee, data=pdf, filename=filename, category=DocumentCategory.exit_letter,
+                                          title=title, actor=actor, meta=meta)
+        attachments.append((filename, pdf))
+        if k == "relieving":
+            reissue = reissue or (case.relieving_letter_released_at is not None)
+            case.relieving_letter_doc_id = doc.id
+            case.relieving_letter_released_at = now
+            case.relieving_letter_released_by_id = actor.id
+            case.relieving_letter_emailed_at = now
+        else:
+            reissue = reissue or (case.experience_letter_released_at is not None)
+            case.experience_letter_doc_id = doc.id
+            case.experience_letter_released_at = now
+            case.experience_letter_released_by_id = actor.id
+            case.experience_letter_emailed_at = now
+    case.letter_released_at = now
     case.letter_released_by_id = actor.id
-    out = _send_letter(db, case, pdf, filename)
+    case.letter_emailed_at = now
+    out = _send_letters(db, case, attachments)
     audit.record(db, "offboarding.letter.reissued" if reissue else "offboarding.letter.released", actor_id=actor.id, meta=meta,
                  entity_type="employee", entity_id=case.employee_id,
-                 details={"employee_id": case.employee.employee_code, "unticked": sum(1 for i in case.items if not i.done_at)})
+                 details={"employee_id": case.employee.employee_code, "kinds": kinds})
     db.commit()
     return out
 
 
-def email_letter_again(db: Session, case: ExitCase, rel: str, actor: User, meta: RequestMeta) -> OutgoingEmail:
-    """Sends the same letter again (it didn't arrive, or they asked for it)."""
+def email_letter_again(db: Session, case: ExitCase, rel: str, actor: User, meta: RequestMeta, kind: str | None = None) -> OutgoingEmail:
+    """Sends the released letter(s) again."""
     _require_hr(actor, case, rel)
-    doc = db.get(EmployeeDocument, case.letter_doc_id) if case.letter_doc_id else None
-    if case.letter_released_at is None or doc is None:
-        raise conflict("no_letter", "Release the letter first.")
     if not case.employee.personal_email:
         raise conflict("no_personal_email", "Add a personal email to their profile; the letter is sent there.")
-    try:
-        pdf = storage.read(doc.storage_key)
-    except storage.StorageUnavailable:
-        raise emp_service.storage_unavailable(saving=False) from None
-    out = _send_letter(db, case, pdf, doc.original_filename)
+    kinds = [kind] if kind in ("relieving", "experience") else ["relieving", "experience"]
+    doc_ids = []
+    for k in kinds:
+        did = case.relieving_letter_doc_id if k == "relieving" else case.experience_letter_doc_id
+        if did:
+            doc_ids.append((k, did))
+    if not doc_ids and kind is None and case.letter_doc_id:
+        doc_ids.append(("combined", case.letter_doc_id))
+    if not doc_ids:
+        raise conflict("no_letter", "Release the letter first.")
+    attachments: list[tuple[str, bytes]] = []
+    now = _now()
+    for k, did in doc_ids:
+        doc = db.get(EmployeeDocument, did)
+        if doc is None:
+            raise conflict("no_letter", "Release the letter first.")
+        try:
+            pdf = storage.read(doc.storage_key)
+        except storage.StorageUnavailable:
+            raise emp_service.storage_unavailable(saving=False) from None
+        attachments.append((doc.original_filename, pdf))
+        if k == "relieving":
+            case.relieving_letter_emailed_at = now
+        elif k == "experience":
+            case.experience_letter_emailed_at = now
+        else:
+            case.letter_emailed_at = now
+    out = _send_letters(db, case, attachments)
     audit.record(db, "offboarding.letter.emailed", actor_id=actor.id, meta=meta, entity_type="employee",
-                 entity_id=case.employee_id, details={"employee_id": case.employee.employee_code})
+                 entity_id=case.employee_id, details={"employee_id": case.employee.employee_code, "kinds": [k for k, _ in doc_ids]})
     db.commit()
     return out
 
@@ -920,9 +999,8 @@ def upload_item_file(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID,
         ctype = _EXT_TO_TYPE.get(ext, "")
     if ctype not in _ALLOWED_CHECKLIST_TYPES:
         raise bad_request("invalid_file_type", "Only PDF, JPG, or PNG files are allowed.")
-    key = f"exits/{case.id}/{item.id}/{uuid.uuid4()}{_ALLOWED_CHECKLIST_TYPES[ctype]}"
     try:
-        storage.save(key, data, content_type=ctype)
+        key = storage.save(data, f"exits/{case.id}", _ALLOWED_CHECKLIST_TYPES[ctype])
     except storage.StorageUnavailable:
         raise emp_service.storage_unavailable(saving=True) from None
     item.file_storage_key = key
@@ -965,9 +1043,9 @@ def list_exits(db: Session, *, status: str | None, q: str | None) -> list[ExitLi
 
 
 def _LETTER_DUE():  # noqa: N802
-    """Exits whose letter can go out but hasn't: last working day reached, no letter released."""
-    return (ExitCase.status.in_((ExitStatus.scheduled, ExitStatus.completed)), ExitCase.last_working_day <= org_today(),
-            ExitCase.letter_released_at.is_(None))
+    """Exits whose letter can go out but hasn't: last working day reached, no letter released, not absconding."""
+    return (ExitCase.status.in_((ExitStatus.scheduled, ExitStatus.completed)), ExitCase.exit_type != ExitType.absconding,
+            ExitCase.last_working_day <= org_today(), ExitCase.letter_released_at.is_(None))
 
 
 def summary(db: Session) -> ExitSummary:

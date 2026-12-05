@@ -222,27 +222,30 @@ def download_item_file(case_id: uuid.UUID, item_id: uuid.UUID, user: User = Depe
 # ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026)
 
 @router.get("/exits/{case_id}/letter-preview")
-def preview_letter(case_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def preview_letter(case_id: uuid.UUID, kind: str = Query(default="relieving", pattern="^(relieving|experience)$"),
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The letter as it would go out today, for HR to check first. Nothing is saved or sent."""
     case, rel = svc.get_visible(db, user, case_id)
     svc._require_hr(user, case, rel)
-    data, filename = svc.preview_letter(case)
+    data, filename = svc.preview_letter(case, db=db, kind=kind)
     return Response(content=data, media_type="application/pdf", headers={
         "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
 
 
 @router.post("/exits/{case_id}/release-letter", response_model=ExitOut)
 def release_letter(case_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                   kind: str | None = Query(default=None, pattern="^(relieving|experience)$"),
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """HR releases (or reissues) the letter: saved and emailed to the leaver's personal email."""
+    """HR releases (or reissues) the relieving and/or experience letters: saved and emailed to the leaver's personal email."""
     case, rel = svc.get_visible(db, user, case_id)
-    background.add_task(deliver, svc.release_letter(db, case, rel, user, RequestMeta.from_request(request)))
+    background.add_task(deliver, svc.release_letter(db, case, rel, user, RequestMeta.from_request(request), kind=kind))
     return _out(db, case, user)
 
 
 @router.post("/exits/{case_id}/email-letter", response_model=ExitOut)
 def email_letter(case_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                 kind: str | None = Query(default=None, pattern="^(relieving|experience)$"),
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
-    background.add_task(deliver, svc.email_letter_again(db, case, rel, user, RequestMeta.from_request(request)))
+    background.add_task(deliver, svc.email_letter_again(db, case, rel, user, RequestMeta.from_request(request), kind=kind))
     return _out(db, case, user)

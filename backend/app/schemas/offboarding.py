@@ -182,6 +182,8 @@ class ExitOut(BaseModel):
     items: list[ChecklistItemOut]
     viewer: ExitViewer
     letter: ExitLetterOut | None
+    relieving_letter: ExitLetterOut | None = None
+    experience_letter: ExitLetterOut | None = None
 
 
 class ExitListItem(BaseModel):

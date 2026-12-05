@@ -34,10 +34,13 @@ export const update = (id: string, body: Partial<{ exit_type: ExitType; last_wor
 export const cancel = (id: string, reason: string) => api<ExitCase>(`/exits/${id}/cancel`, { method: 'POST', body: { reason } })
 export const complete = (id: string) => api<ExitCase>(`/exits/${id}/complete`, { method: 'POST' })
 
-/* The relieving and experience letter (19 Nov 2026) */
-export const letterPreviewPath = (id: string) => `/exits/${id}/letter-preview`
-export const releaseLetter = (id: string) => api<ExitCase>(`/exits/${id}/release-letter`, { method: 'POST' })
-export const emailLetter = (id: string) => api<ExitCase>(`/exits/${id}/email-letter`, { method: 'POST' })
+/* The relieving and experience letters */
+export type LetterKind = 'relieving' | 'experience'
+export const letterPreviewPath = (id: string, kind: LetterKind = 'relieving') => `/exits/${id}/letter-preview?kind=${kind}`
+export const releaseLetter = (id: string, kind?: LetterKind) =>
+  api<ExitCase>(`/exits/${id}/release-letter${kind ? `?kind=${kind}` : ''}`, { method: 'POST' })
+export const emailLetter = (id: string, kind?: LetterKind) =>
+  api<ExitCase>(`/exits/${id}/email-letter${kind ? `?kind=${kind}` : ''}`, { method: 'POST' })
 
 export const getSettings = () => api<{ notice_period_days: number }>('/offboarding/settings')
 export const updateSettings = (notice_period_days: number) =>

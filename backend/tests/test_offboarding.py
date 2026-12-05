@@ -441,12 +441,23 @@ def test_absconding_flag_and_exit(client, monkeypatch):
     assert client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"]).status_code == 409
 
 
-def test_checklist_owners_files_and_mandatory_gate(client, monkeypatch, tmp_path):
-    """Task 5: 8 items with owners; manager ticks Manager items only; file-needed gate; letters refused while item open."""
+def _local_storage(monkeypatch, tmp_path):
     from app.core import storage
 
-    monkeypatch.setattr(storage, "save", lambda key, data, content_type=None: (tmp_path / key.replace("/", "_")).write_bytes(data))
-    monkeypatch.setattr(storage, "read", lambda key: (tmp_path / key.replace("/", "_")).read_bytes())
+    def _save(data, prefix, ext):
+        key = f"{prefix.replace('/', '_')}_{len(list(tmp_path.iterdir()))}{ext}"
+        (tmp_path / key).write_bytes(data)
+        return key
+
+    monkeypatch.setattr(storage, "save", _save)
+    monkeypatch.setattr(storage, "save_employee_document", lambda data, *, local_prefix, extension, **kw: _save(data, local_prefix, extension))
+    monkeypatch.setattr(storage, "read", lambda key: (tmp_path / key).read_bytes())
+    return storage
+
+
+def test_checklist_owners_files_and_mandatory_gate(client, monkeypatch, tmp_path):
+    """Task 5: 8 items with owners; manager ticks Manager items only; file-needed gate; letters refused while item open."""
+    _local_storage(monkeypatch, tmp_path)
 
     s = _setup(client)
     mgr_code, _, mgr_uid = make_user(["manager"], "Manoj Verma", "manoj@example.com")
@@ -491,3 +502,59 @@ def test_checklist_owners_files_and_mandatory_gate(client, monkeypatch, tmp_path
     # Release is refused while any checklist item is open
     rel = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
     assert rel.status_code == 409 and rel.json()["code"] == "cannot_release_letter"
+
+
+def test_split_relieving_and_experience_letters(client, monkeypatch, tmp_path):
+    """Task 6: Release creates two PDFs (Relieving & Experience) with Director's signature; preview, email again, reissue work for each."""
+    import io
+    from PIL import Image
+    from app.services import email as email_service
+
+    storage = _local_storage(monkeypatch, tmp_path)
+
+    s = _setup(client)
+    # Save Director's name, designation and signature in offer_letter settings
+    img_buf = io.BytesIO()
+    Image.new("RGB", (60, 20), color="black").save(img_buf, format="PNG")
+    sig_key = storage.save(img_buf.getvalue(), "offer_letter", ".png")
+    with SessionLocal() as db:
+        from app.services import settings as settings_svc
+        settings_svc.put(db, "offer_letter", {
+            "director_name": "Syed Adnan", "director_designation": "Managing Director",
+            "signature_key": sig_key, "signature_content_type": "image/png",
+        }, db.scalar(select(User).limit(1)), svc.RequestMeta(ip=None, user_agent=None))
+
+    today = org_today().isoformat()
+    case = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": today,
+    }).json()
+
+    # Complete all 8 checklist items
+    for item in case["items"]:
+        if item["file_required_label"]:
+            client.post(f"/api/v1/exits/{case['id']}/items/{item['id']}/file", headers=s["hr"],
+                        files={"file": ("doc.pdf", b"%PDF-1.4 ok", "application/pdf")})
+        assert client.patch(f"/api/v1/exits/{case['id']}/items/{item['id']}", headers=s["hr"], json={"done": True}).status_code == 200
+
+    # Preview works for each
+    for kind in ("relieving", "experience"):
+        pre = client.get(f"/api/v1/exits/{case['id']}/letter-preview", headers=s["hr"], params={"kind": kind})
+        assert pre.status_code == 200 and pre.content.startswith(b"%PDF")
+
+    # Release creates 2 PDFs and emails both
+    email_service.OUTBOX.clear()
+    rel = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
+    assert rel.status_code == 200, rel.text
+    data = rel.json()
+    assert data["relieving_letter"] is not None and data["experience_letter"] is not None
+    assert data["relieving_letter"]["doc_id"] != data["experience_letter"]["doc_id"]
+    atts = [p for p in email_service.OUTBOX[-1].iter_attachments() if p.get_content_type() == "application/pdf"]
+    assert len(atts) == 2
+
+    # Email again & reissue work for each
+    for kind in ("relieving", "experience"):
+        assert client.post(f"/api/v1/exits/{case['id']}/email-letter", headers=s["hr"], params={"kind": kind}).status_code == 200
+        re = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"], params={"kind": kind})
+        assert re.status_code == 200
+        key = "relieving_letter" if kind == "relieving" else "experience_letter"
+        assert re.json()[key]["doc_id"] != data[key]["doc_id"]

@@ -378,6 +378,8 @@ export type ExitCase = {
     letter_warnings: string[]
   }
   letter: ExitLetter | null
+  relieving_letter: ExitLetter | null
+  experience_letter: ExitLetter | null
 }
 
 export type ExitLetter = { doc_id: string | null; filename: string | null; released_at: string; released_by: string | null; emailed_at: string | null }

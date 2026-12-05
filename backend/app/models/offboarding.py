@@ -78,6 +78,15 @@ class ExitCase(UUIDPk, Timestamps, Base):
     letter_released_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL", name="fk_exit_cases_letter_by"))
     letter_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Split letters (5 Dec 2026): Relieving letter & Experience letter.
+    relieving_letter_doc_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL"))
+    relieving_letter_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    relieving_letter_released_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    relieving_letter_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    experience_letter_doc_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL"))
+    experience_letter_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    experience_letter_released_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    experience_letter_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821
     items: Mapped[list["ExitChecklistItem"]] = relationship(

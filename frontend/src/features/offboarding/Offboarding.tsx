@@ -939,88 +939,105 @@ function TemplateDialog({ value, onClose }: { value: ExitTemplateItem | 'new'; o
 
 /* ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026) */
 
-/** HR releases one combined letter by hand, from the last working day; it's emailed to the personal email and kept. */
+/** HR releases two separate letters (Relieving and Experience), from the last working day once all checklist items are done. */
 function LetterCard({ c }: { c: ExitCase }) {
   const e = c.employee
   const v = c.viewer
+  const R = c.relieving_letter
+  const X = c.experience_letter
   const L = c.letter
   const first = e.full_name.split(' ')[0]
   const cache = useExitCache()
   const toast = useToast()
   const [viewing, setViewing] = useState<ViewedFile | null>(null)
-  const [confirm, setConfirm] = useState<'release' | 'reissue' | null>(null)
-  const filename = `Relieving and experience letter - ${e.full_name}.pdf`
-  const preview = () => setViewing({ title: 'Relieving and experience letter (preview)', filename, path: offApi.letterPreviewPath(c.id) })
+  const [confirmKind, setConfirmKind] = useState<{ mode: 'release' | 'reissue'; kind?: offApi.LetterKind } | null>(null)
+  const preview = (kind: offApi.LetterKind) => {
+    const label = kind === 'relieving' ? 'Relieving letter' : 'Experience letter'
+    setViewing({ title: `${label} (preview)`, filename: `${label} - ${e.full_name}.pdf`, path: offApi.letterPreviewPath(c.id, kind) })
+  }
   const release = useMutation({
-    mutationFn: () => offApi.releaseLetter(c.id),
-    onSuccess: async (x) => { await cache(x); setConfirm(null); toast('good', `Letter emailed to ${e.personal_email}.`) },
+    mutationFn: (kind?: offApi.LetterKind) => offApi.releaseLetter(c.id, kind),
+    onSuccess: async (x) => { await cache(x); setConfirmKind(null); toast('good', `Emailed to ${e.personal_email}.`) },
     onError: (err) => toast('bad', errText(err)),
   })
   const again = useMutation({
-    mutationFn: () => offApi.emailLetter(c.id),
+    mutationFn: (kind?: offApi.LetterKind) => offApi.emailLetter(c.id, kind),
     onSuccess: async (x) => { await cache(x); toast('good', `Emailed again to ${e.personal_email}.`) },
     onError: (err) => toast('bad', errText(err)),
   })
+
+  const bothReleased = !!(R && X)
+  const legacyOnly = !!(L && !R && !X)
+
+  const renderRow = (title: string, kind: offApi.LetterKind, doc: typeof R) => (
+    <div key={kind} className="flex flex-col gap-3 rounded-xl border border-line p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-semibold">{title}</h3>
+          {doc ? <StatusPill tone="good">Released</StatusPill> : <StatusPill tone="neutral">Not released</StatusPill>}
+        </div>
+        {doc && (
+          <p className="mt-0.5 text-[13px] text-ink-2">
+            Released {formatDateTime(doc.released_at)}{doc.released_by && ` by ${doc.released_by}`}.
+            {doc.emailed_at && ` Last emailed ${timeAgo(doc.emailed_at)}.`}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={() => preview(kind)}><Eye aria-hidden className="size-3.5" /> Preview</Button>
+        {doc ? (
+          <>
+            {doc.doc_id && (
+              <Button size="sm" variant="secondary" onClick={() => setViewing({ title, filename: doc.filename ?? `${title} - ${e.full_name}.pdf`,
+                path: `/employees/${e.id}/documents/${doc.doc_id}/download` })}><Eye aria-hidden className="size-3.5" /> View</Button>
+            )}
+            <Button size="sm" variant="secondary" busy={again.isPending} onClick={() => again.mutate(kind)}><Mail aria-hidden className="size-3.5" /> Email again</Button>
+            <Button size="sm" variant="secondary" disabled={!v.can_release_letter} onClick={() => setConfirmKind({ mode: 'reissue', kind })}><RefreshCw aria-hidden className="size-3.5" /> Reissue</Button>
+          </>
+        ) : (
+          <Button size="sm" disabled={!v.can_release_letter} onClick={() => setConfirmKind({ mode: 'release', kind })}><Send aria-hidden className="size-3.5" /> Release</Button>
+        )}
+      </div>
+    </div>
+  )
 
   return (
     <Card className="p-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
         <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-ink"><FileBadge aria-hidden className="size-5" /></span>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[17px] font-bold">Relieving and experience letter</h2>
-            {L ? <StatusPill tone="good">Released</StatusPill> : <StatusPill tone="neutral">Not released</StatusPill>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[17px] font-bold">Relieving &amp; Experience letters</h2>
+              {bothReleased || legacyOnly ? <StatusPill tone="good">Released</StatusPill> : <StatusPill tone="neutral">Not released</StatusPill>}
+            </div>
+            {!bothReleased && !legacyOnly && (
+              <Button disabled={!v.can_release_letter} onClick={() => setConfirmKind({ mode: 'release' })}><Send aria-hidden className="size-4" /> Release both letters</Button>
+            )}
           </div>
-          {L ? (
-            <p className="mt-1 text-[14px] text-ink-2">
-              Released {formatDateTime(L.released_at)}{L.released_by && ` by ${L.released_by}`}.
-              {L.emailed_at && ` Last emailed ${timeAgo(L.emailed_at)} to ${e.personal_email}.`}
+          {!bothReleased && v.letter_blockers.length > 0 && <div className="mt-3"><Banner kind="info">{v.letter_blockers.join(' ')}</Banner></div>}
+          {legacyOnly && L ? (
+            <p className="mt-2 text-[14px] text-ink-2">
+              Combined letter released {formatDateTime(L.released_at)}{L.released_by && ` by ${L.released_by}`}.
             </p>
           ) : (
-            <p className="mt-1 text-[14px] text-ink-2">
-              One letter, emailed to {first}’s personal email ({e.personal_email}) as a PDF when you release it, and kept in their documents.
-              Nothing is sent until you do.
-            </p>
-          )}
-          {!L && v.letter_blockers.length > 0 && <div className="mt-3"><Banner kind="info">{v.letter_blockers.join(' ')}</Banner></div>}
-        </div>
-        <div className="flex flex-none flex-wrap gap-2">
-          {L ? (
-            <>
-              {L.doc_id && (
-                <Button variant="secondary" onClick={() => setViewing({ title: 'Relieving and experience letter', filename: L.filename ?? filename,
-                  path: `/employees/${e.id}/documents/${L.doc_id}/download` })}><Eye aria-hidden className="size-4" /> View</Button>
-              )}
-              <Button variant="secondary" busy={again.isPending} onClick={() => again.mutate()}><Mail aria-hidden className="size-4" /> Email again</Button>
-              <Button variant="secondary" disabled={!v.can_release_letter} onClick={() => setConfirm('reissue')}><RefreshCw aria-hidden className="size-4" /> Reissue</Button>
-            </>
-          ) : (
-            <>
-              <Button variant="secondary" onClick={preview}><Eye aria-hidden className="size-4" /> Preview</Button>
-              <Button disabled={!v.can_release_letter} onClick={() => setConfirm('release')}><Send aria-hidden className="size-4" /> Release letter</Button>
-            </>
+            <div className="mt-4 flex flex-col gap-3">
+              {renderRow('Relieving letter', 'relieving', R)}
+              {renderRow('Experience letter', 'experience', X)}
+            </div>
           )}
         </div>
       </div>
 
       <FileViewer file={viewing} onClose={() => setViewing(null)} />
-      <Dialog open={!!confirm} onClose={() => setConfirm(null)} width="max-w-lg"
-        title={confirm === 'reissue' ? 'Reissue the letter?' : `Release ${first}’s letter?`}
-        description={confirm === 'reissue'
-          ? `A new letter with today’s date and their current details is emailed to ${e.personal_email}. The earlier one stays in their documents.`
-          : `The relieving and experience letter is emailed to ${e.personal_email} as a PDF and kept in their documents.`}>
-        <div className="flex flex-col gap-4">
-          {v.letter_warnings.length > 0 && (
-            <Banner kind="attention" title={`${v.letter_warnings.length} checklist item${v.letter_warnings.length === 1 ? ' isn’t' : 's aren’t'} ticked`}>
-              <ul className="mt-1 list-disc pl-5">{v.letter_warnings.map((w) => <li key={w}>{w.replace(' isn’t ticked.', '')}</li>)}</ul>
-              <p className="mt-1">You can still release it. It’s your call.</p>
-            </Banner>
-          )}
-          <button type="button" className="self-start text-[14px] font-semibold text-brand hover:underline" onClick={preview}>Preview the letter first</button>
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button busy={release.isPending} onClick={() => release.mutate()}><Send aria-hidden className="size-4" /> {confirm === 'reissue' ? 'Reissue and email' : 'Release and email'}</Button>
-          </div>
+      <Dialog open={!!confirmKind} onClose={() => setConfirmKind(null)} width="max-w-lg"
+        title={confirmKind?.mode === 'reissue' ? 'Reissue letter?' : `Release ${first}’s letter(s)?`}
+        description={confirmKind?.mode === 'reissue'
+          ? `A new PDF with today’s date and current details is emailed to ${e.personal_email}.`
+          : `The PDF(s) will be emailed to ${e.personal_email} and saved in their documents.`}>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setConfirmKind(null)}>Cancel</Button>
+          <Button busy={release.isPending} onClick={() => release.mutate(confirmKind?.kind)}><Send aria-hidden className="size-4" /> {confirmKind?.mode === 'reissue' ? 'Reissue and email' : 'Release and email'}</Button>
         </div>
       </Dialog>
     </Card>
