@@ -807,7 +807,7 @@ def decide_buyout(db: Session, case: ExitCase, rel: str, approved: bool, actor: 
     db.commit()
 
 
-def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_on: date | None, actor: User, meta: RequestMeta) -> None:
+def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_on: date | None, actor: User, meta: RequestMeta) -> OutgoingEmail | None:
     _require_hr_or_manager(actor, case, rel)
     if case.status != ExitStatus.requested:
         raise conflict("not_requested", "Only a resignation waiting for review can be accepted.")
@@ -862,7 +862,31 @@ def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_o
                 entity=("exit_case", case.id),
                 actor_id=actor.id,
             )
+    to_addr = case.employee.work_email or case.employee.personal_email
+    buyout_line = (
+        "Notice buy-out: Approved."
+        if case.buyout_status == "approved"
+        else "Notice buy-out: Not approved (full notice period applies)."
+        if case.buyout_status == "rejected"
+        else "Notice buy-out: Not requested."
+    )
+    mail = (
+        queue_email(
+            db,
+            to=to_addr,
+            template="resignation_accepted",
+            context={
+                "full_name": case.employee.full_name,
+                "last_working_day": last_day.strftime("%-d %b %Y"),
+                "buyout_line": buyout_line,
+            },
+            related_user_id=case.employee.user.id if case.employee.user else None,
+        )
+        if to_addr
+        else None
+    )
     db.commit()
+    return mail
 
 
 _FIELD_LABELS = {"exit_type": "Exit type", "last_working_day": "Last working day", "notice_given_on": "Notice given on"}

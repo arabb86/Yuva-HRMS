@@ -558,3 +558,37 @@ def test_split_relieving_and_experience_letters(client, monkeypatch, tmp_path):
         assert re.status_code == 200
         key = "relieving_letter" if kind == "relieving" else "experience_letter"
         assert re.json()[key]["doc_id"] != data[key]["doc_id"]
+
+
+def test_resignation_acceptance_email(client):
+    """Task 7: One email after acceptance, sent to work email (or personal if there is none)."""
+    from app.services import email as email_service
+
+    s = _setup(client)
+    later = (org_today() + timedelta(days=60)).isoformat()
+
+    # Case A: employee has work_email -> sent to work_email
+    with SessionLocal() as db:
+        emp = db.get(Employee, s["emp_id"])
+        emp.work_email = "esha.work@yuva.test"
+        db.commit()
+    c1 = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": later}).json()["id"]
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/exits/{c1}/accept", headers=s["hr"], json={"last_working_day": later}).status_code == 200
+    assert len(email_service.OUTBOX) == 1
+    assert email_service.OUTBOX[0]["To"] == "esha.work@yuva.test"
+    assert "Resignation accepted" in email_service.OUTBOX[0]["Subject"]
+
+    # Case B: employee has no work_email -> sent to personal_email
+    emp2_code, _, emp2_uid = make_user(["employee"], "Priya Das", "priya.personal@example.com")
+    with SessionLocal() as db:
+        u2 = db.get(User, emp2_uid)
+        u2.employee.work_email = None
+        u2.employee.personal_email = "priya.personal@example.com"
+        db.commit()
+    emp2_headers = auth(login(client, emp2_code)["access_token"])
+    c2 = client.post("/api/v1/me/resignation", headers=emp2_headers, json={"requested_last_day": later}).json()["id"]
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/exits/{c2}/accept", headers=s["hr"], json={"last_working_day": later}).status_code == 200
+    assert len(email_service.OUTBOX) == 1
+    assert email_service.OUTBOX[0]["To"] == "priya.personal@example.com"

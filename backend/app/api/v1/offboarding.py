@@ -161,10 +161,12 @@ def decide_withdraw(case_id: uuid.UUID, body: WithdrawDecisionIn, request: Reque
 
 
 @router.post("/exits/{case_id}/accept", response_model=ExitOut)
-def accept_resignation(case_id: uuid.UUID, body: ExitAcceptIn, request: Request, user: User = Depends(current_user),
-                       db: Session = Depends(get_db)):
+def accept_resignation(case_id: uuid.UUID, body: ExitAcceptIn, request: Request, background: BackgroundTasks,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
-    svc.accept(db, case, rel, body.last_working_day, body.notice_given_on, user, RequestMeta.from_request(request))
+    mail = svc.accept(db, case, rel, body.last_working_day, body.notice_given_on, user, RequestMeta.from_request(request))
+    if mail:
+        background.add_task(deliver, mail)
     return _out(db, case, user)
 
 
