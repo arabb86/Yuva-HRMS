@@ -38,6 +38,7 @@ const ACTION_LABELS: Record<string, string> = {
   'user.deactivated': 'User deactivated',
   'user.activated': 'User reactivated',
   'user.invite.resent': 'Invite resent',
+  'user.invite_reminder.sent': 'Invite reminder sent',
   'user.unlocked': 'Account unlocked',
   'role.created': 'Role created',
   'role.updated': 'Role changed',

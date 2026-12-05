@@ -54,6 +54,7 @@ export const setRoles = (id: string, roles: string[]) => api<OnboardingView>(`/o
 export const activate = (id: string) => api<OnboardingView>(`/onboarding/${id}/activate`, { method: 'POST' })
 export const flag = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/flag`, { method: 'POST', body: { note: note || null } })
 export const resendInvite = (id: string) => api<OnboardingView>(`/onboarding/${id}/resend-invite`, { method: 'POST' })
+export const inviteReminder = (id: string) => api<OnboardingView>(`/onboarding/${id}/invite-reminder`, { method: 'POST' })
 export const changeJoiningDate = (id: string, date_of_joining: string, note?: string) =>
   api<OnboardingView>(`/onboarding/${id}/change-joining-date`, { method: 'POST', body: { date_of_joining, note: note || null } })
 export const cancelOnboarding = (id: string, note: string) =>

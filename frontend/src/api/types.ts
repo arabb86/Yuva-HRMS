@@ -168,7 +168,19 @@ export type EmployeeDetail = EmployeeListItem & {
   bank_ifsc: string | null
   bank_name: string | null
   emergency_contacts: EmergencyContact[] | null
+  invite?: InviteState | null // HR only (5 Dec 2026)
   viewer: Viewer
+}
+
+/** Where someone's sign-in invite stands. HR only. */
+export type InviteState = {
+  signed_in: boolean
+  is_active: boolean
+  last_invite_at: string | null
+  last_invite_status: 'queued' | 'sent' | 'failed' | null
+  expires_at: string | null
+  expired: boolean
+  can_remind: boolean
 }
 
 export type EmployeeDocument = {
@@ -231,6 +243,7 @@ export type OnboardingView = {
   flagged_at: string | null
   cancelled_at?: string | null
   cancel_reason?: string | null
+  invite?: InviteState | null
   reminder_sent_at: string | null
   reminder_due_on: string | null
   checklist: ChecklistItem[]
@@ -660,6 +673,7 @@ export type HrDashboard = {
     current: { month: string; status: 'not_started' | 'draft' | 'finalized'; people: number; blocking: number; warnings: number }
     trend: MonthPay[]
   } | null
+  failed_invites?: { id: string; employee_id: string; full_name: string }[] | null
 }
 
 /* ---------------- Team (Manager Role) ---------------- */

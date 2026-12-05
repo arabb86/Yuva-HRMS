@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, Ban, BellRing, CalendarClock, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, Mail, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
+  ArrowLeft, Ban, BellRing, CalendarClock, Check, CheckCircle2, ClipboardCheck, Eye, FileSignature, FileText, MoreHorizontal, Pencil, Plus, Power, PowerOff, RotateCcw, Search,
   ShieldCheck, Upload, UserPlus, X,
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -19,6 +19,7 @@ import { cx } from '@/lib/cx'
 import { formatDateTime, timeAgo } from '@/lib/format'
 import { GENDERS, ONBOARDING_STATUS, formatDate } from '@/lib/labels'
 import { OfferLetterEditor } from './OfferLetterEditor'
+import { InviteActions } from './InviteActions'
 import { DocumentRow } from './NewHirePage'
 import { RolePicker, useAssignableRoles } from './RolePicker'
 
@@ -231,11 +232,6 @@ function Review({ view }: { view: OnboardingView }) {
   const letterName = `Offer letter - ${e.full_name}.pdf`
   const [viewing, setViewing] = useState<ViewedFile | null>(null)
   const viewDoc = (docId: string, title: string, filename: string) => setViewing({ title, filename, path: onbApi.employeeFilePath(e.id, docId) })
-  const resend = useMutation({
-    mutationFn: () => onbApi.resendInvite(e.id),
-    onSuccess: async (v) => { await apply(v); toast('good', `A new invite is on its way to ${e.personal_email}.`) },
-    onError: fail,
-  })
   // Roles: HR's choice until onboarding is complete (23 Nov 2026).
   const roleChoices = useAssignableRoles(view.can_change_roles)
   const [changingRoles, setChangingRoles] = useState(false)
@@ -303,7 +299,9 @@ function Review({ view }: { view: OnboardingView }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {view.status === 'invited' && <Button variant="secondary" busy={resend.isPending} onClick={() => resend.mutate()}><Mail aria-hidden className="size-4" /> Send a new invite</Button>}
+            {view.invite && !view.invite.signed_in && view.status !== 'cancelled' && (
+              <InviteActions employeeId={e.id} name={e.full_name} email={e.personal_email} invite={view.invite} onDone={apply} />
+            )}
             {view.status === 'submitted' && <Button variant="secondary" onClick={() => setSendingBack(true)}><RotateCcw aria-hidden className="size-4" /> Send back</Button>}
             {view.status === 'submitted' && !view.new_hire && (
               <Button busy={activate.isPending} disabled={!view.can_activate} onClick={() => activate.mutate()}>
