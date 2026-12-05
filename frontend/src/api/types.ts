@@ -350,7 +350,7 @@ export type ExitCase = {
   employee: EmployeeListItem
   items: ExitChecklistItem[]
   viewer: {
-    relation: 'hr' | 'self'
+    relation: 'hr' | 'manager' | 'self'
     can_accept: boolean
     can_edit: boolean
     can_cancel: boolean

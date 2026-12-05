@@ -1,5 +1,6 @@
 import { api } from './client'
 import type {
+  ExitListItem,
   TeamApprovals,
   TeamCandidate,
   TeamMember,
@@ -14,3 +15,4 @@ export const addTeamMember = (employeeId: string) =>
 export const removeTeamMember = (employeeId: string) =>
   api<void>(`/team/members/${employeeId}`, { method: 'DELETE' })
 export const getTeamApprovals = () => api<TeamApprovals>('/team/approvals')
+export const listTeamExits = () => api<ExitListItem[]>('/team/exits')

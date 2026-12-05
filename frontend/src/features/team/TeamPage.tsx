@@ -28,7 +28,7 @@ import {
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { cx } from '@/lib/cx'
-import { formatDate } from '@/lib/labels'
+import { formatDate, EXIT_STATUS, EXIT_TYPES } from '@/lib/labels'
 
 function errText(e: unknown, fallback = 'That didn’t work.') {
   if (e instanceof ApiError) return e.message
@@ -44,6 +44,7 @@ export function TeamPage() {
 
   const summary = useQuery({ queryKey: ['team', 'summary'], queryFn: teamApi.getTeamSummary })
   const members = useQuery({ queryKey: ['team', 'members'], queryFn: teamApi.listTeamMembers })
+  const exits = useQuery({ queryKey: ['team', 'exits'], queryFn: teamApi.listTeamExits })
 
   const [addOpen, setAddOpen] = useState(false)
   const [removing, setRemoving] = useState<TeamMember | null>(null)
@@ -265,6 +266,54 @@ export function TeamPage() {
           </div>
         )}
       </Card>
+
+      {(exits.data?.length ?? 0) > 0 && (
+        <Card className="overflow-hidden">
+          <div className="border-b border-line px-5 py-4">
+            <h2 className="text-[16px] font-bold">Team exits &amp; resignations</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[14.5px]">
+              <thead className="border-b border-line bg-surface-2/60 text-[12.5px] font-semibold text-ink-3">
+                <tr>
+                  <th className="px-5 py-3">Employee</th>
+                  <th className="px-3 py-3">Type</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Last working day</th>
+                  <th className="px-5 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {exits.data!.map((ex) => {
+                  const st = EXIT_STATUS[ex.status]
+                  const day = ex.last_working_day ?? ex.requested_last_day
+                  return (
+                    <tr key={ex.id} className="hover:bg-surface-2/50 transition-colors">
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <Avatar name={ex.employee.full_name} seed={ex.employee.employee_id} />
+                          <div>
+                            <p className="font-semibold text-ink">{ex.employee.full_name}</p>
+                            <p className="tabular text-[12.5px] text-ink-3">{ex.employee.employee_id}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3.5 font-medium">{EXIT_TYPES[ex.exit_type]}</td>
+                      <td className="px-3 py-3.5"><StatusPill tone={st.tone}>{st.label}</StatusPill></td>
+                      <td className="px-3 py-3.5 text-ink-2">{day ? formatDate(day) : '—'}</td>
+                      <td className="px-5 py-3.5 text-right">
+                        <Link to={`/team/exits/${ex.id}`}>
+                          <Button variant="secondary" size="sm">View</Button>
+                        </Link>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {/* Remove Confirmation Dialog */}
       <Dialog

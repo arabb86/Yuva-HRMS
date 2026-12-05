@@ -298,8 +298,8 @@ function ExitDetail({ c }: { c: ExitCase }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <Link to="/hr/offboarding" className="-mb-2 inline-flex items-center gap-1.5 self-start text-[14px] font-semibold text-ink-2 hover:text-ink">
-        <ArrowLeft aria-hidden className="size-4" /> Offboarding
+      <Link to={v.relation === 'manager' ? '/team' : '/hr/offboarding'} className="-mb-2 inline-flex items-center gap-1.5 self-start text-[14px] font-semibold text-ink-2 hover:text-ink">
+        <ArrowLeft aria-hidden className="size-4" /> {v.relation === 'manager' ? 'My team' : 'Offboarding'}
       </Link>
 
       <Card className="p-6 sm:p-7">
@@ -317,9 +317,9 @@ function ExitDetail({ c }: { c: ExitCase }) {
             {c.status === 'scheduled' && <p className="mt-1.5 text-[13.5px] font-semibold text-brand-ink">{daysLeftLabel(c.days_left)}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link to={`/hr/employees/${e.id}`}><Button variant="secondary">Open profile</Button></Link>
+            {v.relation === 'hr' && <Link to={`/hr/employees/${e.id}`}><Button variant="secondary">Open profile</Button></Link>}
             {v.can_accept && <Button onClick={() => setDialog('accept')}><CheckCircle2 aria-hidden className="size-4" /> Accept resignation</Button>}
-            {c.status === 'scheduled' && (
+            {v.relation === 'hr' && c.status === 'scheduled' && (
               <Button disabled={!v.can_complete} onClick={() => setDialog('complete')}
                 title={v.can_complete ? undefined : 'You can complete an exit from the last working day onwards.'}>
                 <DoorOpen aria-hidden className="size-4" /> Complete exit
@@ -333,7 +333,7 @@ function ExitDetail({ c }: { c: ExitCase }) {
         </div>
         {c.status === 'requested' && (
           <div className="mt-5"><Banner kind="attention" title="Resignation waiting for you">
-            {e.full_name.split(' ')[0]} asked to leave on {formatDate(c.requested_last_day)}. Accept it with the agreed last working day, or decline it.
+            {e.full_name.split(' ')[0]} asked to leave on {formatDate(c.requested_last_day)}. {v.relation === 'manager' ? 'Accept it with the agreed last working day.' : 'Accept it with the agreed last working day, or decline it.'}
           </Banner></div>
         )}
         {c.status === 'completed' && (
@@ -356,7 +356,9 @@ function ExitDetail({ c }: { c: ExitCase }) {
             <Fact label="Notice given on">{c.notice_given_on && formatDate(c.notice_given_on)}</Fact>
             <Fact label="Joined">{e.date_of_joining && formatDate(e.date_of_joining)}</Fact>
             <Fact label="Started by">{c.initiated_by && <>{c.initiated_by}, {timeAgo(c.created_at)}</>}</Fact>
-            <div className="sm:col-span-2"><Fact label={c.exit_type === 'resignation' && c.initiated_by === e.full_name ? 'Their reason' : 'Internal note'}>{c.reason}</Fact></div>
+            {v.relation !== 'manager' && (
+              <div className="sm:col-span-2"><Fact label={c.exit_type === 'resignation' && c.initiated_by === e.full_name ? 'Their reason' : 'Internal note'}>{c.reason}</Fact></div>
+            )}
             <Fact label="Final settlement">{c.settlement_status === 'pending_payroll' ? 'Handled by payroll (coming in a later phase)' : c.settlement_status}</Fact>
           </dl>
           {day && c.status !== 'completed' && c.status !== 'cancelled' && (

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.deps import require
 from app.models import User
+from app.schemas.offboarding import ExitListItem
 from app.schemas.team import (
     AddTeamMemberIn,
     TeamApprovalsOut,
@@ -13,6 +14,7 @@ from app.schemas.team import (
     TeamMemberOut,
     TeamSummaryOut,
 )
+from app.services import offboarding as off_svc
 from app.services import team as svc
 from app.services.audit import RequestMeta
 
@@ -57,3 +59,9 @@ def remove_member(employee_id: uuid.UUID, request: Request, user: User = Depends
 def get_team_approvals(user: User = Depends(team_approve_dep), db: Session = Depends(get_db)):
     """All pending leave, timesheets, and attendance requests from direct reports."""
     return svc.get_team_approvals(db, user)
+
+
+@router.get("/exits", response_model=list[ExitListItem])
+def list_team_exits(user: User = Depends(team_read_dep), db: Session = Depends(get_db)):
+    """Exits and resignations of direct reports (no personal data or reason text)."""
+    return off_svc.list_team_exits(db, user)

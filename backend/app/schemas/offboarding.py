@@ -100,7 +100,7 @@ class ExitLetterOut(BaseModel):
 
 
 class ExitViewer(BaseModel):
-    relation: Literal["hr", "self"]
+    relation: Literal["hr", "manager", "self"]
     can_accept: bool
     can_edit: bool
     can_cancel: bool

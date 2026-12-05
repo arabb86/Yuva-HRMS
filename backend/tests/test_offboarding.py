@@ -233,3 +233,53 @@ def test_relieving_and_experience_letter(client):
     # After the exit completes (sign-in off), HR can still email it.
     client.post(f"/api/v1/exits/{case['id']}/complete", headers=s["hr"])
     assert client.post(f"/api/v1/exits/{case['id']}/email-letter", headers=s["hr"]).status_code == 200
+
+
+def test_manager_and_hr_handle_resignation(client):
+    """Task 1: Manager & HR both notified; first accept wins; only HR declines (manager gets 403); manager sees no reason."""
+    s = _setup(client)
+    mgr_code, _, mgr_uid = make_user(["manager"], "Manoj Verma", "manoj@example.com")
+    other_code, _, _ = make_user(["manager"], "Other Manager", "other_mgr@example.com")
+    mgr_headers = auth(login(client, mgr_code)["access_token"])
+    other_headers = auth(login(client, other_code)["access_token"])
+    with SessionLocal() as db:
+        mgr_emp_id = str(db.get(User, mgr_uid).employee_id)
+    # Assign mgr as Esha's reporting manager
+    r = client.patch(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"], json={"reporting_manager_id": mgr_emp_id})
+    assert r.status_code == 200, r.text
+
+    later = (org_today() + timedelta(days=10)).isoformat()
+    res = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": later, "reason": "Private reason"})
+    assert res.status_code == 201, res.text
+    case_id = res.json()["id"]
+
+    # Manager and HR are both notified.
+    mgr_notifs = client.get("/api/v1/notifications", headers=mgr_headers).json()
+    hr_notifs = client.get("/api/v1/notifications", headers=s["hr"]).json()
+    assert any(n["kind"] == "resignation_submitted" for n in mgr_notifs)
+    assert any(n["kind"] == "resignation_submitted" for n in hr_notifs)
+
+    # Another manager cannot see this exit.
+    assert client.get(f"/api/v1/exits/{case_id}", headers=other_headers).status_code == 404
+    assert client.get("/api/v1/team/exits", headers=other_headers).json() == []
+
+    # Direct manager sees dates & status, NOT reason text or personal email, and has no Decline (can_cancel=False).
+    mgr_view = client.get(f"/api/v1/exits/{case_id}", headers=mgr_headers).json()
+    assert mgr_view["reason"] is None
+    assert mgr_view["employee"]["personal_email"] is None
+    assert mgr_view["viewer"]["relation"] == "manager"
+    assert mgr_view["viewer"]["can_accept"] is True
+    assert mgr_view["viewer"]["can_cancel"] is False
+    assert [x["id"] for x in client.get("/api/v1/team/exits", headers=mgr_headers).json()] == [case_id]
+
+    # Manager gets 403 on Decline.
+    assert client.post(f"/api/v1/exits/{case_id}/cancel", headers=mgr_headers, json={"reason": "Nope"}).status_code == 403
+
+    # Manager accepts -> exit is scheduled, HR's Accept is gone.
+    acc = client.post(f"/api/v1/exits/{case_id}/accept", headers=mgr_headers, json={"last_working_day": later})
+    assert acc.status_code == 200, acc.text
+    assert acc.json()["status"] == "scheduled"
+    hr_view = client.get(f"/api/v1/exits/{case_id}", headers=s["hr"]).json()
+    assert hr_view["status"] == "scheduled"
+    assert hr_view["viewer"]["can_accept"] is False
+    assert client.post(f"/api/v1/exits/{case_id}/accept", headers=s["hr"], json={"last_working_day": later}).status_code == 409

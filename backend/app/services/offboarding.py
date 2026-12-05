@@ -109,6 +109,8 @@ def relation(viewer: User, case: ExitCase) -> str | None:
         return "self"
     if "offboarding.manage" in perms:
         return "hr"
+    if viewer.employee_id and case.employee.reporting_manager_id == viewer.employee_id:
+        return "manager"
     return None
 
 
@@ -124,6 +126,13 @@ def _require_hr(viewer: User, case: ExitCase, rel: str) -> None:
     if rel == "self":
         raise forbidden("self_change_not_allowed", "Another HR admin has to process your own exit.")
     if rel != "hr":
+        raise forbidden()
+
+
+def _require_hr_or_manager(viewer: User, case: ExitCase, rel: str) -> None:
+    if rel == "self":
+        raise forbidden("self_change_not_allowed", "Another HR admin has to process your own exit.")
+    if rel not in ("hr", "manager"):
         raise forbidden()
 
 
@@ -181,7 +190,7 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         ],
         viewer=ExitViewer(
             relation=rel,
-            can_accept=hr and case.status == ExitStatus.requested,
+            can_accept=(hr or rel == "manager") and case.status == ExitStatus.requested,
             can_edit=hr and case.status == ExitStatus.scheduled,
             can_cancel=hr and case.status in OPEN,
             can_complete=hr and case.status == ExitStatus.scheduled and case.last_working_day is not None
@@ -282,13 +291,25 @@ def email_letter_again(db: Session, case: ExitCase, rel: str, actor: User, meta:
     return out
 
 
-def _list_item(case: ExitCase) -> ExitListItem:
+def _list_item(case: ExitCase, *, personal: bool = True) -> ExitListItem:
     return ExitListItem(
         id=case.id, status=case.status.value, exit_type=case.exit_type, requested_last_day=case.requested_last_day,
         last_working_day=case.last_working_day, days_left=_days_left(case),
         progress_done=sum(1 for i in case.items if i.done_at), progress_total=len(case.items), created_at=case.created_at,
-        employee=emp_service.to_list_item(case.employee, personal=True), letter_released=case.letter_released_at is not None,
+        employee=emp_service.to_list_item(case.employee, personal=personal), letter_released=case.letter_released_at is not None,
     )
+
+
+def list_team_exits(db: Session, manager_user: User) -> list[ExitListItem]:
+    if not manager_user.employee_id:
+        return []
+    stmt = (
+        select(ExitCase)
+        .join(Employee, Employee.id == ExitCase.employee_id)
+        .where(Employee.reporting_manager_id == manager_user.employee_id)
+        .order_by(ExitCase.created_at.desc())
+    )
+    return [_list_item(c, personal=False) for c in db.scalars(stmt).unique().all()]
 
 
 # ---------------------------------------------------------------- creating exits
@@ -355,9 +376,10 @@ def resign(db: Session, actor: User, requested_last_day: date, reason: str | Non
     audit.record(db, "offboarding.resignation.submitted", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "requested_last_day": requested_last_day.isoformat()})
     hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=emp.id)
+    hr_ids = [u.id for u in hr_users]
     notif.notify_many(
         db,
-        [u.id for u in hr_users],
+        hr_ids,
         "resignation_submitted",
         "offboarding",
         f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(requested_last_day)})",
@@ -365,6 +387,20 @@ def resign(db: Session, actor: User, requested_last_day: date, reason: str | Non
         entity=("exit_case", case.id),
         actor_id=actor.id,
     )
+    if emp.reporting_manager_id and emp.reporting_manager_id != emp.id:
+        mgr_emp = db.get(Employee, emp.reporting_manager_id)
+        mgr_uid = notif.active_user_id(mgr_emp) if mgr_emp else None
+        if mgr_uid and mgr_uid not in hr_ids:
+            notif.notify(
+                db,
+                mgr_uid,
+                "resignation_submitted",
+                "offboarding",
+                f"{emp.full_name} submitted a resignation (requested last day {notif.short_date(requested_last_day)})",
+                link=f"/team/exits/{case.id}",
+                entity=("exit_case", case.id),
+                actor_id=actor.id,
+            )
     _commit_new(db)
     return case
 
@@ -383,7 +419,7 @@ def withdraw(db: Session, case: ExitCase, actor: User, meta: RequestMeta) -> Non
 
 
 def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_on: date | None, actor: User, meta: RequestMeta) -> None:
-    _require_hr(actor, case, rel)
+    _require_hr_or_manager(actor, case, rel)
     if case.status != ExitStatus.requested:
         raise conflict("not_requested", "Only a resignation waiting for review can be accepted.")
     _check_last_day(case.employee, last_day, "last_working_day")
@@ -396,17 +432,45 @@ def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_o
     _copy_checklist(db, case)
     case.employee.date_of_exit = last_day
     audit.record(db, "offboarding.resignation.accepted", actor_id=actor.id, meta=meta, entity_type="employee",
-                 entity_id=case.employee_id, details={"employee_id": case.employee.employee_code, "last_working_day": last_day.isoformat()})
+                 entity_id=case.employee_id, details={"employee_id": case.employee.employee_code, "last_working_day": last_day.isoformat(),
+                                                        "by": rel})
+    who = "Your manager" if rel == "manager" else "HR"
     notif.notify(
         db,
         notif.active_user_id(case.employee),
         "resignation_accepted",
         "offboarding",
-        f"HR accepted your resignation; last working day {notif.short_date(last_day)}",
+        f"{who} accepted your resignation; last working day {notif.short_date(last_day)}",
         link="/me/profile",
         entity=("exit_case", case.id),
         actor_id=actor.id,
     )
+    if rel == "manager":
+        hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=case.employee_id)
+        notif.notify_many(
+            db,
+            [u.id for u in hr_users if u.id != actor.id],
+            "resignation_accepted",
+            "offboarding",
+            f"{case.employee.full_name}’s resignation was accepted by their manager (last day {notif.short_date(last_day)})",
+            link=f"/hr/offboarding/{case.id}",
+            entity=("exit_case", case.id),
+            actor_id=actor.id,
+        )
+    elif case.employee.reporting_manager_id:
+        mgr_emp = db.get(Employee, case.employee.reporting_manager_id)
+        mgr_uid = notif.active_user_id(mgr_emp) if mgr_emp else None
+        if mgr_uid and mgr_uid != actor.id:
+            notif.notify(
+                db,
+                mgr_uid,
+                "resignation_accepted",
+                "offboarding",
+                f"HR accepted {case.employee.full_name}’s resignation (last day {notif.short_date(last_day)})",
+                link=f"/team/exits/{case.id}",
+                entity=("exit_case", case.id),
+                actor_id=actor.id,
+            )
     db.commit()
 
 
