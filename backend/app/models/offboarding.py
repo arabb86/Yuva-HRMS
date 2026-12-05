@@ -33,6 +33,8 @@ class ExitChecklistTemplate(UUIDPk, Timestamps, Base):
 
     title: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(String(300))
+    owner_role: Mapped[str] = mapped_column(String(20), nullable=False, default="hr")  # manager | hr | hr_finance
+    file_required_label: Mapped[str | None] = mapped_column(String(100))
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
@@ -89,6 +91,11 @@ class ExitChecklistItem(UUIDPk, Base):
     exit_case_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("exit_cases.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(String(300))
+    owner_role: Mapped[str] = mapped_column(String(20), nullable=False, default="hr")  # manager | hr | hr_finance
+    file_required_label: Mapped[str | None] = mapped_column(String(100))
+    file_storage_key: Mapped[str | None] = mapped_column(String(300))
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    file_content_type: Mapped[str | None] = mapped_column(String(100))
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     done_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))

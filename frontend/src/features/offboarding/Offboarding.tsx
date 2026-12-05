@@ -9,7 +9,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import * as empApi from '@/api/employees'
 import * as offApi from '@/api/offboarding'
 import { ApiError } from '@/api/client'
-import type { EmployeeDetail, ExitCase, ExitChecklistItem, ExitListItem, ExitTemplateItem, ExitType } from '@/api/types'
+import type { EmployeeDetail, ExitCase, ExitChecklistItem, ExitListItem, ExitTemplateItem, ExitType, OwnerRole } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { FileViewer, type ViewedFile } from '@/components/FileViewer'
@@ -512,10 +512,17 @@ function CancelDialog({ c, onClose }: { c: ExitCase; onClose: () => void }) {
 
 /* ---------------------------------------------------------------- the checklist */
 
+const OWNER_LABELS: Record<OwnerRole, string> = {
+  manager: 'Manager',
+  hr: 'HR',
+  hr_finance: 'HR (Finance confirms)',
+}
+
 export function Checklist({ c }: { c: ExitCase }) {
   const qc = useQueryClient()
   const cache = useExitCache()
   const toast = useToast()
+  const [viewed, setViewed] = useState<ViewedFile | null>(null)
   const m = useMutation({
     mutationFn: ({ item, done }: { item: ExitChecklistItem; done: boolean }) => offApi.tick(c.id, item.id, done),
     onMutate: ({ item, done }) => {
@@ -526,29 +533,54 @@ export function Checklist({ c }: { c: ExitCase }) {
     onSuccess: (x) => cache(x),
     onError: async (e) => { toast('bad', errText(e)); await qc.invalidateQueries({ queryKey: ['exit'] }) },
   })
+  const up = useMutation({
+    mutationFn: ({ item, file }: { item: ExitChecklistItem; file: File }) => offApi.uploadItemFile(c.id, item.id, file),
+    onSuccess: async (x) => { await cache(x); toast('good', 'File uploaded.') },
+    onError: (e) => toast('bad', errText(e, 'Upload failed.')),
+  })
   const items = c.items
   return (
-    <ul className="flex flex-col gap-2">
-      {items.map((i) => (
-        <li key={i.id}>
-          <label className={cx('flex items-start gap-3 rounded-xl border border-line px-4 py-3', i.can_tick ? 'cursor-pointer hover:bg-surface-2' : 'cursor-default',
-            i.done && 'bg-surface-2/70')}>
-            {i.can_tick ? (
-              <input type="checkbox" className="mt-0.5 size-[18px] shrink-0 accent-[var(--brand)]" checked={i.done}
-                onChange={(e) => m.mutate({ item: i, done: e.target.checked })} aria-describedby={`exit-item-${i.id}`} />
-            ) : i.done ? <CircleCheck aria-hidden className="mt-0.5 size-[18px] shrink-0 text-good" /> : <CircleDashed aria-hidden className="mt-0.5 size-[18px] shrink-0 text-ink-3" />}
-            <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-center gap-2">
-                <span className={cx('font-semibold', i.done && 'text-ink-2 line-through decoration-ink-3/60')}>{i.title}</span>
-              </span>
-              <span id={`exit-item-${i.id}`} className="block text-[13px] text-ink-3">
-                {i.done && i.done_by ? `Done by ${i.done_by}${i.done_at ? `, ${timeAgo(i.done_at)}` : ''}${i.note ? `: ${i.note}` : ''}` : i.description}
-              </span>
-            </span>
-          </label>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="flex flex-col gap-2">
+        {items.map((i) => (
+          <li key={i.id}>
+            <div className={cx('flex items-start gap-3 rounded-xl border border-line px-4 py-3',
+              i.done && 'bg-surface-2/70')}>
+              {i.can_tick ? (
+                <input type="checkbox" className="mt-0.5 size-[18px] shrink-0 cursor-pointer accent-[var(--brand)]" checked={i.done}
+                  onChange={(e) => m.mutate({ item: i, done: e.target.checked })} aria-describedby={`exit-item-${i.id}`} />
+              ) : i.done ? <CircleCheck aria-hidden className="mt-0.5 size-[18px] shrink-0 text-good" /> : <CircleDashed aria-hidden className="mt-0.5 size-[18px] shrink-0 text-ink-3" />}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={cx('font-semibold', i.done && 'text-ink-2 line-through decoration-ink-3/60')}>{i.title}</span>
+                  <Tag>{OWNER_LABELS[i.owner_role] ?? i.owner_role}</Tag>
+                  {i.file_required_label && !i.has_file && <Tag tone="attention">File needed: {i.file_required_label}</Tag>}
+                </div>
+                <span id={`exit-item-${i.id}`} className="block text-[13px] text-ink-3">
+                  {i.done && i.done_by ? `Done by ${i.done_by}${i.done_at ? `, ${timeAgo(i.done_at)}` : ''}${i.note ? `: ${i.note}` : ''}` : i.description}
+                </span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  {i.has_file && (
+                    <button type="button" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-brand hover:underline"
+                      onClick={() => setViewed({ title: i.file_name ?? i.title, path: offApi.itemFilePath(c.id, i.id) })}>
+                      <Eye aria-hidden className="size-3.5" /> {i.file_name ?? 'View file'}
+                    </button>
+                  )}
+                  {i.can_upload_file && (
+                    <label className="inline-flex cursor-pointer items-center gap-1 text-[12.5px] font-semibold text-ink-2 hover:text-ink">
+                      <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only"
+                        onChange={(e) => { const f = e.target.files?.[0]; if (f) up.mutate({ item: i, file: f }); e.target.value = '' }} />
+                      {i.has_file ? 'Replace file' : 'Upload file (PDF/JPG/PNG)'}
+                    </label>
+                  )}
+                </div>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <FileViewer file={viewed} onClose={() => setViewed(null)} />
+    </>
   )
 }
 
@@ -840,7 +872,12 @@ function TemplateSettings() {
           {(q.data ?? []).map((t) => (
             <li key={t.id} className={cx('flex items-center gap-3 px-6 py-3.5', !t.is_active && 'opacity-60')}>
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 font-semibold">{t.title}{!t.is_active && <Tag>Off</Tag>}</p>
+                <p className="flex flex-wrap items-center gap-2 font-semibold">
+                  {t.title}
+                  <Tag>{OWNER_LABELS[t.owner_role] ?? t.owner_role}</Tag>
+                  {t.file_required_label && <Tag tone="attention">File: {t.file_required_label}</Tag>}
+                  {!t.is_active && <Tag>Off</Tag>}
+                </p>
                 {t.description && <p className="truncate text-[13px] text-ink-3">{t.description}</p>}
               </div>
               <Menu label={`Options for ${t.title}`}
@@ -866,10 +903,12 @@ function TemplateDialog({ value, onClose }: { value: ExitTemplateItem | 'new'; o
   const isNew = value === 'new'
   const [title, setTitle] = useState(isNew ? '' : value.title)
   const [description, setDescription] = useState(isNew ? '' : value.description ?? '')
+  const [ownerRole, setOwnerRole] = useState<OwnerRole>(isNew ? 'hr' : value.owner_role)
+  const [fileLabel, setFileLabel] = useState(isNew ? '' : value.file_required_label ?? '')
   const [error, setError] = useState<string | null>(null)
   const save = useMutation({
     mutationFn: () => {
-      const body = { title: title.trim(), description: description.trim() || null }
+      const body = { title: title.trim(), description: description.trim() || null, owner_role: ownerRole, file_required_label: fileLabel.trim() || null }
       return isNew ? offApi.addTemplate(body) : offApi.updateTemplate(value.id, body)
     },
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['exit-checklist'] }); onClose() },
@@ -880,6 +919,15 @@ function TemplateDialog({ value, onClose }: { value: ExitTemplateItem | 'new'; o
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (title.trim().length >= 2) save.mutate(); else setError('Enter a task name.') }}>
         <TextField label="Task" value={title} onChange={(e) => { setTitle(e.target.value); setError(null) }} error={error ?? undefined} autoFocus placeholder="e.g. Return parking pass" />
         <TextField label="Details (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="tpl-owner" className="text-[13.5px] font-semibold">Owner</label>
+          <select id="tpl-owner" value={ownerRole} onChange={(e) => setOwnerRole(e.target.value as OwnerRole)} className={selectCls}>
+            <option value="manager">Manager</option>
+            <option value="hr">HR</option>
+            <option value="hr_finance">HR, after the Finance head confirms</option>
+          </select>
+        </div>
+        <TextField label="File needed (optional)" value={fileLabel} onChange={(e) => setFileLabel(e.target.value)} placeholder="e.g. Handover note" />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" busy={save.isPending}>{isNew ? 'Add' : 'Save'}</Button>

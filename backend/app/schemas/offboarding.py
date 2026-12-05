@@ -81,25 +81,34 @@ class TickIn(BaseModel):
     clean = field_validator("note")(classmethod(_note))
 
 
+OwnerRole = Literal["manager", "hr", "hr_finance"]
+
+
 class TemplateItemIn(BaseModel):
     title: str = Field(min_length=2, max_length=150)
     description: str | None = Field(default=None, max_length=300)
+    owner_role: OwnerRole = "hr"
+    file_required_label: str | None = Field(default=None, max_length=100)
 
-    clean = field_validator("title", "description")(classmethod(_note))
+    clean = field_validator("title", "description", "file_required_label")(classmethod(_note))
 
 
 class TemplateItemPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=150)
     description: str | None = Field(default=None, max_length=300)
+    owner_role: OwnerRole | None = None
+    file_required_label: str | None = Field(default=None, max_length=100)
     is_active: bool | None = None
 
-    clean = field_validator("title", "description")(classmethod(_note))
+    clean = field_validator("title", "description", "file_required_label")(classmethod(_note))
 
 
 class TemplateItemOut(BaseModel):
     id: uuid.UUID
     title: str
     description: str | None
+    owner_role: str
+    file_required_label: str | None
     is_active: bool
 
 
@@ -107,6 +116,11 @@ class ChecklistItemOut(BaseModel):
     id: uuid.UUID
     title: str
     description: str | None
+    owner_role: str
+    file_required_label: str | None
+    file_name: str | None
+    has_file: bool
+    can_upload_file: bool
     done: bool
     done_at: datetime | None
     done_by: str | None

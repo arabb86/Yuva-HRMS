@@ -318,10 +318,17 @@ export type OnboardingSummary = { invited: number; in_progress: number; submitte
 export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'absconding' | 'other'
 export type ExitStatus = 'requested' | 'scheduled' | 'completed' | 'cancelled'
 
+export type OwnerRole = 'manager' | 'hr' | 'hr_finance'
+
 export type ExitChecklistItem = {
   id: string
   title: string
   description: string | null
+  owner_role: OwnerRole
+  file_required_label: string | null
+  file_name: string | null
+  has_file: boolean
+  can_upload_file: boolean
   done: boolean
   done_at: string | null
   done_by: string | null
@@ -390,7 +397,7 @@ export type AbscondingFlag = {
 
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number; letters_to_release: number }
 
-export type ExitTemplateItem = { id: string; title: string; description: string | null; is_active: boolean }
+export type ExitTemplateItem = { id: string; title: string; description: string | null; owner_role: OwnerRole; file_required_label: string | null; is_active: boolean }
 
 /* ---------------- Attendance ---------------- */
 

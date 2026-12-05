@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { ExitCase, ExitListItem, ExitStatus, ExitSummary, ExitTemplateItem, ExitType } from './types'
+import type { ExitCase, ExitListItem, ExitStatus, ExitSummary, ExitTemplateItem, ExitType, OwnerRole } from './types'
 
 /* The employee */
 export const getMine = () => api<ExitCase | null>('/me/exit')
@@ -14,6 +14,12 @@ export const forEmployee = (employeeId: string) => api<ExitCase | null>(`/employ
 export const get = (id: string) => api<ExitCase>(`/exits/${id}`)
 export const tick = (id: string, itemId: string, done: boolean, note?: string | null) =>
   api<ExitCase>(`/exits/${id}/items/${itemId}`, { method: 'PATCH', body: { done, ...(note !== undefined ? { note } : {}) } })
+export const uploadItemFile = (id: string, itemId: string, file: File) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  return api<ExitCase>(`/exits/${id}/items/${itemId}/file`, { method: 'POST', body: fd })
+}
+export const itemFilePath = (id: string, itemId: string) => `/exits/${id}/items/${itemId}/file`
 
 /* HR */
 export type ExitFilter = '' | ExitStatus | 'letters'
@@ -43,7 +49,7 @@ export const decideWithdraw = (id: string, approved: boolean, reason?: string) =
 
 /* Checklist template */
 export const listTemplate = () => api<ExitTemplateItem[]>('/exit-checklist')
-export const addTemplate = (body: { title: string; description: string | null }) =>
+export const addTemplate = (body: { title: string; description: string | null; owner_role?: OwnerRole; file_required_label?: string | null }) =>
   api<ExitTemplateItem>('/exit-checklist', { method: 'POST', body })
 export const updateTemplate = (id: string, body: Partial<Omit<ExitTemplateItem, 'id'>>) =>
   api<ExitTemplateItem>(`/exit-checklist/${id}`, { method: 'PATCH', body })

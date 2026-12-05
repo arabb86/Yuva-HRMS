@@ -1,7 +1,7 @@
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -197,6 +197,26 @@ def tick_item(case_id: uuid.UUID, item_id: uuid.UUID, body: TickIn, request: Req
     case, rel = svc.get_visible(db, user, case_id)
     svc.tick(db, case, rel, item_id, body.done, body.note, user, RequestMeta.from_request(request))
     return _out(db, case, user)
+
+
+@router.post("/exits/{case_id}/items/{item_id}/file", response_model=ExitOut)
+async def upload_item_file(case_id: uuid.UUID, item_id: uuid.UUID, request: Request,
+                           file: UploadFile = File(...), user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    data = await file.read()
+    svc.upload_item_file(db, case, rel, item_id, file.filename or "attachment", file.content_type, data,
+                         user, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
+@router.get("/exits/{case_id}/items/{item_id}/file")
+def download_item_file(case_id: uuid.UUID, item_id: uuid.UUID, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    case, _ = svc.get_visible(db, user, case_id)
+    data, filename, ctype = svc.download_item_file(case, item_id)
+    return Response(content=data, media_type=ctype, headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026)

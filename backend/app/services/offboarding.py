@@ -85,7 +85,10 @@ def _can_decide_buyout(case: ExitCase, rel: str) -> bool:
 # ---------------------------------------------------------------- checklist template
 
 def _tpl_out(t: ExitChecklistTemplate) -> TemplateItemOut:
-    return TemplateItemOut(id=t.id, title=t.title, description=t.description, is_active=t.is_active)
+    return TemplateItemOut(
+        id=t.id, title=t.title, description=t.description,
+        owner_role=t.owner_role, file_required_label=t.file_required_label, is_active=t.is_active,
+    )
 
 
 def list_template(db: Session) -> list[TemplateItemOut]:
@@ -94,7 +97,10 @@ def list_template(db: Session) -> list[TemplateItemOut]:
 
 def create_template_item(db: Session, data: TemplateItemIn, actor: User, meta: RequestMeta) -> TemplateItemOut:
     position = (db.scalar(select(func.max(ExitChecklistTemplate.position))) or 0) + 1
-    t = ExitChecklistTemplate(title=data.title, description=data.description, position=position)
+    t = ExitChecklistTemplate(
+        title=data.title, description=data.description,
+        owner_role=data.owner_role, file_required_label=data.file_required_label, position=position,
+    )
     db.add(t)
     db.flush()
     audit.record(db, "offboarding.template.created", actor_id=actor.id, meta=meta, entity_type="exit_template", entity_id=t.id,
@@ -161,7 +167,11 @@ def _require_hr_or_manager(viewer: User, case: ExitCase, rel: str) -> None:
 def _can_tick(viewer: User, case: ExitCase, rel: str, item: ExitChecklistItem) -> bool:
     if case.status not in (ExitStatus.scheduled, ExitStatus.completed):
         return False
-    return rel == "hr"
+    if rel == "hr":
+        return True
+    if rel == "manager":
+        return item.owner_role == "manager"
+    return False
 
 
 # ---------------------------------------------------------------- serialising
@@ -332,9 +342,14 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         progress_total=len(case.items),
         employee=emp_service.to_list_item(case.employee, personal=rel in ("hr", "self")),
         items=[
-            ChecklistItemOut(id=i.id, title=i.title, description=i.description, done=i.done_at is not None,
-                             done_at=i.done_at, done_by=names.get(i.done_by_id), note=i.note,
-                             can_tick=_can_tick(viewer, case, rel, i))
+            ChecklistItemOut(
+                id=i.id, title=i.title, description=i.description,
+                owner_role=i.owner_role, file_required_label=i.file_required_label,
+                file_name=i.file_name, has_file=bool(i.file_storage_key),
+                can_upload_file=_can_tick(viewer, case, rel, i),
+                done=i.done_at is not None, done_at=i.done_at, done_by=names.get(i.done_by_id),
+                note=i.note, can_tick=_can_tick(viewer, case, rel, i),
+            )
             for i in case.items
         ],
         viewer=ExitViewer(
@@ -350,7 +365,7 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
             can_decide_withdraw=hr and case.status == ExitStatus.scheduled and case.withdraw_request_status == "requested",
             can_release_letter=hr and not blockers,
             letter_blockers=blockers,
-            letter_warnings=[f"{i.title} isn’t ticked." for i in case.items if not i.done_at] if hr else [],
+            letter_warnings=[],
         ),
         letter=_letter_out(db, case, names) if hr else None,
     )
@@ -372,6 +387,8 @@ def letter_blockers(case: ExitCase, actor: User) -> list[str]:
         out.append(f"You can release it from the last working day, {case.last_working_day:%-d %b %Y}.")
     if not case.employee.personal_email:
         out.append("Add a personal email to their profile; the letter is sent there.")
+    if any(not i.done_at for i in case.items):
+        out.append("Every exit checklist item must be ticked before releasing letters.")
     return out
 
 
@@ -484,7 +501,10 @@ def _check_last_day(emp: Employee, last_day: date, field: str) -> None:
 def _copy_checklist(db: Session, case: ExitCase) -> None:
     for i, t in enumerate(db.scalars(select(ExitChecklistTemplate).where(ExitChecklistTemplate.is_active.is_(True))
                                      .order_by(ExitChecklistTemplate.position)).all()):
-        case.items.append(ExitChecklistItem(title=t.title, description=t.description, position=i))
+        case.items.append(ExitChecklistItem(
+            title=t.title, description=t.description,
+            owner_role=t.owner_role, file_required_label=t.file_required_label, position=i,
+        ))
 
 
 def _commit_new(db: Session) -> None:
@@ -863,6 +883,8 @@ def tick(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID, done: bool, 
         raise not_found("Checklist item not found.")
     if not _can_tick(actor, case, rel, item):
         raise forbidden("cannot_tick", "You can’t update this item.")
+    if done and item.file_required_label and not item.file_storage_key:
+        raise conflict("file_required", f"Upload {item.file_required_label} before ticking this item.")
     item.done_at = _now() if done else None
     item.done_by_id = actor.id if done else None
     if note is not None or not done:
@@ -871,6 +893,56 @@ def tick(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID, done: bool, 
                  entity_type="employee", entity_id=case.employee_id,
                  details={"employee_id": case.employee.employee_code, "title": item.title})
     db.commit()
+
+
+_ALLOWED_CHECKLIST_TYPES = {
+    "application/pdf": ".pdf",
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+}
+_EXT_TO_TYPE = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+_MAX_CHECKLIST_BYTES = 10 * 1024 * 1024
+
+
+def upload_item_file(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID,
+                     filename: str, content_type: str | None, data: bytes,
+                     actor: User, meta: RequestMeta) -> None:
+    item = next((i for i in case.items if i.id == item_id), None)
+    if item is None:
+        raise not_found("Checklist item not found.")
+    if not _can_tick(actor, case, rel, item):
+        raise forbidden("cannot_upload", "You can’t upload a file for this item.")
+    if not data or len(data) > _MAX_CHECKLIST_BYTES:
+        raise bad_request("invalid_file", "File must be non-empty and under 10 MB.")
+    ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    if ctype not in _ALLOWED_CHECKLIST_TYPES:
+        ctype = _EXT_TO_TYPE.get(ext, "")
+    if ctype not in _ALLOWED_CHECKLIST_TYPES:
+        raise bad_request("invalid_file_type", "Only PDF, JPG, or PNG files are allowed.")
+    key = f"exits/{case.id}/{item.id}/{uuid.uuid4()}{_ALLOWED_CHECKLIST_TYPES[ctype]}"
+    try:
+        storage.save(key, data, content_type=ctype)
+    except storage.StorageUnavailable:
+        raise emp_service.storage_unavailable(saving=True) from None
+    item.file_storage_key = key
+    item.file_name = filename[:255]
+    item.file_content_type = ctype
+    audit.record(db, "offboarding.checklist.file_uploaded", actor_id=actor.id, meta=meta,
+                 entity_type="employee", entity_id=case.employee_id,
+                 details={"employee_id": case.employee.employee_code, "title": item.title, "filename": item.file_name})
+    db.commit()
+
+
+def download_item_file(case: ExitCase, item_id: uuid.UUID) -> tuple[bytes, str, str]:
+    item = next((i for i in case.items if i.id == item_id), None)
+    if item is None or not item.file_storage_key:
+        raise not_found("Checklist file not found.")
+    try:
+        data = storage.read(item.file_storage_key)
+    except storage.StorageUnavailable:
+        raise emp_service.storage_unavailable(saving=False) from None
+    return data, item.file_name or "attachment", item.file_content_type or "application/octet-stream"
 
 
 # ---------------------------------------------------------------- lists

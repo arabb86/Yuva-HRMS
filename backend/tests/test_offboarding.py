@@ -439,3 +439,55 @@ def test_absconding_flag_and_exit(client, monkeypatch):
     case = ex.json()
     assert case["viewer"]["can_release_letter"] is False
     assert client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"]).status_code == 409
+
+
+def test_checklist_owners_files_and_mandatory_gate(client, monkeypatch, tmp_path):
+    """Task 5: 8 items with owners; manager ticks Manager items only; file-needed gate; letters refused while item open."""
+    from app.core import storage
+
+    monkeypatch.setattr(storage, "save", lambda key, data, content_type=None: (tmp_path / key.replace("/", "_")).write_bytes(data))
+    monkeypatch.setattr(storage, "read", lambda key: (tmp_path / key.replace("/", "_")).read_bytes())
+
+    s = _setup(client)
+    mgr_code, _, mgr_uid = make_user(["manager"], "Manoj Verma", "manoj@example.com")
+    mgr_headers = auth(login(client, mgr_code)["access_token"])
+    with SessionLocal() as db:
+        mgr_emp_id = str(db.get(User, mgr_uid).employee_id)
+    client.patch(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"], json={"reporting_manager_id": mgr_emp_id})
+
+    today = org_today().isoformat()
+    case = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": today,
+    }).json()
+    items = case["items"]
+    assert len(items) == 8
+
+    handover = next(i for i in items if i["title"].startswith("Work handover"))
+    laptop = next(i for i in items if i["title"].startswith("Return laptop"))
+    interview = next(i for i in items if i["title"] == "Exit interview")
+
+    # Manager can't tick HR's Return laptop item (403)
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=mgr_headers, json={"done": True}).status_code == 403
+
+    # Handover requires a file before ticking
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{handover['id']}", headers=mgr_headers, json={"done": True}).status_code == 409
+    up = client.post(
+        f"/api/v1/exits/{case['id']}/items/{handover['id']}/file",
+        headers=mgr_headers,
+        files={"file": ("handover.pdf", b"%PDF-1.4 ok", "application/pdf")},
+    )
+    assert up.status_code == 200
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{handover['id']}", headers=mgr_headers, json={"done": True}).status_code == 200
+
+    # Exit interview can't be ticked without a file
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{interview['id']}", headers=s["hr"], json={"done": True}).status_code == 409
+    client.post(
+        f"/api/v1/exits/{case['id']}/items/{interview['id']}/file",
+        headers=s["hr"],
+        files={"file": ("interview.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+    )
+    assert client.patch(f"/api/v1/exits/{case['id']}/items/{interview['id']}", headers=s["hr"], json={"done": True}).status_code == 200
+
+    # Release is refused while any checklist item is open
+    rel = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
+    assert rel.status_code == 409 and rel.json()["code"] == "cannot_release_letter"
