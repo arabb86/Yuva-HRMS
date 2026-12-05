@@ -790,14 +790,20 @@ def decide_buyout(db: Session, case: ExitCase, rel: str, approved: bool, actor: 
         meta=meta,
         entity_type="employee",
         entity_id=case.employee_id,
-        details={"employee_id": case.employee.employee_code, "requested_last_day": case.requested_last_day.isoformat() if case.requested_last_day else None},
+        details={
+            "employee_id": case.employee.employee_code,
+            "requested_last_day": case.requested_last_day.isoformat() if case.requested_last_day else None,
+        },
     )
     msg = (
         f"Your notice buy-out was approved (requested last day {notif.short_date(case.requested_last_day)})"
         if approved
         else f"Your notice buy-out was rejected; last working day updated to {notif.short_date(case.requested_last_day)}"
     )
-    notif.notify(db, notif.active_user_id(case.employee), "buyout_decided", "offboarding", msg, link="/me/profile", entity=("exit_case", case.id), actor_id=actor.id)
+    notif.notify(
+        db, notif.active_user_id(case.employee), "buyout_decided", "offboarding",
+        msg, link="/me/profile", entity=("exit_case", case.id), actor_id=actor.id,
+    )
     if rel == "manager":
         hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=case.employee_id)
         notif.notify_many(
@@ -813,7 +819,10 @@ def decide_buyout(db: Session, case: ExitCase, rel: str, approved: bool, actor: 
     db.commit()
 
 
-def accept(db: Session, case: ExitCase, rel: str, last_day: date, notice_given_on: date | None, actor: User, meta: RequestMeta) -> OutgoingEmail | None:
+def accept(
+    db: Session, case: ExitCase, rel: str, last_day: date, notice_given_on: date | None,
+    actor: User, meta: RequestMeta,
+) -> OutgoingEmail | None:
     _require_hr_or_manager(actor, case, rel)
     if case.status != ExitStatus.requested:
         raise conflict("not_requested", "Only a resignation waiting for review can be accepted.")

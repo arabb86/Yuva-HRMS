@@ -37,7 +37,7 @@ def _setup(client):
 
 def test_resignation_accept_checklist_and_automatic_cut_off(client):
     s = _setup(client)
-    asked = (org_today() + timedelta(days=30)).isoformat()
+    asked = (org_today() + timedelta(days=60)).isoformat()
 
     r = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": asked, "reason": "Moving cities"})
     assert r.status_code == 201, r.text
@@ -53,23 +53,23 @@ def test_resignation_accept_checklist_and_automatic_cut_off(client):
     assert client.get("/api/v1/exits", headers=s["mgr"]).status_code == 403
     assert client.post(f"/api/v1/exits/{case['id']}/accept", headers=s["mgr"], json={"last_working_day": asked}).status_code == 404
 
-    # HR accepts with an agreed day: the checklist is copied and the date shows on the profile.
+    # HR accepts with an agreed day: the 8-item checklist is copied and the date shows on the profile.
     agreed = (org_today() + timedelta(days=20)).isoformat()
     r = client.post(f"/api/v1/exits/{case['id']}/accept", headers=s["hr"], json={"last_working_day": agreed})
     assert r.status_code == 200, r.text
     case = r.json()
-    assert case["status"] == "scheduled" and case["last_working_day"] == agreed and case["progress_total"] == 6
+    assert case["status"] == "scheduled" and case["last_working_day"] == agreed and case["progress_total"] == 8
     assert case["days_left"] == 20 and not case["viewer"]["can_complete"]
     assert client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()["date_of_exit"] == agreed
     assert client.post("/api/v1/me/resignation/withdraw", headers=s["emp"]).status_code == 409
 
     # HR ticks every item; nobody else can.
-    handover = next(i for i in case["items"] if i["title"] == "Knowledge handover")
-    laptop = next(i for i in case["items"] if i["title"] == "Return laptop and equipment")
-    assert all(i["can_tick"] for i in case["items"]) and "owner" not in handover
-    r = client.patch(f"/api/v1/exits/{case['id']}/items/{handover['id']}", headers=s["hr"], json={"done": True, "note": "Docs shared"})
+    signoff = next(i for i in case["items"] if i["title"] == "Manager sign-off")
+    laptop = next(i for i in case["items"] if i["title"].startswith("Return laptop"))
+    assert all(i["can_tick"] for i in case["items"])
+    r = client.patch(f"/api/v1/exits/{case['id']}/items/{signoff['id']}", headers=s["hr"], json={"done": True, "note": "Docs shared"})
     assert r.status_code == 200 and r.json()["progress_done"] == 1
-    assert next(i for i in r.json()["items"] if i["id"] == handover["id"])["done_by"] == "Hema Rao"
+    assert next(i for i in r.json()["items"] if i["id"] == signoff["id"])["done_by"] == "Hema Rao"
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["mgr"], json={"done": True}).status_code == 404
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["hr"], json={"done": True}).status_code == 200
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{laptop['id']}", headers=s["emp"], json={"done": False}).status_code == 403
@@ -154,20 +154,20 @@ def test_withdraw_and_no_self_processing(client):
 def test_checklist_template(client):
     s = _setup(client)
     items = client.get("/api/v1/exit-checklist", headers=s["hr"]).json()
-    assert len(items) == 6
+    assert len(items) == 8
     assert client.get("/api/v1/exit-checklist", headers=s["mgr"]).status_code == 403
     r = client.post("/api/v1/exit-checklist", headers=s["hr"], json={"title": "Return parking pass"})
     assert r.status_code == 201
     client.patch(f"/api/v1/exit-checklist/{items[4]['id']}", headers=s["hr"], json={"is_active": False})
     start = {"employee_id": s["emp_id"], "exit_type": "other", "last_working_day": (org_today() + timedelta(days=3)).isoformat()}
     titles = [i["title"] for i in client.post("/api/v1/exits", headers=s["hr"], json=start).json()["items"]]
-    assert "Return parking pass" in titles and items[4]["title"] not in titles and len(titles) == 6
+    assert "Return parking pass" in titles and items[4]["title"] not in titles and len(titles) == 8
 
 
 def test_leaver_is_switched_off_at_once_without_the_hourly_job(client):
     """If the job is late (server asleep), a leaver past their last day is still locked out on their next request."""
     s = _setup(client)
-    start = {"employee_id": s["emp_id"], "exit_type": "resignation", "last_working_day": (org_today() - timedelta(days=2)).isoformat()}
+    start = {"employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": (org_today() - timedelta(days=2)).isoformat()}
     assert client.post("/api/v1/exits", headers=s["hr"], json=start).status_code == 201
     # No job has run. The leaver's next request ends the session and finishes the exit.
     r = client.get("/api/v1/me", headers=s["emp"])
@@ -180,26 +180,32 @@ def test_leaver_is_switched_off_at_once_without_the_hourly_job(client):
     assert r.status_code == 401
 
 
-def test_relieving_and_experience_letter(client):
-    """HR releases the combined letter by hand from the last working day; it's emailed and kept (19 Nov 2026)."""
+def test_relieving_and_experience_letter(client, monkeypatch, tmp_path):
+    """HR releases two separate letters (Relieving and Experience) from the last working day once checklist is done."""
     from app.services import email as email_service
 
+    _local_storage(monkeypatch, tmp_path)
     s = _setup(client)
     later = (org_today() + timedelta(days=3)).isoformat()
     case = client.post("/api/v1/exits", headers=s["hr"], json={
-        "employee_id": s["emp_id"], "exit_type": "resignation", "last_working_day": later}).json()
+        "employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": later}).json()
     v = case["viewer"]
     assert v["can_release_letter"] is False and "from the last working day" in v["letter_blockers"][0]
-    assert case["letter"] is None
+    assert case["relieving_letter"] is None and case["experience_letter"] is None
     assert client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"]).json()["code"] == "cannot_release_letter"
     # The leaver never sees the letter controls.
     assert client.get("/api/v1/me/exit", headers=s["emp"]).json()["viewer"]["letter_blockers"] == []
 
     today = org_today().isoformat()
     case = client.patch(f"/api/v1/exits/{case['id']}", headers=s["hr"], json={"last_working_day": today}).json()
+    # Checklist must be completed first
+    for item in case["items"]:
+        if item["file_required_label"]:
+            client.post(f"/api/v1/exits/{case['id']}/items/{item['id']}/file", headers=s["hr"],
+                        files={"file": ("doc.pdf", b"%PDF-1.4 ok", "application/pdf")})
+        client.patch(f"/api/v1/exits/{case['id']}/items/{item['id']}", headers=s["hr"], json={"done": True})
+    case = client.get(f"/api/v1/exits/{case['id']}", headers=s["hr"]).json()
     assert case["viewer"]["can_release_letter"] is True
-    # Unticked checklist items are warnings, not blockers.
-    assert len(case["viewer"]["letter_warnings"]) == case["progress_total"] > 0
     assert client.get("/api/v1/exits/summary", headers=s["hr"]).json()["letters_to_release"] == 1
     assert [c["id"] for c in client.get("/api/v1/exits", headers=s["hr"], params={"status": "letters"}).json()] == [case["id"]]
 
@@ -210,22 +216,22 @@ def test_relieving_and_experience_letter(client):
     email_service.OUTBOX.clear()
     r = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
     assert r.status_code == 200, r.text
-    letter = r.json()["letter"]
+    letter = r.json()["relieving_letter"]
     assert letter["released_by"] == "Hema Rao" and letter["emailed_at"] and letter["doc_id"]
     mail = email_service.OUTBOX[-1]
     assert mail["To"] == "esha@example.com" and mail["Subject"].startswith("Your relieving and experience letter")
     att = [p for p in mail.iter_attachments() if p.get_content_type() == "application/pdf"]
-    assert att and att[0].get_filename() == "Relieving and experience letter - Esha Nair.pdf"
+    assert len(att) == 2
     assert client.get("/api/v1/exits/summary", headers=s["hr"]).json()["letters_to_release"] == 0
     docs = client.get(f"/api/v1/employees/{s['emp_id']}/documents", headers=s["hr"]).json()
-    assert [d["category"] for d in docs] == ["exit_letter"]
+    assert [d["category"] for d in docs] == ["exit_letter", "exit_letter"]
 
-    # Email again sends the same file; reissue makes a new one and keeps the old.
+    # Email again sends the same files; reissue makes new ones and keeps the old.
     r = client.post(f"/api/v1/exits/{case['id']}/email-letter", headers=s["hr"])
     assert r.status_code == 200 and len(email_service.OUTBOX) == 2
     r = client.post(f"/api/v1/exits/{case['id']}/release-letter", headers=s["hr"])
-    assert r.json()["letter"]["doc_id"] != letter["doc_id"]
-    assert len(client.get(f"/api/v1/employees/{s['emp_id']}/documents", headers=s["hr"]).json()) == 2
+    assert r.json()["relieving_letter"]["doc_id"] != letter["doc_id"]
+    assert len(client.get(f"/api/v1/employees/{s['emp_id']}/documents", headers=s["hr"]).json()) == 4
     with SessionLocal() as db:
         acts = {a.action for a in db.scalars(select(AuditLog).where(AuditLog.action.like("offboarding.letter.%")))}
     assert acts == {"offboarding.letter.released", "offboarding.letter.emailed", "offboarding.letter.reissued"}
@@ -367,6 +373,7 @@ def test_post_acceptance_withdraw_request(client):
 def test_absconding_flag_and_exit(client, monkeypatch):
     """Task 4: 7 absent working days raise flag, 6 don't; approved leave resets count; absconding exit gets no letters."""
     from datetime import datetime, timezone
+
     from app.models import AttendanceDay, LeaveRequest, LeaveStatus, LeaveType
     from app.services import attendance as att_svc
     from app.services import offboarding as off_svc
@@ -507,7 +514,9 @@ def test_checklist_owners_files_and_mandatory_gate(client, monkeypatch, tmp_path
 def test_split_relieving_and_experience_letters(client, monkeypatch, tmp_path):
     """Task 6: Release creates two PDFs (Relieving & Experience) with Director's signature; preview, email again, reissue work for each."""
     import io
+
     from PIL import Image
+
     from app.services import email as email_service
 
     storage = _local_storage(monkeypatch, tmp_path)
