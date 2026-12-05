@@ -41,6 +41,19 @@ class BuyoutDecisionIn(BaseModel):
     approved: bool
 
 
+class WithdrawRequestIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("reason")(classmethod(_note))
+
+
+class WithdrawDecisionIn(BaseModel):
+    approved: bool
+    reason: str | None = Field(default=None, max_length=500)
+
+    clean = field_validator("reason")(classmethod(_note))
+
+
 class ExitAcceptIn(BaseModel):
     last_working_day: date
     notice_given_on: date | None = None
@@ -119,6 +132,8 @@ class ExitViewer(BaseModel):
     can_cancel: bool
     can_complete: bool
     can_withdraw: bool
+    can_request_withdraw: bool
+    can_decide_withdraw: bool
     # The letter (HR only). Blockers stop it; warnings (unticked checklist items) are HR's call.
     can_release_letter: bool
     letter_blockers: list[str]
@@ -140,6 +155,10 @@ class ExitOut(BaseModel):
     cancel_reason: str | None
     buyout_status: str
     buyout_decided_at: datetime | None
+    withdraw_request_status: str
+    withdraw_request_reason: str | None
+    withdraw_requested_at: datetime | None
+    withdraw_decline_reason: str | None
     settlement_status: str
     created_at: datetime
     days_left: int | None

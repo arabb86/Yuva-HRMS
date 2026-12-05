@@ -330,3 +330,35 @@ def test_notice_period_and_buyout(client, monkeypatch):
     assert app.status_code == 200 and app.json()["buyout_status"] == "approved"
     acc = client.post(f"/api/v1/exits/{case2}/accept", headers=s["hr"], json={"last_working_day": "2027-02-01"})
     assert acc.status_code == 200 and acc.json()["status"] == "scheduled"
+
+
+def test_post_acceptance_withdraw_request(client):
+    """Task 3: Accepted exit can't be cancelled by employee; employee requests withdrawal; HR accepts -> exit date cleared."""
+    s = _setup(client)
+    later = (org_today() + timedelta(days=60)).isoformat()
+    case_id = client.post("/api/v1/me/resignation", headers=s["emp"], json={"requested_last_day": later}).json()["id"]
+    client.post(f"/api/v1/exits/{case_id}/accept", headers=s["hr"], json={"last_working_day": later})
+
+    # Accepted exit can't be cancelled directly by employee
+    assert client.post("/api/v1/me/resignation/withdraw", headers=s["emp"]).status_code == 409
+    my_exit = client.get("/api/v1/me/exit", headers=s["emp"]).json()
+    assert my_exit["viewer"]["can_withdraw"] is False
+    assert my_exit["viewer"]["can_request_withdraw"] is True
+
+    # Employee requests withdrawal (reason required)
+    req = client.post("/api/v1/me/resignation/request-withdraw", headers=s["emp"], json={"reason": "Decided to stay"})
+    assert req.status_code == 200 and req.json()["withdraw_request_status"] == "requested"
+
+    # HR declines with a reason -> employee notified, exit stays scheduled
+    dec_no = client.post(f"/api/v1/exits/{case_id}/withdraw-decision", headers=s["hr"], json={"approved": False, "reason": "Role already backfilled"})
+    assert dec_no.status_code == 200 and dec_no.json()["status"] == "scheduled"
+    assert dec_no.json()["withdraw_request_status"] == "declined"
+
+    # Employee requests again and HR accepts -> exit cancelled, employee has no exit date
+    client.post("/api/v1/me/resignation/request-withdraw", headers=s["emp"], json={"reason": "Personal circumstances changed"})
+    dec_yes = client.post(f"/api/v1/exits/{case_id}/withdraw-decision", headers=s["hr"], json={"approved": True})
+    assert dec_yes.status_code == 200
+    assert dec_yes.json()["status"] == "cancelled"
+    assert dec_yes.json()["employee"]["date_of_exit"] is None
+    emp_detail = client.get(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"]).json()
+    assert emp_detail["date_of_exit"] is None and emp_detail["employment_status"] == "active"

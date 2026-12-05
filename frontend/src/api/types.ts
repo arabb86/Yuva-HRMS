@@ -344,6 +344,10 @@ export type ExitCase = {
   cancel_reason: string | null
   buyout_status: 'none' | 'requested' | 'approved' | 'rejected'
   buyout_decided_at: string | null
+  withdraw_request_status: 'none' | 'requested' | 'approved' | 'declined'
+  withdraw_request_reason: string | null
+  withdraw_requested_at: string | null
+  withdraw_decline_reason: string | null
   settlement_status: string
   created_at: string
   days_left: number | null
@@ -359,6 +363,8 @@ export type ExitCase = {
     can_cancel: boolean
     can_complete: boolean
     can_withdraw: boolean
+    can_request_withdraw: boolean
+    can_decide_withdraw: boolean
     /** The relieving and experience letter (HR only, 19 Nov 2026). Warnings are unticked checklist items. */
     can_release_letter: boolean
     letter_blockers: string[]

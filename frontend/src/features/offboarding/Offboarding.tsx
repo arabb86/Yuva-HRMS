@@ -356,6 +356,7 @@ function ExitDetail({ c }: { c: ExitCase }) {
         {c.status === 'cancelled' && (
           <div className="mt-5"><Banner kind="info" title="Cancelled">{c.cancel_reason}{c.cancelled_at && ` (${formatDateTime(c.cancelled_at)})`}</Banner></div>
         )}
+        {v.can_decide_withdraw && <WithdrawDecisionBanner c={c} />}
       </Card>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
@@ -608,6 +609,46 @@ export function ExitPanel({ emp }: { emp: EmployeeDetail }) {
   return null
 }
 
+function WithdrawDecisionBanner({ c }: { c: ExitCase }) {
+  const cache = useExitCache()
+  const toast = useToast()
+  const [declining, setDeclining] = useState(false)
+  const [reason, setReason] = useState('')
+  const m = useMutation({
+    mutationFn: ({ approved, why }: { approved: boolean; why?: string }) => offApi.decideWithdraw(c.id, approved, why),
+    onSuccess: async (updated, vars) => {
+      await cache(updated)
+      setDeclining(false)
+      setReason('')
+      toast('good', vars.approved ? 'Withdrawal accepted; exit cancelled.' : 'Withdrawal request declined.')
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  return (
+    <div className="mt-5">
+      <Banner kind="attention" title="Withdrawal requested">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p>{c.employee.full_name} asked to withdraw their accepted exit: “{c.withdraw_request_reason}”</p>
+          <div className="flex shrink-0 gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setDeclining(true)}>Decline</Button>
+            <Button size="sm" busy={m.isPending} onClick={() => m.mutate({ approved: true })}>Accept withdrawal</Button>
+          </div>
+        </div>
+      </Banner>
+      <Dialog open={declining} onClose={() => setDeclining(false)} title="Decline withdrawal request"
+        description="Tell the employee why their withdrawal request is declined.">
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length >= 3) m.mutate({ approved: false, why: reason.trim() }) }}>
+          <TextField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus required />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setDeclining(false)}>Cancel</Button>
+            <Button type="submit" variant="danger" busy={m.isPending} disabled={reason.trim().length < 3}>Decline</Button>
+          </div>
+        </form>
+      </Dialog>
+    </div>
+  )
+}
+
 function BuyoutButtons({ caseId }: { caseId: string }) {
   const cache = useExitCache()
   const toast = useToast()
@@ -672,12 +713,25 @@ function MyExitCard({ c }: { c: ExitCase }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [confirming, setConfirming] = useState(false)
+  const [reqOpen, setReqOpen] = useState(false)
+  const [reqReason, setReqReason] = useState('')
   const w = useMutation({
     mutationFn: offApi.withdraw,
     onSuccess: async () => {
       qc.setQueryData(['exit', 'employee', c.employee.id], null)
       setConfirming(false)
       toast('good', 'Your resignation has been withdrawn.')
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  const rw = useMutation({
+    mutationFn: () => offApi.requestWithdraw(reqReason.trim()),
+    onSuccess: async (updated) => {
+      qc.setQueryData(['exit', 'employee', c.employee.id], updated)
+      await qc.invalidateQueries({ queryKey: ['my-exit'] })
+      setReqOpen(false)
+      setReqReason('')
+      toast('good', 'Your withdrawal request has been sent to HR.')
     },
     onError: (e) => toast('bad', errText(e)),
   })
@@ -699,7 +753,14 @@ function MyExitCard({ c }: { c: ExitCase }) {
           )}
         </div>
         {c.viewer.can_withdraw && <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}><Undo2 aria-hidden className="size-4" /> Withdraw</Button>}
+        {c.viewer.can_request_withdraw && <Button variant="secondary" size="sm" onClick={() => setReqOpen(true)}><Undo2 aria-hidden className="size-4" /> Request to withdraw</Button>}
       </div>
+      {c.withdraw_request_status === 'requested' && (
+        <div className="mt-4"><Banner kind="attention" title="Withdrawal requested">Waiting for HR to decide on your request: “{c.withdraw_request_reason}”</Banner></div>
+      )}
+      {c.withdraw_request_status === 'declined' && (
+        <div className="mt-4"><Banner kind="bad" title="Withdrawal request declined">{c.withdraw_decline_reason}</Banner></div>
+      )}
       {c.status === 'scheduled' && c.items.length > 0 && (
         <div className="mt-5">
           <h3 className="mb-2 text-[13.5px] font-bold">Before you leave</h3>
@@ -711,6 +772,16 @@ function MyExitCard({ c }: { c: ExitCase }) {
           <Button variant="secondary" onClick={() => setConfirming(false)}>Keep it</Button>
           <Button busy={w.isPending} onClick={() => w.mutate()}>Withdraw</Button>
         </div>
+      </Dialog>
+      <Dialog open={reqOpen} onClose={() => setReqOpen(false)} title="Request to withdraw your resignation"
+        description="Your resignation has already been accepted. HR will review your request.">
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (reqReason.trim().length >= 3) rw.mutate() }}>
+          <TextField label="Reason" value={reqReason} onChange={(e) => setReqReason(e.target.value)} autoFocus required placeholder="Why do you want to withdraw?" />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setReqOpen(false)}>Cancel</Button>
+            <Button type="submit" busy={rw.isPending} disabled={reqReason.trim().length < 3}>Send request</Button>
+          </div>
+        </form>
       </Dialog>
     </Card>
   )

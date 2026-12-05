@@ -6,6 +6,8 @@ export const getMine = () => api<ExitCase | null>('/me/exit')
 export const resign = (requested_last_day: string, reason: string | null) =>
   api<ExitCase>('/me/resignation', { method: 'POST', body: { requested_last_day, reason } })
 export const withdraw = () => api<void>('/me/resignation/withdraw', { method: 'POST' })
+export const requestWithdraw = (reason: string) =>
+  api<ExitCase>('/me/resignation/request-withdraw', { method: 'POST', body: { reason } })
 
 /* Anyone who can see the exit */
 export const forEmployee = (employeeId: string) => api<ExitCase | null>(`/employees/${employeeId}/exit`)
@@ -36,6 +38,8 @@ export const updateSettings = (notice_period_days: number) =>
   api<{ notice_period_days: number }>('/offboarding/settings', { method: 'PATCH', body: { notice_period_days } })
 export const decideBuyout = (id: string, approved: boolean) =>
   api<ExitCase>(`/exits/${id}/buyout`, { method: 'POST', body: { approved } })
+export const decideWithdraw = (id: string, approved: boolean, reason?: string) =>
+  api<ExitCase>(`/exits/${id}/withdraw-decision`, { method: 'POST', body: { approved, ...(reason ? { reason } : {}) } })
 
 /* Checklist template */
 export const listTemplate = () => api<ExitTemplateItem[]>('/exit-checklist')

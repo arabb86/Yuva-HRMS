@@ -190,6 +190,10 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
         cancel_reason=case.cancel_reason,
         buyout_status=case.buyout_status,
         buyout_decided_at=case.buyout_decided_at,
+        withdraw_request_status=case.withdraw_request_status,
+        withdraw_request_reason=case.withdraw_request_reason if rel in ("hr", "self") else None,
+        withdraw_requested_at=case.withdraw_requested_at,
+        withdraw_decline_reason=case.withdraw_decline_reason if rel in ("hr", "self") else None,
         settlement_status=case.settlement_status,
         created_at=case.created_at,
         days_left=_days_left(case),
@@ -211,6 +215,8 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
             can_complete=hr and case.status == ExitStatus.scheduled and case.last_working_day is not None
             and case.last_working_day <= today,
             can_withdraw=rel == "self" and case.status == ExitStatus.requested,
+            can_request_withdraw=rel == "self" and case.status == ExitStatus.scheduled and case.withdraw_request_status != "requested",
+            can_decide_withdraw=hr and case.status == ExitStatus.scheduled and case.withdraw_request_status == "requested",
             can_release_letter=hr and not blockers,
             letter_blockers=blockers,
             letter_warnings=[f"{i.title} isn’t ticked." for i in case.items if not i.done_at] if hr else [],
@@ -467,6 +473,59 @@ def withdraw(db: Session, case: ExitCase, actor: User, meta: RequestMeta) -> Non
     case.cancel_reason = "Withdrawn by the employee."
     audit.record(db, "offboarding.resignation.withdrawn", actor_id=actor.id, meta=meta, entity_type="employee",
                  entity_id=case.employee_id, details={"employee_id": case.employee.employee_code})
+    db.commit()
+
+
+def request_withdraw(db: Session, case: ExitCase, actor: User, reason: str, meta: RequestMeta) -> None:
+    if case.employee_id != actor.employee_id or case.status != ExitStatus.scheduled:
+        raise conflict("cannot_request_withdraw", "You can only request to withdraw an accepted exit.")
+    if case.withdraw_request_status == "requested":
+        raise conflict("already_requested", "Your withdrawal request is already waiting for HR.")
+    case.withdraw_request_status = "requested"
+    case.withdraw_request_reason = reason
+    case.withdraw_requested_at = _now()
+    case.withdraw_decline_reason = None
+    audit.record(db, "offboarding.withdraw.requested", actor_id=actor.id, meta=meta, entity_type="employee",
+                 entity_id=case.employee_id, details={"employee_id": case.employee.employee_code, "reason": reason})
+    hr_users = notif.users_with_permission(db, "offboarding.manage", exclude_employee_id=case.employee_id)
+    notif.notify_many(
+        db,
+        [u.id for u in hr_users],
+        "withdraw_requested",
+        "offboarding",
+        f"{case.employee.full_name} requested to withdraw their accepted resignation",
+        link=f"/hr/offboarding/{case.id}",
+        entity=("exit_case", case.id),
+        actor_id=actor.id,
+    )
+    db.commit()
+
+
+def decide_withdraw(db: Session, case: ExitCase, rel: str, approved: bool, reason: str | None, actor: User, meta: RequestMeta) -> None:
+    _require_hr(actor, case, rel)
+    if case.status != ExitStatus.scheduled or case.withdraw_request_status != "requested":
+        raise conflict("no_withdraw_request", "No withdrawal request is waiting for HR.")
+    if not approved and (not reason or len(reason.strip()) < 3):
+        raise bad_request("reason_required", "Give a reason for declining the withdrawal request.", {"reason": "Enter at least 3 characters."})
+    case.withdraw_decided_by_id = actor.id
+    case.withdraw_decided_at = _now()
+    if approved:
+        case.withdraw_request_status = "approved"
+        case.status = ExitStatus.cancelled
+        case.cancelled_at = _now()
+        case.cancel_reason = f"Withdrawal request accepted: {case.withdraw_request_reason or ''}".strip()
+        case.employee.date_of_exit = None
+        audit.record(db, "offboarding.withdraw.accepted", actor_id=actor.id, meta=meta, entity_type="employee",
+                     entity_id=case.employee_id, details={"employee_id": case.employee.employee_code})
+        msg = "HR accepted your withdrawal request; your exit is cancelled and you remain active."
+    else:
+        case.withdraw_request_status = "declined"
+        case.withdraw_decline_reason = reason
+        audit.record(db, "offboarding.withdraw.declined", actor_id=actor.id, meta=meta, entity_type="employee",
+                     entity_id=case.employee_id, details={"employee_id": case.employee.employee_code, "reason": reason})
+        msg = f"HR declined your withdrawal request: {reason}"
+    notif.notify(db, notif.active_user_id(case.employee), "withdraw_decided", "offboarding", msg,
+                 link="/me/profile", entity=("exit_case", case.id), actor_id=actor.id)
     db.commit()
 
 

@@ -24,6 +24,8 @@ from app.schemas.offboarding import (
     TemplateItemOut,
     TemplateItemPatch,
     TickIn,
+    WithdrawDecisionIn,
+    WithdrawRequestIn,
 )
 from app.services import offboarding as svc
 from app.services import settings as settings_svc
@@ -58,6 +60,16 @@ def withdraw_resignation(request: Request, user: User = Depends(current_user), d
     if case is None:
         raise not_found("You have no resignation in progress.")
     svc.withdraw(db, case, user, RequestMeta.from_request(request))
+
+
+@router.post("/me/resignation/request-withdraw", response_model=ExitOut)
+def request_withdraw_resignation(body: WithdrawRequestIn, request: Request, user: User = Depends(current_user),
+                                 db: Session = Depends(get_db)):
+    case = svc.my_open_exit(db, user)
+    if case is None:
+        raise not_found("You have no exit in progress.")
+    svc.request_withdraw(db, case, user, body.reason, RequestMeta.from_request(request))
+    return _out(db, case, user)
 
 
 # ---------------------------------------------------------------- HR lists and settings
@@ -137,6 +149,14 @@ def decide_buyout(case_id: uuid.UUID, body: BuyoutDecisionIn, request: Request, 
                   db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
     svc.decide_buyout(db, case, rel, body.approved, user, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
+@router.post("/exits/{case_id}/withdraw-decision", response_model=ExitOut)
+def decide_withdraw(case_id: uuid.UUID, body: WithdrawDecisionIn, request: Request, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    svc.decide_withdraw(db, case, rel, body.approved, body.reason, user, RequestMeta.from_request(request))
     return _out(db, case, user)
 
 
