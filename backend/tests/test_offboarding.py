@@ -691,3 +691,43 @@ def test_rehire_former_employee(client):
         "date_of_joining": rehire_join, "employment_type": "full_time", "previous_employee_id": term_id,
     })
     assert r_term.status_code == 409 and r_term.json()["code"] == "rehire_not_allowed"
+
+
+def test_checklist_files_who_can_see_them(client, monkeypatch, tmp_path):
+    """12 Dec 2026: HR sees every checklist file, a manager only files on Manager items, the leaver none.
+    Uploads are judged by their contents, not their name."""
+    _local_storage(monkeypatch, tmp_path)
+    s = _setup(client)
+    mgr_code, _, mgr_uid = make_user(["manager"], "Manoj Verma", "manoj@example.com")
+    mgr = auth(login(client, mgr_code)["access_token"])
+    with SessionLocal() as db:
+        mgr_emp_id = str(db.get(User, mgr_uid).employee_id)
+    client.patch(f"/api/v1/employees/{s['emp_id']}", headers=s["hr"], json={"reporting_manager_id": mgr_emp_id})
+    case = client.post("/api/v1/exits", headers=s["hr"], json={
+        "employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": org_today().isoformat(),
+    }).json()
+    handover = next(i for i in case["items"] if i["title"].startswith("Work handover"))
+    interview = next(i for i in case["items"] if i["title"] == "Exit interview")
+    base = f"/api/v1/exits/{case['id']}/items"
+
+    # A web page renamed to .pdf is refused; a real PDF is accepted
+    fake = client.post(f"{base}/{interview['id']}/file", headers=s["hr"],
+                       files={"file": ("form.pdf", b"<html><script>alert(1)</script></html>", "application/pdf")})
+    assert fake.status_code == 400 and fake.json()["code"] == "invalid_file_type"
+    assert client.post(f"{base}/{interview['id']}/file", headers=s["hr"],
+                       files={"file": ("form.pdf", b"%PDF-1.4 interview", "application/pdf")}).status_code == 200
+    assert client.post(f"{base}/{handover['id']}/file", headers=mgr,
+                       files={"file": ("handover.pdf", b"%PDF-1.4 handover", "application/pdf")}).status_code == 200
+
+    # HR: every file
+    assert client.get(f"{base}/{interview['id']}/file", headers=s["hr"]).status_code == 200
+    assert client.get(f"{base}/{handover['id']}/file", headers=s["hr"]).status_code == 200
+    # Manager: the Manager item only; the HR item's file name is hidden too
+    assert client.get(f"{base}/{handover['id']}/file", headers=mgr).status_code == 200
+    assert client.get(f"{base}/{interview['id']}/file", headers=mgr).status_code == 404
+    seen = {i["id"]: i for i in client.get(f"/api/v1/exits/{case['id']}", headers=mgr).json()["items"]}
+    assert seen[interview["id"]]["has_file"] and not seen[interview["id"]]["can_view_file"] and seen[interview["id"]]["file_name"] is None
+    assert seen[handover["id"]]["can_view_file"]
+    # The leaver: none
+    assert client.get(f"{base}/{handover['id']}/file", headers=s["emp"]).status_code == 404
+    assert client.get(f"{base}/{interview['id']}/file", headers=s["emp"]).status_code == 404

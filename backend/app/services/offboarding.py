@@ -165,6 +165,13 @@ def _require_hr_or_manager(viewer: User, case: ExitCase, rel: str) -> None:
         raise forbidden()
 
 
+def _can_view_file(rel: str, item: ExitChecklistItem) -> bool:
+    """HR sees every checklist file; a manager only the files on Manager items; the leaver none (12 Dec 2026)."""
+    if rel == "hr":
+        return True
+    return rel == "manager" and item.owner_role == "manager"
+
+
 def _can_tick(viewer: User, case: ExitCase, rel: str, item: ExitChecklistItem) -> bool:
     if case.status not in (ExitStatus.scheduled, ExitStatus.completed):
         return False
@@ -357,7 +364,8 @@ def to_out(db: Session, case: ExitCase, viewer: User, rel: str) -> ExitOut:
             ChecklistItemOut(
                 id=i.id, title=i.title, description=i.description,
                 owner_role=i.owner_role, file_required_label=i.file_required_label,
-                file_name=i.file_name, has_file=bool(i.file_storage_key),
+                file_name=i.file_name if _can_view_file(rel, i) else None, has_file=bool(i.file_storage_key),
+                can_view_file=bool(i.file_storage_key) and _can_view_file(rel, i),
                 can_upload_file=_can_tick(viewer, case, rel, i),
                 done=i.done_at is not None, done_at=i.done_at, done_by=names.get(i.done_by_id),
                 note=i.note, can_tick=_can_tick(viewer, case, rel, i),
@@ -1013,12 +1021,6 @@ def tick(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID, done: bool, 
     db.commit()
 
 
-_ALLOWED_CHECKLIST_TYPES = {
-    "application/pdf": ".pdf",
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-}
-_EXT_TO_TYPE = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 _MAX_CHECKLIST_BYTES = 10 * 1024 * 1024
 
 
@@ -1032,18 +1034,17 @@ def upload_item_file(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID,
         raise forbidden("cannot_upload", "You can’t upload a file for this item.")
     if not data or len(data) > _MAX_CHECKLIST_BYTES:
         raise bad_request("invalid_file", "File must be non-empty and under 10 MB.")
-    ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
-    ctype = (content_type or "").split(";")[0].strip().lower()
-    if ctype not in _ALLOWED_CHECKLIST_TYPES:
-        ctype = _EXT_TO_TYPE.get(ext, "")
-    if ctype not in _ALLOWED_CHECKLIST_TYPES:
-        raise bad_request("invalid_file_type", "Only PDF, JPG, or PNG files are allowed.")
+    # Judge the file by its contents, not its name or the browser's label, as for every other upload.
+    sniffed = emp_service._sniff(data)
+    if sniffed is None:
+        raise bad_request("invalid_file_type", "Only PDF, JPG, or PNG files are allowed.", {"file": "Upload a PDF, JPG or PNG."})
+    ctype, ext = sniffed
     try:
-        key = storage.save(data, f"exits/{case.id}", _ALLOWED_CHECKLIST_TYPES[ctype])
+        key = storage.save(data, f"exits/{case.id}", ext)
     except storage.StorageUnavailable:
         raise emp_service.storage_unavailable(saving=True) from None
     item.file_storage_key = key
-    item.file_name = filename[:255]
+    item.file_name = emp_service._safe_filename(filename)[:255]
     item.file_content_type = ctype
     audit.record(db, "offboarding.checklist.file_uploaded", actor_id=actor.id, meta=meta,
                  entity_type="employee", entity_id=case.employee_id,
@@ -1051,9 +1052,9 @@ def upload_item_file(db: Session, case: ExitCase, rel: str, item_id: uuid.UUID,
     db.commit()
 
 
-def download_item_file(case: ExitCase, item_id: uuid.UUID) -> tuple[bytes, str, str]:
+def download_item_file(case: ExitCase, rel: str, item_id: uuid.UUID) -> tuple[bytes, str, str]:
     item = next((i for i in case.items if i.id == item_id), None)
-    if item is None or not item.file_storage_key:
+    if item is None or not item.file_storage_key or not _can_view_file(rel, item):
         raise not_found("Checklist file not found.")
     try:
         data = storage.read(item.file_storage_key)

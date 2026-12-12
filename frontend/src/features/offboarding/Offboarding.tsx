@@ -561,7 +561,8 @@ export function Checklist({ c }: { c: ExitCase }) {
                   {i.done && i.done_by ? `Done by ${i.done_by}${i.done_at ? `, ${timeAgo(i.done_at)}` : ''}${i.note ? `: ${i.note}` : ''}` : i.description}
                 </span>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                  {i.has_file && (
+                  {i.has_file && !i.can_view_file && <span className="text-[12.5px] text-ink-3">File attached</span>}
+                  {i.can_view_file && (
                     <button type="button" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-brand hover:underline"
                       onClick={() => setViewed({ title: i.title, filename: i.file_name ?? 'attachment', path: offApi.itemFilePath(c.id, i.id) })}>
                       <Eye aria-hidden className="size-3.5" /> {i.file_name ?? 'View file'}

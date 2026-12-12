@@ -215,8 +215,8 @@ async def upload_item_file(case_id: uuid.UUID, item_id: uuid.UUID, request: Requ
 @router.get("/exits/{case_id}/items/{item_id}/file")
 def download_item_file(case_id: uuid.UUID, item_id: uuid.UUID, user: User = Depends(current_user),
                        db: Session = Depends(get_db)):
-    case, _ = svc.get_visible(db, user, case_id)
-    data, filename, ctype = svc.download_item_file(case, item_id)
+    case, rel = svc.get_visible(db, user, case_id)
+    data, filename, ctype = svc.download_item_file(case, rel, item_id)
     return Response(content=data, media_type=ctype, headers={
         "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
 

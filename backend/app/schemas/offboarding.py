@@ -120,6 +120,7 @@ class ChecklistItemOut(BaseModel):
     file_required_label: str | None
     file_name: str | None
     has_file: bool
+    can_view_file: bool = False  # HR: every file; manager: Manager items only; the leaver: none
     can_upload_file: bool
     done: bool
     done_at: datetime | None

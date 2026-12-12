@@ -348,6 +348,7 @@ export type ExitChecklistItem = {
   file_required_label: string | null
   file_name: string | null
   has_file: boolean
+  can_view_file: boolean
   can_upload_file: boolean
   done: boolean
   done_at: string | null
