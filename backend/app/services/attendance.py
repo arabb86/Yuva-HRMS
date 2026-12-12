@@ -1020,6 +1020,8 @@ def edit_day(db: Session, actor: User, emp: Employee, rel: str, d: date, data: D
         raise bad_request("invalid_date", "You can only correct today or earlier.")
     if not _employed(emp, d):
         raise bad_request("invalid_date", "They weren’t employed on that day.")
+    if _payroll_finalized(db, d):
+        raise conflict("payroll_finalized", "Payroll for this month is finalised. Reopen it first.")
     row = _upsert_row(db, emp, d)
     before = f"{_hhmm(row.check_in_at) or '-'} to {_hhmm(row.check_out_at) or '-'}"
     _set_times(row, d, data.check_in_time, data.check_out_time, clear_missing=True, label="Corrected by HR")

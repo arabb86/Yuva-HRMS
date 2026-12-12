@@ -357,6 +357,36 @@ def test_employee_corrections_window_and_finalized_payroll(client):
     assert r_fin.json()["message"] == "Payroll for this month is finalised. Reopen it first."
 
 
+def test_hr_corrections_blocked_when_payroll_finalized(client):
+    s = _setup(client)
+    from app.models import PayrollRun, RunStatus
+    from app.services.attendance import org_today
+
+    today = org_today()
+    last_month_end = today.replace(day=1) - timedelta(days=1)
+    d = last_month_end
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    with SessionLocal() as db:
+        run = PayrollRun(month=d.replace(day=1), status=RunStatus.finalized, version=1)
+        db.add(run)
+        db.commit()
+        run_id = run.id
+
+    url = f"/api/v1/attendance/employees/{s['ids']['emp']}/days/{d.isoformat()}"
+    body = {"check_in_time": "10:00", "check_out_time": "19:00", "note": "Missed punch"}
+    r1 = client.put(url, headers=s["hr"], json=body)
+    assert r1.status_code == 409
+    assert r1.json()["message"] == "Payroll for this month is finalised. Reopen it first."
+
+    # After reopening payroll (status -> draft), HR correction succeeds.
+    with SessionLocal() as db:
+        run = db.get(PayrollRun, run_id)
+        run.status = RunStatus.draft
+        db.commit()
+    assert client.put(url, headers=s["hr"], json=body).status_code == 204
+
+
 # ---------------------------------------------------------------- requests and approvals
 
 def test_correction_goes_to_hr(client):
