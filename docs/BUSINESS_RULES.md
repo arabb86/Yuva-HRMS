@@ -97,8 +97,8 @@ Sources are written as: a decision ID (`D1`, `PA3`); `DEC: <row title> (<date>)`
 | BR-AT-06 | HR can create other shifts and assign one to any employee. Everyone else follows the default. | APPROVED | DEC: Other shifts |
 | BR-AT-07 | HR adds and removes holidays. None are preset. | APPROVED | DEC: Holidays |
 | BR-AT-08 | Before an employee's joining date check-in is switched off; it opens on the joining date. | APPROVED | DEC: Check-in before joining (20 Nov) |
-| BR-AT-09 | Late means checking in more than the shift's grace period after the start (15 minutes by default). | PROPOSED | DEC: Late |
-| BR-AT-10 | Full day and half day follow the time between check-in and check-out, breaks included: weekdays 8 h and 4 h, Saturday 4 h and 2 h. Less is absent. | PROPOSED | DEC: Full day / half day |
+| BR-AT-09 | Late means checking in more than the shift's grace period after the start (30 minutes by default on General shift; updated 12 Dec 2026). | APPROVED | DEC: Late |
+| BR-AT-10 | Full day and half day follow the time between check-in and check-out, breaks included: weekdays 9 h (updated 12 Dec 2026) and 4 h, Saturday 4 h and 2 h. Less is absent. | APPROVED | DEC: Full day / half day |
 | BR-AT-11a | Leaving early is always recorded. It is flagged only when HR switches that on (allowance 15 minutes). | PROPOSED | DEC: Left early |
 | BR-AT-11b | Whether leaving early should be flagged. | PENDING | DEC Open (OD-12) |
 | BR-AT-12 | A past day with a check-in and no check-out shows "No check-out" until corrected. There is no automatic check-out. | PROPOSED | DEC: Missing check-out |

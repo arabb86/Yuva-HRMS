@@ -267,7 +267,7 @@ function ShiftDialog({ value, onClose }: { value: Shift | 'new'; onClose: () => 
       : { on: false, start: '10:00', end: '14:00', full: '4', half: '2' }
   })
   const [name, setName] = useState(isNew ? '' : value.name)
-  const [grace, setGrace] = useState(String(isNew ? 15 : value.grace_minutes))
+  const [grace, setGrace] = useState(String(isNew ? 30 : value.grace_minutes))
   const [early, setEarly] = useState(String(isNew ? 15 : value.early_leave_minutes))
   const [days, setDays] = useState(base)
   const [error, setError] = useState<string | null>(null)

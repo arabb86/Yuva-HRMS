@@ -139,21 +139,21 @@ def test_day_statuses_follow_the_shift(client):
     assert mon.weekday() == 0
     d = lambda n: mon + timedelta(days=n)  # noqa: E731
     _put_day(emp, d(0), "10:05", "19:10")  # present, within grace
-    _put_day(emp, d(1), "10:20", "19:00")  # late, still a full day
+    _put_day(emp, d(1), "10:35", "19:35")  # late (>30 min grace), still a full 9h day
     _put_day(emp, d(2), "10:00", "15:00")  # 5 hours: half day
     _put_day(emp, d(3), "10:00", "12:00")  # 2 hours: absent
     # d(4) Friday: nothing recorded -> absent
     _put_day(emp, d(5), "10:00", "14:00")  # Saturday half-day shift, 4 hours: present
     # d(6) Sunday -> weekly off
     _put_day(emp, d(8), "09:55", None)  # Tuesday, forgot to check out
-    _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, left an hour early
+    _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, 8h (<9h full day): half day, left an hour early
     client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": d(7).isoformat(), "name": "Dussehra"})
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     st = lambda n: days[d(n).isoformat()]["status"]  # noqa: E731
     assert [st(n) for n in range(10)] == ["present", "present", "half_day", "absent", "absent", "present", "weekly_off",
-                                          "holiday", "missing_checkout", "present"]
-    assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 20
+                                          "holiday", "missing_checkout", "half_day"]
+    assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 35
     assert not days[d(0).isoformat()]["late"]
     assert days[d(5).isoformat()]["shift"]["end"] == "14:00"
     assert days[d(7).isoformat()]["holiday_name"] == "Dussehra"
@@ -163,10 +163,29 @@ def test_day_statuses_follow_the_shift(client):
     m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
     w = next(x for x in m["days"] if x["date"] == d(9).isoformat())
     assert w["left_early"] and w["early_minutes"] == 60
-    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 1
+    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 2
     assert m["summary"]["holidays"] == 1 and m["summary"]["missing_checkout"] == 1
     before = next(x for x in client.get("/api/v1/me/attendance?month=2023-12", headers=s["emp"]).json()["days"])
     assert before["status"] == "not_employed"
+
+
+def test_general_shift_new_defaults(client):
+    s = _setup(client)
+    emp = s["ids"]["emp"]
+    mon = date(2026, 10, 5)
+    d = lambda n: mon + timedelta(days=n)  # noqa: E731
+    _put_day(emp, d(0), "10:30", "19:30")  # on grace boundary -> not late, 9h -> present
+    _put_day(emp, d(1), "10:31", "19:31")  # 31 min after start -> late, 9h -> present
+    _put_day(emp, d(2), "10:00", "18:50")  # 8h 50m -> half_day
+    _put_day(emp, d(3), "10:00", "19:00")  # 9h -> present
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> present
+
+    days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
+    assert days[d(0).isoformat()]["late"] is False and days[d(0).isoformat()]["status"] == "present"
+    assert days[d(1).isoformat()]["late"] is True and days[d(1).isoformat()]["late_minutes"] == 31
+    assert days[d(2).isoformat()]["status"] == "half_day"
+    assert days[d(3).isoformat()]["status"] == "present"
+    assert days[d(5).isoformat()]["status"] == "present"
 
 
 # ---------------------------------------------------------------- requests and approvals

@@ -268,7 +268,7 @@ def _unique_days(v):
 
 class ShiftIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
-    grace_minutes: int = Field(default=15, ge=0, le=240)
+    grace_minutes: int = Field(default=30, ge=0, le=240)
     early_leave_minutes: int = Field(default=15, ge=0, le=240)
     days: list[ShiftDayIn] = Field(min_length=1, max_length=7)
 

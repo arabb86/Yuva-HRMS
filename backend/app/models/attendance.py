@@ -52,7 +52,7 @@ class Shift(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
     early_leave_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
 
     days: Mapped[list["ShiftDay"]] = relationship(

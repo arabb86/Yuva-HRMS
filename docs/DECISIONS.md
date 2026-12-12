@@ -120,8 +120,8 @@ the code does not assume an answer.
 | Nobody processes their own exit | HR can resign, but another HR admin accepts and runs the exit | `app/services/offboarding.py` |
 | Network check | Check-in and check-out both need an active office network; a VPN counts only if it exits through the office IP | `app/services/attendance.py` |
 | Real client address | Taken from the connection; `X-Forwarded-For` is read only from `TRUSTED_PROXIES`, right to left | `TRUSTED_PROXIES`, `app/core/client_ip.py` |
-| Late | Check-in more than the shift's grace period (15 minutes) after the start | Shift settings |
-| Full day / half day | Time between check-in and check-out, breaks included: weekdays 8 h full, 4 h half; Saturday 4 h full, 2 h half; less is absent | Shift settings |
+| Late | Check-in more than the shift's grace period (30 minutes by default on General shift; updated 12 Dec 2026) after the start | Shift settings |
+| Full day / half day | Time between check-in and check-out, breaks included: weekdays 9 h full (updated 12 Dec 2026), 4 h half; Saturday 4 h full, 2 h half; less is absent | Shift settings |
 | Left early | Recorded always, flagged only when HR switches it on (allowance 15 minutes). Can apply to a half or absent day too | Attendance → Settings → Rules |
 | Missing check-out | A past day with a check-in and no check-out shows "No check-out" until corrected; no automatic check-out | `app/services/attendance.py` |
 | Check-in rules | One check-in a day; check-out can be repeated and the latest counts; nothing before the joining date | `app/services/attendance.py` |
