@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Briefcase, CalendarClock, ChevronLeft, ChevronRight, Home, MapPin, Pencil, Plane, Wifi } from 'lucide-react'
 
 import * as attApi from '@/api/attendance'
@@ -288,7 +288,10 @@ const areaCls = 'min-h-24 w-full rounded-[10px] border border-line-2 bg-surface 
 export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKind; date?: string; day?: AttendanceDay }; onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
-  const [kind, setKind] = useState<RequestKind>(initial.kind)
+  const rulesQ = useQuery({ queryKey: ['attendance', 'my-rules'], queryFn: attApi.myRules })
+  const allowWfh = rulesQ.data?.allow_wfh_requests ?? false
+  const [pickedKind, setKind] = useState<RequestKind>(initial.kind)
+  const kind: RequestKind = pickedKind === 'work_from_home' && !allowWfh ? 'on_duty' : pickedKind
   const [start, setStart] = useState(initial.date ?? localDate())
   const [end, setEnd] = useState(initial.date ?? localDate())
   const [ci, setCi] = useState(initial.day?.check_in ?? '')
@@ -297,7 +300,7 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
   const [error, setError] = useState<string | null>(null)
   const m = useMutation({
     mutationFn: () => attApi.createRequest({
-      kind, start_date: start, end_date: kind === 'correction' ? null : end, reason: reason.trim(),
+      kind, start_date: start, end_date: kind === 'correction' || kind === 'work_from_home' ? start : end, reason: reason.trim(),
       check_in_time: kind === 'correction' ? ci || null : null, check_out_time: kind === 'correction' ? co || null : null,
     }),
     onSuccess: async () => {
@@ -322,7 +325,7 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
           <label htmlFor="req-kind" className="text-[13.5px] font-semibold">What do you need?</label>
           <select id="req-kind" value={kind} onChange={(e) => setKind(e.target.value as RequestKind)} className={selectCls}>
             <option value="correction">Fix my check-in or check-out</option>
-            <option value="work_from_home">Work from home</option>
+            {allowWfh && <option value="work_from_home">Work from home</option>}
             <option value="on_duty">On duty (travel, client site)</option>
           </select>
         </div>
@@ -333,6 +336,11 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
               <TextField label="Check-in time" type="time" value={ci} onChange={(e) => setCi(e.target.value)} />
               <TextField label="Check-out time" type="time" value={co} onChange={(e) => setCo(e.target.value)} />
             </div>
+          </>
+        ) : kind === 'work_from_home' ? (
+          <>
+            <TextField label="Date" type="date" value={start} onChange={(e) => { setStart(e.target.value); setEnd(e.target.value) }} />
+            <p className="-mt-1 text-[13px] text-ink-3">One date per request. Once approved, that day counts as present.</p>
           </>
         ) : (
           <>

@@ -443,9 +443,10 @@ def test_correction_goes_to_hr(client):
 
 def test_work_from_home_skips_the_network(client, at):
     s = _setup(client)
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"allow_wfh_requests": True}).status_code == 200
     home = at(HOME)
     today = svc.org_today()
-    wfh = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
+    wfh = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": today.isoformat(),
            "reason": "Plumber visit"}
     r = client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=wfh)
     assert r.status_code == 201
@@ -463,6 +464,31 @@ def test_work_from_home_skips_the_network(client, at):
     rid = r.json()["id"]
     assert client.post(f"/api/v1/me/attendance/requests/{rid}/cancel", headers=s["solo"]).status_code == 404
     assert client.post(f"/api/v1/me/attendance/requests/{rid}/cancel", headers=s["emp"]).json()["status"] == "cancelled"
+
+
+def test_wfh_switch_and_one_day_rule(client):
+    s = _setup(client)
+    today = svc.org_today()
+    assert client.get("/api/v1/me/attendance/rules", headers=s["emp"]).json()["allow_wfh_requests"] is False
+
+    # Off by default -> new WFH request is refused.
+    one_day = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": today.isoformat(), "reason": "Repair"}
+    r_off = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=one_day)
+    assert r_off.status_code == 403 and r_off.json()["code"] == "wfh_disabled"
+
+    # Switch on -> 2-day request refused, 1-day accepted.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"allow_wfh_requests": True}).status_code == 200
+    two_days = {**one_day, "end_date": (today + timedelta(days=1)).isoformat()}
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=two_days).status_code == 422
+    r_ok = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=one_day)
+    assert r_ok.status_code == 201
+    req_id = r_ok.json()["id"]
+
+    # Switch back off -> new WFH refused, but waiting request can still be approved.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"allow_wfh_requests": False}).status_code == 200
+    assert client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=one_day).status_code == 403
+    app_r = client.post(f"/api/v1/attendance/requests/{req_id}/approve", headers=s["hr"], json={"note": None})
+    assert app_r.status_code == 200 and app_r.json()["status"] == "approved"
 
 
 def test_hr_fixes_days_but_not_their_own(client):

@@ -206,6 +206,11 @@ def remove_holiday(holiday_id: uuid.UUID, request: Request, user: User = Depends
     svc.remove_holiday(db, holiday_id, user, RequestMeta.from_request(request))
 
 
+@router.get("/me/attendance/rules", response_model=RulesOut)
+def my_rules(_: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return settings_service.get(db, "attendance")
+
+
 @router.get("/attendance/rules", response_model=RulesOut)
 def rules(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
     return settings_service.get(db, "attendance")
@@ -213,4 +218,7 @@ def rules(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
 
 @router.put("/attendance/rules", response_model=RulesOut)
 def put_rules(body: RulesIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
-    return settings_service.put(db, "attendance", body.model_dump(), user, RequestMeta.from_request(request))
+    cur = dict(settings_service.get(db, "attendance"))
+    for k, v in body.model_dump(exclude_none=True).items():
+        cur[k] = v
+    return settings_service.put(db, "attendance", cur, user, RequestMeta.from_request(request))

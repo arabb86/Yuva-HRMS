@@ -135,6 +135,8 @@ class RequestIn(BaseModel):
     def check(self):
         if self.end_date is None or self.kind == RequestKind.correction:
             self.end_date = self.start_date
+        if self.kind == RequestKind.work_from_home and self.end_date != self.start_date:
+            raise ValueError("Work from home requests cover one date only.")
         if self.end_date < self.start_date:
             raise ValueError("The end date can’t be before the start date.")
         if (self.end_date - self.start_date).days > 30:
@@ -327,8 +329,10 @@ class HolidayOut(BaseModel):
 
 
 class RulesIn(BaseModel):
-    left_early_enabled: bool
+    left_early_enabled: bool | None = None
+    allow_wfh_requests: bool | None = None
 
 
 class RulesOut(BaseModel):
     left_early_enabled: bool
+    allow_wfh_requests: bool = False

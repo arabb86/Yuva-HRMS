@@ -824,6 +824,11 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
             AttendanceRequest.employee_id == emp.id, AttendanceRequest.kind == RequestKind.correction,
             AttendanceRequest.status == RequestStatus.pending, AttendanceRequest.start_date == data.start_date))
     else:
+        if data.kind == RequestKind.work_from_home:
+            if not settings_service.get(db, "attendance").get("allow_wfh_requests", False):
+                raise forbidden("wfh_disabled", "Work from home requests are currently switched off.")
+            if data.end_date != data.start_date:
+                raise bad_request("invalid_date", "Work from home requests cover one date only.", {"end_date": "One date only."})
         if data.start_date < today - timedelta(days=REMOTE_DAYS_BACK) or data.end_date > today + timedelta(days=REMOTE_DAYS_AHEAD):
             raise bad_request("invalid_date", f"Choose dates from {REMOTE_DAYS_BACK} days ago to {REMOTE_DAYS_AHEAD} days ahead.",
                               {"start_date": "Outside the allowed dates."})
