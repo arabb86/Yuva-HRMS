@@ -519,13 +519,22 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
     else:
         status = "absent"
 
+    overtime_min = 0
+    late_covered = False
+    if rules and day_type == "working" and ci and co and worked is not None:
+        overtime_min = max(0, worked - rules.full)
+        if late_min > 0 and worked >= rules.full:
+            late_covered = True
+
     return DayOut(
         date=d, day_type=day_type, holiday_name=holiday, status=status,
         check_in=_hhmm(ci), check_out=_hhmm(co), check_in_at=ci, check_out_at=co,
         check_in_network=row.check_in_network if row else None, check_out_network=row.check_out_network if row else None,
         remote=remote.value if remote else None,
-        late=late_min > 0, late_minutes=late_min, left_early=early_min > 0, early_minutes=early_min,
-        worked_minutes=worked, shift=rules.out() if rules and day_type == "working" else None,
+        late=(late_min > 0) and not late_covered, late_minutes=late_min, late_covered=late_covered,
+        left_early=early_min > 0, early_minutes=early_min,
+        worked_minutes=worked, overtime_minutes=overtime_min,
+        shift=rules.out() if rules and day_type == "working" else None,
         is_corrected=bool(row and row.is_corrected), note=row.note if row else None,
         has_pending_request=(emp.id, d) in ctx.pending,
         leave=leave_name, leave_half=leave_half,
@@ -540,11 +549,13 @@ def summarise(days: list[DayOut]) -> Summary:
         working_days=sum(1 for d in counted if d.day_type == "working"),
         on_leave=sum((0.5 if d.leave_half else 1.0) for d in counted if d.leave and d.day_type == "working"),
         present=c("present"), half_day=c("half_day"), absent=c("absent"), missing_checkout=c("missing_checkout"),
-        late=sum(1 for d in counted if d.late), left_early=sum(1 for d in counted if d.left_early),
+        late=sum(1 for d in counted if d.late), late_covered=sum(1 for d in counted if d.late_covered),
+        left_early=sum(1 for d in counted if d.left_early),
         remote=sum(1 for d in counted if d.remote and d.day_type == "working"),
         holidays=sum(1 for d in counted if d.day_type == "holiday"),
         weekly_offs=sum(1 for d in counted if d.day_type == "weekly_off"),
         worked_minutes=sum(d.worked_minutes or 0 for d in counted if d.status != "working"),
+        overtime_minutes=sum(d.overtime_minutes for d in counted if d.status != "working"),
     )
 
 
@@ -611,12 +622,12 @@ def report_csv(month: str, rows: list[ReportRow]) -> str:
     out = io.StringIO()
     w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Department", "Working days", "Present", "Half days", "On leave", "Absent", "Missing check-out",
-                "Late", "Left early", "Remote days", "Holidays", "Hours in office"])
+                "Late", "Left early", "Remote days", "Holidays", "Hours in office", "Overtime (h)"])
     for r in rows:
         s, e = r.summary, r.employee
         w.writerow([e.employee_id, e.full_name, e.department.name if e.department else "", s.working_days, s.present,
                     s.half_day, s.on_leave, s.absent, s.missing_checkout, s.late, s.left_early, s.remote, s.holidays,
-                    f"{s.worked_minutes / 60:.1f}"])
+                    f"{s.worked_minutes / 60:.1f}", f"{s.overtime_minutes / 60:.1f}"])
     return out.getvalue()
 
 

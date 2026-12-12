@@ -139,7 +139,7 @@ def test_day_statuses_follow_the_shift(client):
     assert mon.weekday() == 0
     d = lambda n: mon + timedelta(days=n)  # noqa: E731
     _put_day(emp, d(0), "10:05", "19:10")  # present, within grace
-    _put_day(emp, d(1), "10:35", "19:35")  # late (>30 min grace), still a full 9h day
+    _put_day(emp, d(1), "10:35", "19:00")  # late (>30 min grace) and <9h -> half_day, counted late mark
     _put_day(emp, d(2), "10:00", "15:00")  # 5 hours: half day
     _put_day(emp, d(3), "10:00", "12:00")  # 2 hours: absent
     # d(4) Friday: nothing recorded -> absent
@@ -151,7 +151,7 @@ def test_day_statuses_follow_the_shift(client):
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     st = lambda n: days[d(n).isoformat()]["status"]  # noqa: E731
-    assert [st(n) for n in range(10)] == ["present", "present", "half_day", "absent", "absent", "present", "weekly_off",
+    assert [st(n) for n in range(10)] == ["present", "half_day", "half_day", "absent", "absent", "present", "weekly_off",
                                           "holiday", "missing_checkout", "half_day"]
     assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 35
     assert not days[d(0).isoformat()]["late"]
@@ -163,7 +163,7 @@ def test_day_statuses_follow_the_shift(client):
     m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
     w = next(x for x in m["days"] if x["date"] == d(9).isoformat())
     assert w["left_early"] and w["early_minutes"] == 60
-    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 2
+    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 3
     assert m["summary"]["holidays"] == 1 and m["summary"]["missing_checkout"] == 1
     before = next(x for x in client.get("/api/v1/me/attendance?month=2023-12", headers=s["emp"]).json()["days"])
     assert before["status"] == "not_employed"
@@ -175,7 +175,7 @@ def test_general_shift_new_defaults(client):
     mon = date(2026, 10, 5)
     d = lambda n: mon + timedelta(days=n)  # noqa: E731
     _put_day(emp, d(0), "10:30", "19:30")  # on grace boundary -> not late, 9h -> present
-    _put_day(emp, d(1), "10:31", "19:31")  # 31 min after start -> late, 9h -> present
+    _put_day(emp, d(1), "10:31", "19:00")  # 31 min after start, <9h -> counted late mark
     _put_day(emp, d(2), "10:00", "18:50")  # 8h 50m -> half_day
     _put_day(emp, d(3), "10:00", "19:00")  # 9h -> present
     _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> present
@@ -186,6 +186,33 @@ def test_general_shift_new_defaults(client):
     assert days[d(2).isoformat()]["status"] == "half_day"
     assert days[d(3).isoformat()]["status"] == "present"
     assert days[d(5).isoformat()]["status"] == "present"
+
+
+def test_overtime_covers_late_mark(client):
+    s = _setup(client)
+    emp = s["ids"]["emp"]
+    mon = date(2026, 10, 5)
+    d = lambda n: mon + timedelta(days=n)  # noqa: E731
+    _put_day(emp, d(0), "10:45", "19:50")  # 9h 05m: Late, covered + 5 min overtime
+    _put_day(emp, d(1), "10:45", "19:00")  # 8h 15m: counted late mark, 0 overtime
+
+    m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
+    days = {x["date"]: x for x in m["days"]}
+    covered = days[d(0).isoformat()]
+    assert covered["status"] == "present"
+    assert covered["late"] is False and covered["late_covered"] is True
+    assert covered["overtime_minutes"] == 5
+
+    counted = days[d(1).isoformat()]
+    assert counted["late"] is True and counted["late_covered"] is False
+    assert counted["overtime_minutes"] == 0
+
+    assert m["summary"]["late"] == 1
+    assert m["summary"]["late_covered"] == 1
+    assert m["summary"]["overtime_minutes"] == 5
+
+    csv_text = client.get("/api/v1/attendance/report.csv?month=2026-10", headers=s["hr"]).text
+    assert "Overtime (h)" in csv_text
 
 
 # ---------------------------------------------------------------- requests and approvals

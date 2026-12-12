@@ -452,9 +452,11 @@ export type AttendanceDay = {
   remote: 'work_from_home' | 'on_duty' | null
   late: boolean
   late_minutes: number
+  late_covered: boolean
   left_early: boolean
   early_minutes: number
   worked_minutes: number | null
+  overtime_minutes: number
   shift: { name: string; start: string; end: string; full_day_minutes: number; half_day_minutes: number; grace_minutes: number } | null
   is_corrected: boolean
   note: string | null
@@ -464,8 +466,8 @@ export type AttendanceDay = {
 }
 
 export type AttendanceSummary = {
-  working_days: number; on_leave: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number
-  left_early: number; remote: number; holidays: number; weekly_offs: number; worked_minutes: number
+  working_days: number; on_leave: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number; late_covered: number
+  left_early: number; remote: number; holidays: number; weekly_offs: number; worked_minutes: number; overtime_minutes: number
 }
 
 export type AttendanceMonth = { month: string; employee: EmployeeListItem; days: AttendanceDay[]; summary: AttendanceSummary; can_edit: boolean }

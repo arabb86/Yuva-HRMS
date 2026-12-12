@@ -200,7 +200,7 @@ function Report({ base }: { base: string }) {
     setBusy(true)
     try { await downloadFile(attApi.reportCsvPath(month), `attendance-${month}.csv`) } catch { toast('bad', 'Couldn’t download the report.') } finally { setBusy(false) }
   }
-  const cols = ['Working days', 'Present', 'Half days', 'On leave', 'Absent', 'Late', 'No check-out', 'Remote', 'Time in office']
+  const cols = ['Working days', 'Present', 'Half days', 'On leave', 'Absent', 'Late', 'No check-out', 'Remote', 'Time in office', 'Overtime']
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4">
@@ -230,6 +230,7 @@ function Report({ base }: { base: string }) {
                           <td key={i} className={cx('tabular px-3 py-3 text-right', v > 0 && i === 4 && 'font-semibold text-bad', v > 0 && (i === 5 || i === 6) && 'font-semibold text-attention')}><Figure value={Number(v)} /></td>
                         ))}
                         <td className="tabular px-3 py-3 text-right"><Figure value={s.worked_minutes}>{hours(s.worked_minutes)}</Figure></td>
+                        <td className="tabular px-3 py-3 text-right"><Figure value={s.overtime_minutes}>{hours(s.overtime_minutes)}</Figure></td>
                       </tr>
                     ))}
                   </tbody>

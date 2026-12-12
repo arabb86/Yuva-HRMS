@@ -53,9 +53,11 @@ class DayOut(BaseModel):
     remote: str | None  # "work_from_home" / "on_duty" when an approved request covers the day
     late: bool
     late_minutes: int
+    late_covered: bool = False
     left_early: bool
     early_minutes: int
     worked_minutes: int | None
+    overtime_minutes: int = 0
     shift: ShiftTimes | None
     is_corrected: bool
     note: str | None
@@ -72,11 +74,13 @@ class Summary(BaseModel):
     absent: int
     missing_checkout: int
     late: int
+    late_covered: int = 0
     left_early: int
     remote: int
     holidays: int
     weekly_offs: int
     worked_minutes: int
+    overtime_minutes: int = 0
 
 
 class MonthOut(BaseModel):

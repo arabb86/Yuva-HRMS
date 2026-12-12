@@ -92,6 +92,8 @@ export function Flags({ day }: { day: AttendanceDay }) {
   return (
     <>
       {day.late && <Tag>Late by {hours(day.late_minutes)}</Tag>}
+      {day.late_covered && <Tag>Late, covered</Tag>}
+      {day.overtime_minutes > 0 && <Tag>Overtime {hours(day.overtime_minutes)}</Tag>}
       {day.left_early && <Tag>Left {hours(day.early_minutes)} early</Tag>}
       {day.remote && <Tag>{KIND[day.remote]}</Tag>}
       {day.leave && day.leave_half && <Tag>{day.leave}, {day.leave_half === 'first' ? 'morning' : 'afternoon'}</Tag>}
@@ -129,6 +131,7 @@ export function SummaryStrip({ s, leftEarly }: { s: AttendanceSummary; leftEarly
     ['No check-out', s.missing_checkout, 'attention'],
     ['Remote', s.remote],
     ['Time in office', hours(s.worked_minutes)],
+    ...(s.overtime_minutes > 0 ? [['Overtime', hours(s.overtime_minutes)] as [string, string]] : []),
   ]
   return (
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(118px,1fr))]">
@@ -207,7 +210,8 @@ export function MonthCalendar({ data, onOpen }: { data: AttendanceMonth; onOpen:
                 <span className="block text-[14px] font-semibold">{dayText(d)}</span>
                 <span className="tabular block text-[12.5px] text-ink-2">
                   {d.check_in ? `${d.check_in}${d.check_out ? ` – ${d.check_out}` : ''}` : d.remote ? KIND[d.remote] : ''}
-                  {d.late && ' · Late'}
+                  {d.late_covered ? ' · Late, covered' : d.late ? ' · Late' : ''}
+                  {d.overtime_minutes > 0 ? ` · +${hours(d.overtime_minutes)} OT` : ''}
                 </span>
               </span>
               <ChevronRight aria-hidden className="size-4 text-ink-3" />
@@ -265,6 +269,7 @@ export function DayDrawer({ day, onClose, onRequest, onEdit }: {
           {day.check_out ? <>{day.check_out} <span className="text-ink-3">· {day.check_out_network ?? 'Unknown network'}</span></> : <span className="text-ink-3">None</span>}
         </Row>
         <Row icon={Briefcase} label={day.status === 'working' ? 'So far' : 'Time in office'}>{hours(day.worked_minutes)}</Row>
+        {day.overtime_minutes > 0 && <Row icon={CalendarClock} label="Overtime">{hours(day.overtime_minutes)}</Row>}
         {day.note && <Row icon={Pencil} label="Note">{day.note}</Row>}
       </div>
       {day.has_pending_request && <div className="mt-4"><Banner kind="info">A request for this day is waiting for approval.</Banner></div>}
