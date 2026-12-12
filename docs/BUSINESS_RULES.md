@@ -100,6 +100,7 @@ Sources are written as: a decision ID (`D1`, `PA3`); `DEC: <row title> (<date>)`
 | BR-AT-09 | Late means checking in more than the shift's grace period after the start (30 minutes by default on General shift; updated 12 Dec 2026). If the day still reaches full-day hours, the late mark is cancelled ("Late, covered"). | APPROVED | DEC: Late |
 | BR-AT-09a | Overtime is time worked beyond the day's full-day hours, recorded per day and as a monthly total in the attendance report (12 Dec 2026). | APPROVED | DEC: Overtime |
 | BR-AT-09b | Every 3 counted late marks in a month add half an unpaid day in the monthly payroll run (covered late marks do not count). Applies only on calculate/recalculate; finalised runs do not change (12 Dec 2026). | APPROVED | DEC: Late-mark penalty |
+| BR-AT-09c | Absent days with no leave are unpaid by default (`absent_as_unpaid = True`). Before finalising, HR (with pay access, not on their own pay) can remove auto-counted unpaid days for one person with a reason; recorded in the audit log (12 Dec 2026). | APPROVED | DEC: Absent days unpaid |
 | BR-AT-10 | Full day and half day follow the time between check-in and check-out, breaks included: weekdays 9 h (updated 12 Dec 2026) and 4 h, Saturday 4 h and 2 h. Less is absent. | APPROVED | DEC: Full day / half day |
 | BR-AT-11a | Leaving early is always recorded. It is flagged only when HR switches that on (allowance 15 minutes). | PROPOSED | DEC: Left early |
 | BR-AT-11b | Whether leaving early should be flagged. | PENDING | DEC Open (OD-12) |

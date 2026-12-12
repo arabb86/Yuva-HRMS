@@ -206,12 +206,18 @@ function LineDrawer({ run, line, onClose, onSaved }: { run: RunDetail; line: Pay
   const [extra, setExtra] = useState(String(Number(line.extra_unpaid_days)))
   const [hold, setHold] = useState(line.on_hold)
   const [note, setNote] = useState(line.note ?? '')
+  const [rmReason, setRmReason] = useState('')
   const m = useMutation({
     mutationFn: () => payApi.updateLine(month(run), line.id, {
       manual: Object.fromEntries(Object.entries(manual).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)])),
       extra_unpaid_days: Number(extra) || 0, on_hold: hold, note: note.trim() || null,
     }),
     onSuccess: (r) => { onSaved(r); toast('good', 'Saved and recalculated.') },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  const rmAuto = useMutation({
+    mutationFn: () => payApi.removeAutoUnpaid(month(run), line.id, { reason: rmReason.trim() }),
+    onSuccess: (r) => { setRmReason(''); onSaved(r); toast('good', 'Auto-counted unpaid days removed and recalculated.') },
     onError: (e) => toast('bad', errText(e)),
   })
   const unpaid = Number(line.leave_unpaid_days) + Number(line.extra_unpaid_days)
@@ -234,6 +240,22 @@ function LineDrawer({ run, line, onClose, onSaved }: { run: RunDetail; line: Pay
             ))}
             <TextField label="Extra unpaid days" type="number" min={0} step={0.5} value={extra} onChange={(e) => setExtra(e.target.value)}
               hint={`Unpaid days counted: ${num(line.leave_unpaid_days)}${line.late_count > 0 ? ` (includes ${num(line.late_penalty_days)}d from ${line.late_count} late marks)` : ''}.`} />
+            {Number(line.auto_unpaid_days) > Number(line.auto_unpaid_removed_days) && (
+              <div className="flex flex-col gap-2 rounded-xl bg-surface-2 p-3">
+                <p className="text-[12.5px] font-medium text-ink-2">
+                  Auto-counted unpaid days (absent / late penalty): <strong className="text-ink">{num(Number(line.auto_unpaid_days) - Number(line.auto_unpaid_removed_days))}</strong>
+                </p>
+                <TextField label="Reason to remove auto-counted unpaid days" value={rmReason} onChange={(e) => setRmReason(e.target.value)} placeholder="e.g. Approved exception" />
+                <Button variant="secondary" size="sm" disabled={rmReason.trim().length < 3} busy={rmAuto.isPending} onClick={() => rmAuto.mutate()}>
+                  Remove auto-counted unpaid days
+                </Button>
+              </div>
+            )}
+            {Number(line.auto_unpaid_removed_days) > 0 && (
+              <p className="text-[12.5px] text-ink-3">
+                Removed {num(line.auto_unpaid_removed_days)} auto-counted unpaid day(s){line.auto_unpaid_remove_reason ? `: ${line.auto_unpaid_remove_reason}` : ''}.
+              </p>
+            )}
             <TextField label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
             <label className="flex cursor-pointer items-start gap-3">
               <input type="checkbox" className="mt-1 size-[18px] accent-[var(--brand)]" checked={hold} onChange={(e) => setHold(e.target.checked)} />
