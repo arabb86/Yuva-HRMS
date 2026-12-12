@@ -647,6 +647,13 @@ def test_rehire_former_employee(client):
     assert client.post(f"/api/v1/exits/{c1['id']}/complete", headers=s["hr"]).status_code == 200
 
     rehire_join = (today + timedelta(days=5)).isoformat()
+    # A rehire can't skip onboarding, even if the screen is bypassed
+    r_skip = client.post("/api/v1/employees", headers=s["hr"], json={
+        "full_name": "Esha Nair", "personal_email": "esha@example.com", "mobile": "9876543210",
+        "date_of_joining": rehire_join, "employment_type": "full_time",
+        "previous_employee_id": s["emp_id"], "skip_onboarding": True,
+    })
+    assert r_skip.status_code == 400 and r_skip.json()["code"] == "rehire_needs_onboarding"
     r_ok = client.post("/api/v1/employees", headers=s["hr"], json={
         "full_name": "Esha Nair",
         "personal_email": "esha@example.com",

@@ -493,6 +493,10 @@ def create_employee(db: Session, data: EmployeeCreateIn, actor: User, meta: Requ
     if data.skip_onboarding:
         fields["onboarding_completed_at"] = datetime.now(timezone.utc)
     if data.previous_employee_id is not None:
+        if data.skip_onboarding:
+            # A rehire goes through onboarding like any new hire (offboarding brief, task 9).
+            raise bad_request("rehire_needs_onboarding", "A rehire goes through onboarding; untick “Already works here”.",
+                              {"skip_onboarding": "A rehire goes through onboarding."})
         old_emp = db.get(Employee, data.previous_employee_id)
         if old_emp is None:
             raise not_found("Former employee record not found.")
