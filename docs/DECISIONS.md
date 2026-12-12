@@ -129,7 +129,7 @@ the code does not assume an answer.
 | Missing check-out | A past day with a check-in and no check-out shows "No check-out" until corrected; no automatic check-out | `app/services/attendance.py` |
 | Check-in rules | One check-in a day; check-out can be repeated and the latest counts; nothing before the joining date | `app/services/attendance.py` |
 | Work from home / on duty | A request for up to 31 days, from 30 days back to 90 days ahead. Once approved the days count as present even without a check-in, and check-in works from any network | `app/services/attendance.py` |
-| Corrections | For today or up to 60 days back; one waiting request per day; approved times replace the recorded ones | `app/services/attendance.py` |
+| Corrections | Current or previous calendar month only (no monthly limit; replaces the 60-day rule, 12 Dec 2026); refused if that day's timesheet is approved ("This day's timesheet is approved. Ask HR to correct it."); approving a correction is refused if that month's payroll is finalised; approved times replace the recorded ones | `app/services/attendance.py` |
 | Approver | Parallel approvers (D1–D2, implemented for attendance 12 Dec 2026): reporting manager (with `team.approve`) and HR (`attendance.manage`) are both notified; whoever acts first approves or rejects (rejecting needs a reason). Without a manager, HR alone; HR's own go to the chosen person. Nobody approves their own | `can_review()`, `_parallel_deciders()` |
 | HR corrections | HR can set or clear any day's times with a note; not their own days | Employee attendance page |
 | Statuses | Worked out when read, never stored, so rule changes apply to past days too. A day keeps the shift times it had when first recorded | `build_day()` |

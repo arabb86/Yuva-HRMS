@@ -313,11 +313,62 @@ def test_attendance_request_emails(client):
     assert "No proof" in email_service.OUTBOX[0].get_body(preferencelist=("plain",)).get_content()
 
 
+def test_employee_corrections_window_and_finalized_payroll(client):
+    s = _setup(client)
+    from app.models import PayrollRun, RunStatus, Timesheet, TimesheetStatus
+    from app.services.attendance import org_today
+
+    today = org_today()
+    prev_month_end = today.replace(day=1) - timedelta(days=1)
+    prev_month_start = prev_month_end.replace(day=1)
+    two_months_back = (prev_month_start - timedelta(days=1)).replace(day=15)
+
+    # 1. Two months back is refused.
+    r_old = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                        json={"kind": "correction", "start_date": two_months_back.isoformat(),
+                              "check_in_time": "10:00", "check_out_time": "19:00", "reason": "Too old"})
+    assert r_old.status_code == 400 and r_old.json()["code"] == "invalid_date"
+
+    # 2. Day in previous month with an approved timesheet is refused with the exact message.
+    d_ts = prev_month_start + timedelta(days=1)
+    d_free = prev_month_start + timedelta(days=2)
+    with SessionLocal() as db:
+        db.add(Timesheet(employee_id=s["ids"]["emp"], work_date=d_ts, status=TimesheetStatus.approved, total_minutes=480))
+        db.commit()
+    r_ts = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={"kind": "correction", "start_date": d_ts.isoformat(),
+                             "check_in_time": "10:00", "check_out_time": "19:00", "reason": "Late punch"})
+    assert r_ts.status_code == 409
+    assert r_ts.json()["message"] == "This day's timesheet is approved. Ask HR to correct it."
+
+    # 3. Day in previous month without a timesheet is accepted.
+    r_ok = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={"kind": "correction", "start_date": d_free.isoformat(),
+                             "check_in_time": "10:00", "check_out_time": "19:00", "reason": "No punch"})
+    assert r_ok.status_code == 201
+    req_id = r_ok.json()["id"]
+
+    # 4. Approving a correction for a month whose payroll is finalised is refused.
+    with SessionLocal() as db:
+        db.add(PayrollRun(month=prev_month_start, status=RunStatus.finalized, version=1))
+        db.commit()
+    r_fin = client.post(f"/api/v1/attendance/requests/{req_id}/approve", headers=s["hr"], json={"note": None})
+    assert r_fin.status_code == 409
+    assert r_fin.json()["message"] == "Payroll for this month is finalised. Reopen it first."
+
+
 # ---------------------------------------------------------------- requests and approvals
 
 def test_correction_goes_to_hr(client):
     s = _setup(client)
-    fri = date(2026, 10, 9)
+    from app.services.attendance import org_today
+
+    today = org_today()
+    last_month_end = today.replace(day=1) - timedelta(days=1)
+    fri = last_month_end
+    while fri.weekday() >= 5:
+        fri -= timedelta(days=1)
+    mon_str = fri.strftime("%Y-%m")
     body = {"kind": "correction", "start_date": fri.isoformat(), "check_in_time": "10:00", "check_out_time": "19:00",
             "reason": "Office internet was down"}
     assert client.post("/api/v1/me/attendance/requests", headers=s["emp"],
@@ -329,7 +380,7 @@ def test_correction_goes_to_hr(client):
     req = r.json()
     assert req["status"] == "pending" and req["can_cancel"] and not req["can_review"]
     assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=body).json()["code"] == "request_exists"
-    month = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
+    month = client.get(f"/api/v1/me/attendance?month={mon_str}", headers=s["emp"]).json()
     assert next(x for x in month["days"] if x["date"] == fri.isoformat())["has_pending_request"]
 
     # HR sees it; nobody else does; the employee can't approve their own.
@@ -343,13 +394,13 @@ def test_correction_goes_to_hr(client):
     r = client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={"note": "OK"})
     assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Harsh Pal"
     assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={}).json()["code"] == "already_reviewed"
-    day = next(x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]
+    day = next(x for x in client.get(f"/api/v1/me/attendance?month={mon_str}", headers=s["emp"]).json()["days"]
                if x["date"] == fri.isoformat())
     assert day["status"] == "present" and day["is_corrected"] and day["check_in"] == "10:00"
 
     # Only HR sees other people's attendance.
-    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["other"]).status_code == 404
-    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["admin"]).status_code == 404
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={mon_str}", headers=s["other"]).status_code == 404
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={mon_str}", headers=s["admin"]).status_code == 404
     for who in ("emp", "admin"):
         assert client.get("/api/v1/attendance/register", headers=s[who]).status_code == 403
 

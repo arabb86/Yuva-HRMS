@@ -38,10 +38,14 @@ from app.models import (
     EmploymentStatus,
     Holiday,
     OfficeNetwork,
+    PayrollRun,
     RequestKind,
     RequestStatus,
+    RunStatus,
     Shift,
     ShiftDay,
+    Timesheet,
+    TimesheetStatus,
     User,
 )
 from app.schemas.attendance import (
@@ -78,9 +82,19 @@ from app.services.staff import staff
 
 REMOTE = (RequestKind.work_from_home, RequestKind.on_duty)
 KIND_LABELS = {RequestKind.correction: "Correction", RequestKind.work_from_home: "Work from home", RequestKind.on_duty: "On duty"}
-CORRECTION_DAYS_BACK = 60
 REMOTE_DAYS_BACK = 30
 REMOTE_DAYS_AHEAD = 90
+
+
+def _prev_month_start(today: date) -> date:
+    return (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+def _payroll_finalized(db: Session, d: date) -> bool:
+    return db.scalar(select(PayrollRun.id).where(
+        PayrollRun.month == d.replace(day=1),
+        PayrollRun.status == RunStatus.finalized,
+    ).limit(1)) is not None
 
 
 # ---------------------------------------------------------------- time helpers
@@ -793,9 +807,15 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     if data.kind == RequestKind.correction:
         if data.start_date > today:
             raise bad_request("invalid_date", "You can correct only today or earlier.", {"start_date": "Choose today or earlier."})
-        if data.start_date < today - timedelta(days=CORRECTION_DAYS_BACK):
-            raise bad_request("invalid_date", f"Corrections can go back {CORRECTION_DAYS_BACK} days. Ask HR for older days.",
-                              {"start_date": "Too far back."})
+        if data.start_date < _prev_month_start(today):
+            raise bad_request("invalid_date", "Corrections are allowed for the current or previous month only. Ask HR for older days.",
+                              {"start_date": "Current or previous month only."})
+        ts_approved = db.scalar(select(Timesheet.id).where(
+            Timesheet.employee_id == emp.id, Timesheet.work_date == data.start_date,
+            Timesheet.status == TimesheetStatus.approved).limit(1))
+        if ts_approved is not None:
+            raise conflict("timesheet_approved", "This day's timesheet is approved. Ask HR to correct it.",
+                           {"start_date": "Timesheet is approved."})
         row = db.scalar(select(AttendanceDay).where(AttendanceDay.employee_id == emp.id, AttendanceDay.work_date == data.start_date))
         if data.check_in_time is None and (row is None or row.check_in_at is None):
             raise bad_request("check_in_needed", "There’s no check-in that day, so give the check-in time too.",
@@ -926,6 +946,8 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
     when = notif.short_date_range(req.start_date, req.end_date)
 
     if approve and req.kind == RequestKind.correction:
+        if _payroll_finalized(db, req.start_date):
+            raise conflict("payroll_finalized", "Payroll for this month is finalised. Reopen it first.")
         row = _upsert_row(db, req.employee, req.start_date)
         _set_times(row, req.start_date, req.check_in_time, req.check_out_time, clear_missing=False, label="Correction")
         row.note = f"Correction approved: {req.reason}"[:500]
