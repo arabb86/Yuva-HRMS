@@ -29,7 +29,7 @@ export const STATUS: Record<DayStatus, { label: string; tone: Tone }> = {
   not_employed: { label: '', tone: 'neutral' },
 }
 
-export const KIND: Record<RequestKind, string> = { correction: 'Correction', work_from_home: 'Work from home', on_duty: 'On duty' }
+export const KIND: Record<RequestKind, string> = { correction: 'Correction', work_from_home: 'Work from home', on_duty: 'Client site' }
 export const REQ_STATUS: Record<AttendanceRequest['status'], { label: string; tone: Tone }> = {
   pending: { label: 'Waiting', tone: 'attention' },
   manager_approved: { label: 'Waiting for HR', tone: 'brand' },
@@ -293,14 +293,13 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
   const [pickedKind, setKind] = useState<RequestKind>(initial.kind)
   const kind: RequestKind = pickedKind === 'work_from_home' && !allowWfh ? 'on_duty' : pickedKind
   const [start, setStart] = useState(initial.date ?? localDate())
-  const [end, setEnd] = useState(initial.date ?? localDate())
   const [ci, setCi] = useState(initial.day?.check_in ?? '')
   const [co, setCo] = useState(initial.day?.check_out ?? '')
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
   const m = useMutation({
     mutationFn: () => attApi.createRequest({
-      kind, start_date: start, end_date: kind === 'correction' || kind === 'work_from_home' ? start : end, reason: reason.trim(),
+      kind, start_date: start, end_date: start, reason: reason.trim(),
       check_in_time: kind === 'correction' ? ci || null : null, check_out_time: kind === 'correction' ? co || null : null,
     }),
     onSuccess: async () => {
@@ -326,7 +325,7 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
           <select id="req-kind" value={kind} onChange={(e) => setKind(e.target.value as RequestKind)} className={selectCls}>
             <option value="correction">Fix my check-in or check-out</option>
             {allowWfh && <option value="work_from_home">Work from home</option>}
-            <option value="on_duty">On duty (travel, client site)</option>
+            <option value="on_duty">Client site (travel, off-site)</option>
           </select>
         </div>
         {kind === 'correction' ? (
@@ -337,18 +336,14 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
               <TextField label="Check-out time" type="time" value={co} onChange={(e) => setCo(e.target.value)} />
             </div>
           </>
-        ) : kind === 'work_from_home' ? (
-          <>
-            <TextField label="Date" type="date" value={start} onChange={(e) => { setStart(e.target.value); setEnd(e.target.value) }} />
-            <p className="-mt-1 text-[13px] text-ink-3">One date per request. Once approved, that day counts as present.</p>
-          </>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-4">
-              <TextField label="From" type="date" value={start} onChange={(e) => { setStart(e.target.value); if (end < e.target.value) setEnd(e.target.value) }} />
-              <TextField label="To" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
-            </div>
-            <p className="-mt-1 text-[13px] text-ink-3">Once approved, those days count as present, and you can check in from anywhere.</p>
+            <TextField label="Date" type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+            <p className="-mt-1 text-[13px] text-ink-3">
+              {kind === 'work_from_home'
+                ? 'One date per request. Once approved, that day counts as present.'
+                : 'One date per request. Once approved, that day counts as present (check-in still requires the office network).'}
+            </p>
           </>
         )}
         <div className="flex flex-col gap-1.5">

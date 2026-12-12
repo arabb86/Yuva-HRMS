@@ -81,7 +81,7 @@ from app.services.email import OutgoingEmail, queue_email
 from app.services.staff import staff
 
 REMOTE = (RequestKind.work_from_home, RequestKind.on_duty)
-KIND_LABELS = {RequestKind.correction: "Correction", RequestKind.work_from_home: "Work from home", RequestKind.on_duty: "On duty"}
+KIND_LABELS = {RequestKind.correction: "Correction", RequestKind.work_from_home: "Work from home", RequestKind.on_duty: "Client site"}
 REMOTE_DAYS_BACK = 30
 REMOTE_DAYS_AHEAD = 90
 
@@ -653,7 +653,7 @@ def report_csv(month: str, rows: list[ReportRow]) -> str:
 def _approved_remote(db: Session, emp_id: uuid.UUID, d: date) -> RequestKind | None:
     return db.scalar(select(AttendanceRequest.kind).where(
         AttendanceRequest.employee_id == emp_id, AttendanceRequest.status == RequestStatus.approved,
-        AttendanceRequest.kind.in_(REMOTE), AttendanceRequest.start_date <= d, AttendanceRequest.end_date >= d).limit(1))
+        AttendanceRequest.kind == RequestKind.work_from_home, AttendanceRequest.start_date <= d, AttendanceRequest.end_date >= d).limit(1))
 
 
 def today_view(db: Session, user: User, ip: IPAddress | None) -> TodayOut:
@@ -662,7 +662,7 @@ def today_view(db: Session, user: User, ip: IPAddress | None) -> TodayOut:
     ctx = load_context(db, [emp.id], today, today)
     day = build_day(emp, today, ctx)
     net = match_network(db, ip)
-    allowed = net is not None or day.remote is not None
+    allowed = net is not None or day.remote == RequestKind.work_from_home.value
     starts_on = emp.date_of_joining if emp.date_of_joining and emp.date_of_joining > today else None
     first_day = build_day(emp, starts_on, load_context(db, [emp.id], starts_on, starts_on)) if starts_on else None
     return TodayOut(
@@ -829,6 +829,8 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
                 raise forbidden("wfh_disabled", "Work from home requests are currently switched off.")
             if data.end_date != data.start_date:
                 raise bad_request("invalid_date", "Work from home requests cover one date only.", {"end_date": "One date only."})
+        elif data.kind == RequestKind.on_duty and data.end_date != data.start_date:
+            raise bad_request("invalid_date", "Client site requests cover one date only.", {"end_date": "One date only."})
         if data.start_date < today - timedelta(days=REMOTE_DAYS_BACK) or data.end_date > today + timedelta(days=REMOTE_DAYS_AHEAD):
             raise bad_request("invalid_date", f"Choose dates from {REMOTE_DAYS_BACK} days ago to {REMOTE_DAYS_AHEAD} days ahead.",
                               {"start_date": "Outside the allowed dates."})

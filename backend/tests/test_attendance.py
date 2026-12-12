@@ -491,6 +491,44 @@ def test_wfh_switch_and_one_day_rule(client):
     assert app_r.status_code == 200 and app_r.json()["status"] == "approved"
 
 
+def test_client_site_requests(client, at):
+    s = _setup(client)
+    from app.models import AttendanceRequest, RequestKind, RequestStatus
+    from app.services import email as email_service
+
+    today = svc.org_today()
+    # Two-day Client site request is refused.
+    two_days = {"kind": "on_duty", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
+                "reason": "Client visit"}
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=two_days).status_code == 422
+
+    # One-day Client site request is accepted and email uses "client site".
+    email_service.OUTBOX.clear()
+    one_day = {"kind": "on_duty", "start_date": today.isoformat(), "end_date": today.isoformat(), "reason": "Client visit"}
+    r = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=one_day)
+    assert r.status_code == 201
+    assert "client site" in email_service.OUTBOX[0]["Subject"].lower()
+
+    # Approved Client site counts as present, but check-in from outside office network is still refused.
+    assert client.post(f"/api/v1/attendance/requests/{r.json()['id']}/approve", headers=s["hr"], json={"note": None}).status_code == 200
+    home = at(HOME)
+    assert home.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 403
+    today_card = home.get("/api/v1/me/attendance/today", headers=s["emp"]).json()
+    assert today_card["day"]["status"] == "present" and today_card["day"]["remote"] == "on_duty"
+
+    # Legacy waiting multi-day on_duty request can still be approved as-is.
+    with SessionLocal() as db:
+        legacy = AttendanceRequest(
+            employee_id=s["ids"]["solo"], kind=RequestKind.on_duty,
+            start_date=today + timedelta(days=2), end_date=today + timedelta(days=4),
+            reason="Legacy multi-day", status=RequestStatus.pending,
+        )
+        db.add(legacy)
+        db.commit()
+        legacy_id = legacy.id
+    assert client.post(f"/api/v1/attendance/requests/{legacy_id}/approve", headers=s["hr"], json={"note": None}).status_code == 200
+
+
 def test_hr_fixes_days_but_not_their_own(client):
     s = _setup(client)
     d = date(2026, 10, 8)

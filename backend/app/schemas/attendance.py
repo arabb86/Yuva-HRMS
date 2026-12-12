@@ -135,8 +135,8 @@ class RequestIn(BaseModel):
     def check(self):
         if self.end_date is None or self.kind == RequestKind.correction:
             self.end_date = self.start_date
-        if self.kind == RequestKind.work_from_home and self.end_date != self.start_date:
-            raise ValueError("Work from home requests cover one date only.")
+        if self.kind in (RequestKind.work_from_home, RequestKind.on_duty) and self.end_date != self.start_date:
+            raise ValueError("Ask for one date at a time.")
         if self.end_date < self.start_date:
             raise ValueError("The end date can’t be before the start date.")
         if (self.end_date - self.start_date).days > 30:
