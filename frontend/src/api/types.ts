@@ -466,7 +466,7 @@ export type AttendanceDay = {
 }
 
 export type AttendanceSummary = {
-  working_days: number; on_leave: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number; late_covered: number
+  working_days: number; on_leave: number; present: number; half_day: number; absent: number; missing_checkout: number; late: number; late_covered: number; late_penalty_days: number
   left_early: number; remote: number; holidays: number; weekly_offs: number; worked_minutes: number; overtime_minutes: number
 }
 
@@ -680,7 +680,7 @@ export type PayTotals = { people: number; on_hold: number; gross: string; employ
 export type RunSummary = { id: string; month: string; status: 'draft' | 'finalized'; version: number; finalized_at: string | null; finalized_by: string | null; totals: PayTotals }
 export type PayLine = {
   id: string; employee: EmployeeListItem; on_hold: boolean; manual: Record<string, string>; extra_unpaid_days: string; note: string | null
-  annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; paid_days: string
+  annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; late_count: number; late_penalty_days: string; paid_days: string
   gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]; exceptions: PayIssue[]; can_edit: boolean
 }
 export type RunDetail = RunSummary & {

@@ -132,6 +132,8 @@ class PayrollLine(UUIDPk, Base):
     period_days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)  # the divisor
     employed_days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)
     leave_unpaid_days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)
+    late_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    late_penalty_days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)
     paid_days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=0)
     gross: Mapped[Decimal] = mapped_column(Money, nullable=False, default=0)
     employer_costs: Mapped[Decimal] = mapped_column(Money, nullable=False, default=0)

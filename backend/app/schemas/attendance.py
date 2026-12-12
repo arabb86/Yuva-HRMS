@@ -75,6 +75,7 @@ class Summary(BaseModel):
     missing_checkout: int
     late: int
     late_covered: int = 0
+    late_penalty_days: float = 0.0
     left_early: int
     remote: int
     holidays: int

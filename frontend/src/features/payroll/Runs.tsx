@@ -155,7 +155,10 @@ export function RunPage() {
                                 {!x.on_hold && block && <span className="inline-flex items-center gap-1 text-[12.5px] text-bad"><AlertTriangle aria-hidden className="size-3.5" />Fix</span>}
                                 {!x.on_hold && !block && warn && <span className="inline-flex items-center gap-1 text-[12.5px] text-attention"><AlertTriangle aria-hidden className="size-3.5" />Check</span>}
                               </span>
-                              <span className="tabular block text-[12.5px] text-ink-3">{x.employee.employee_id} · {money(x.annual_ctc)} CTC</span>
+                              <span className="tabular block text-[12.5px] text-ink-3">
+                                {x.employee.employee_id} · {money(x.annual_ctc)} CTC
+                                {x.late_count > 0 && ` · ${x.late_count} late (${num(x.late_penalty_days)}d penalty)`}
+                              </span>
                             </span>
                           </span>
                         </td>
@@ -230,7 +233,7 @@ function LineDrawer({ run, line, onClose, onSaved }: { run: RunDetail; line: Pay
                 hint={c.kind === 'deduction' ? 'A deduction' : 'An earning'} />
             ))}
             <TextField label="Extra unpaid days" type="number" min={0} step={0.5} value={extra} onChange={(e) => setExtra(e.target.value)}
-              hint={`Unpaid leave already counted: ${num(line.leave_unpaid_days)} ${Number(line.leave_unpaid_days) === 1 ? 'day' : 'days'}.`} />
+              hint={`Unpaid days counted: ${num(line.leave_unpaid_days)}${line.late_count > 0 ? ` (includes ${num(line.late_penalty_days)}d from ${line.late_count} late marks)` : ''}.`} />
             <TextField label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
             <label className="flex cursor-pointer items-start gap-3">
               <input type="checkbox" className="mt-1 size-[18px] accent-[var(--brand)]" checked={hold} onChange={(e) => setHold(e.target.checked)} />

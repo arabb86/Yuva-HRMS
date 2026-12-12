@@ -243,3 +243,48 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
     assert bank.startswith("Employee ID,Name,Bank,IFSC") and "Sam Iyer" not in bank
     runs = client.get("/api/v1/payroll/runs", headers=s["hr"]).json()
     assert runs[0]["status"] == "finalized" and runs[0]["totals"]["people"] == 2
+
+
+def test_late_mark_penalty_and_finalized_freeze(client):
+    s = _setup(client)
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    ids = _comp_ids(client, s["hr"])
+    emp_id = s["ids"]["emp"]
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                json={"annual_ctc": 600000, "effective_from": "2024-01-01",
+                      "overrides": {ids["PF"]: {"enabled": True}, ids["PF_ER"]: {"enabled": True}}})
+    from tests.test_attendance import _put_day
+
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+    # Pick 10 weekdays in LAST month: 7 counted late marks + 1 covered late mark
+    weekdays = [LAST + timedelta(days=i) for i in range((LAST_END - LAST).days + 1) if (LAST + timedelta(days=i)).weekday() < 5]
+    for d in weekdays[:7]:
+        _put_day(emp_id, d, "10:45", "19:00")  # counted late mark
+    _put_day(emp_id, weekdays[7], "10:45", "19:50")  # Late, covered -> not counted
+
+    rep = client.get(f"/api/v1/attendance/report?month={MONTH}", headers=s["hr"]).json()
+    emp_rep = next(r for r in rep if r["employee"]["id"] == str(emp_id))["summary"]
+    assert emp_rep["late"] == 7 and emp_rep["late_covered"] == 1 and emp_rep["late_penalty_days"] == 1.0
+
+    client.put("/api/v1/payroll/settings", headers=s["hr"], json={"lop_basis": "calendar", "absent_as_unpaid": False})
+    run = client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()
+    line = next(x for x in run["lines"] if x["employee"]["id"] == str(emp_id))
+    assert line["late_count"] == 7
+    assert D(line["late_penalty_days"]) == D("1.00")
+    assert D(line["leave_unpaid_days"]) == D("1.00")
+    paid_before = D(line["paid_days"])
+    net_before = D(line["net"])
+
+    fin = client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"]).json()
+    assert fin["status"] == "finalized"
+    slip_before = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
+
+    # Adding 2 more counted late marks after finalisation must not change the finalised run or payslip.
+    for d in weekdays[8:10]:
+        _put_day(emp_id, d, "10:45", "19:00")
+    run_after = client.get(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()
+    line_after = next(x for x in run_after["lines"] if x["employee"]["id"] == str(emp_id))
+    assert line_after["late_count"] == 7 and D(line_after["paid_days"]) == paid_before and D(line_after["net"]) == net_before
+    slip_after = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
+    assert slip_after["net"] == slip_before["net"]

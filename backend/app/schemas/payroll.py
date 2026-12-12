@@ -215,6 +215,8 @@ class LineOut(BaseModel):
     period_days: Decimal
     employed_days: Decimal
     leave_unpaid_days: Decimal
+    late_count: int = 0
+    late_penalty_days: Decimal = Decimal(0)
     paid_days: Decimal
     gross: Decimal
     employer_costs: Decimal

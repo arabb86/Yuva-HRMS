@@ -545,11 +545,13 @@ def summarise(days: list[DayOut]) -> Summary:
     today = org_today()
     counted = [d for d in days if d.status not in ("not_employed", "upcoming") and d.date <= today]  # planned leave isn't counted yet
     c = lambda s: sum(1 for d in counted if d.status == s)  # noqa: E731
+    late_count = sum(1 for d in counted if d.late)
     return Summary(
         working_days=sum(1 for d in counted if d.day_type == "working"),
         on_leave=sum((0.5 if d.leave_half else 1.0) for d in counted if d.leave and d.day_type == "working"),
         present=c("present"), half_day=c("half_day"), absent=c("absent"), missing_checkout=c("missing_checkout"),
-        late=sum(1 for d in counted if d.late), late_covered=sum(1 for d in counted if d.late_covered),
+        late=late_count, late_covered=sum(1 for d in counted if d.late_covered),
+        late_penalty_days=(late_count // 3) * 0.5,
         left_early=sum(1 for d in counted if d.left_early),
         remote=sum(1 for d in counted if d.remote and d.day_type == "working"),
         holidays=sum(1 for d in counted if d.day_type == "holiday"),
@@ -622,11 +624,11 @@ def report_csv(month: str, rows: list[ReportRow]) -> str:
     out = io.StringIO()
     w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Department", "Working days", "Present", "Half days", "On leave", "Absent", "Missing check-out",
-                "Late", "Left early", "Remote days", "Holidays", "Hours in office", "Overtime (h)"])
+                "Late", "Late penalty (days)", "Left early", "Remote days", "Holidays", "Hours in office", "Overtime (h)"])
     for r in rows:
         s, e = r.summary, r.employee
         w.writerow([e.employee_id, e.full_name, e.department.name if e.department else "", s.working_days, s.present,
-                    s.half_day, s.on_leave, s.absent, s.missing_checkout, s.late, s.left_early, s.remote, s.holidays,
+                    s.half_day, s.on_leave, s.absent, s.missing_checkout, s.late, s.late_penalty_days, s.left_early, s.remote, s.holidays,
                     f"{s.worked_minutes / 60:.1f}", f"{s.overtime_minutes / 60:.1f}"])
     return out.getvalue()
 
