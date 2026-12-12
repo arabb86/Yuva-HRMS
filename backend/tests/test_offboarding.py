@@ -611,6 +611,9 @@ def test_final_settlement_due_date(client, monkeypatch):
     monkeypatch.setattr(off_svc, "org_today", lambda: date(2027, 4, 23))
     monkeypatch.setattr(att_svc, "org_today", lambda: date(2027, 4, 23))
     s = _setup(client)
+    # HR renames the item; the alert still follows it (12 Dec 2026: found by a fixed key, not its title)
+    tpl = next(t for t in client.get("/api/v1/exit-checklist", headers=s["hr"]).json() if t["title"].startswith("Final settlement"))
+    assert client.patch(f"/api/v1/exit-checklist/{tpl['id']}", headers=s["hr"], json={"title": "Salary paid to the leaver"}).status_code == 200
 
     case = client.post("/api/v1/exits", headers=s["hr"], json={
         "employee_id": s["emp_id"], "exit_type": "termination", "last_working_day": "2027-03-02",
@@ -627,7 +630,10 @@ def test_final_settlement_due_date(client, monkeypatch):
     assert len(due) == 1 and due[0]["due_date"] == "2027-05-01"
 
     # Tick Final settlement -> disappears from HR's Home
-    fs_item = next(i for i in case["items"] if i["title"].startswith("Final settlement"))
+    fs_item = next(i for i in case["items"] if i["title"] == "Salary paid to the leaver")
+    other = next(i for i in case["items"] if i["title"].startswith("Return ID card"))
+    client.patch(f"/api/v1/exits/{case['id']}/items/{other['id']}", headers=s["hr"], json={"done": True})
+    assert len(client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["settlements_due"]) == 1  # another item doesn't clear it
     assert client.patch(f"/api/v1/exits/{case['id']}/items/{fs_item['id']}", headers=s["hr"], json={"done": True}).status_code == 200
     assert client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["settlements_due"] == []
 

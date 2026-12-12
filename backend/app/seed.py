@@ -163,6 +163,8 @@ DEFAULT_EXIT_CHECKLIST = [
     ("Accounts and finance clearance (advances, dues)", None, "hr_finance", "No-dues form"),
     ("Final settlement (salary)", None, "hr_finance", None),
 ]
+# The item HR's Home settlement alert follows (12 Dec 2026).
+FINAL_SETTLEMENT_TITLE = "Final settlement (salary)"
 
 
 def ensure_exit_checklist(db: Session) -> None:
@@ -172,6 +174,7 @@ def ensure_exit_checklist(db: Session) -> None:
         db.add(ExitChecklistTemplate(
             title=title, description=description, owner_role=owner_role,
             file_required_label=file_required_label, position=i,
+            system_key="final_settlement" if title == FINAL_SETTLEMENT_TITLE else None,
         ))
     db.commit()
     print(f"Added {len(DEFAULT_EXIT_CHECKLIST)} default exit checklist items.")

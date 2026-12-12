@@ -35,6 +35,8 @@ class ExitChecklistTemplate(UUIDPk, Timestamps, Base):
     description: Mapped[str | None] = mapped_column(String(300))
     owner_role: Mapped[str] = mapped_column(String(20), nullable=False, default="hr")  # manager | hr | hr_finance
     file_required_label: Mapped[str | None] = mapped_column(String(100))
+    # Fixed key for items the app looks for (today only "final_settlement"); HR can rename the title freely.
+    system_key: Mapped[str | None] = mapped_column(String(30))
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
@@ -102,6 +104,8 @@ class ExitChecklistItem(UUIDPk, Base):
     description: Mapped[str | None] = mapped_column(String(300))
     owner_role: Mapped[str] = mapped_column(String(20), nullable=False, default="hr")  # manager | hr | hr_finance
     file_required_label: Mapped[str | None] = mapped_column(String(100))
+    # Fixed key for items the app looks for (today only "final_settlement"); HR can rename the title freely.
+    system_key: Mapped[str | None] = mapped_column(String(30))
     file_storage_key: Mapped[str | None] = mapped_column(String(300))
     file_name: Mapped[str | None] = mapped_column(String(255))
     file_content_type: Mapped[str | None] = mapped_column(String(100))

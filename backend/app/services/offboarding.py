@@ -597,6 +597,7 @@ def _copy_checklist(db: Session, case: ExitCase) -> None:
         case.items.append(ExitChecklistItem(
             title=t.title, description=t.description,
             owner_role=t.owner_role, file_required_label=t.file_required_label, position=i,
+            system_key=t.system_key,
         ))
 
 
@@ -1103,7 +1104,7 @@ def settlements_due(db: Session) -> list[SettlementDueOut]:
     ).unique().all()
     out: list[SettlementDueOut] = []
     for c in cases:
-        fs_items = [i for i in c.items if i.title.lower().startswith("final settlement")]
+        fs_items = [i for i in c.items if i.system_key == "final_settlement"]
         if fs_items and all(i.done_at is not None for i in fs_items):
             continue
         due = c.last_working_day + timedelta(days=60)
