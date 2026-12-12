@@ -118,6 +118,11 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* Lock the page behind an open drawer or dialog, so only the panel scrolls. */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
 dialog::backdrop {
   background: rgb(10 14 24 / 0.42);
   backdrop-filter: blur(2px);
