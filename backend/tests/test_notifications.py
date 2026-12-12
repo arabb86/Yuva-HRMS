@@ -210,6 +210,7 @@ def test_domain_events_create_safe_notifications(client, db):
     assert all("SECRET_MEDICAL_REASON_123" not in n["text"] for n in emp_notifs)
 
     # 3. Attendance request created -> HR notified; reviewed -> employee notified
+    client.put("/api/v1/attendance/rules", headers=auth(hr_tok), json={"allow_wfh_requests": True})
     att_res = client.post(
         "/api/v1/me/attendance/requests",
         headers=auth(emp_tok),
