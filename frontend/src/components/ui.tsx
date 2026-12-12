@@ -407,7 +407,7 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
               <X aria-hidden className="size-[18px]" />
             </Button>
           </div>
-          <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+          <div className="relative flex-1 overflow-y-auto px-6 py-5">{children}</div>
           {footer && <div className="flex justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
         </div>
       )}
