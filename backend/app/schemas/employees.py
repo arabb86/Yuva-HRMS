@@ -187,6 +187,27 @@ class InviteState(BaseModel):
     can_remind: bool = False
 
 
+class PreviousEmploymentOut(BaseModel):
+    id: uuid.UUID
+    employee_id: str
+    full_name: str
+    date_of_joining: date | None
+    date_of_exit: date | None
+
+
+class FormerEmployeeOut(BaseModel):
+    id: uuid.UUID
+    employee_id: str
+    full_name: str
+    personal_email: str
+    mobile: str | None
+    date_of_joining: date | None
+    date_of_exit: date | None
+    exit_type: str | None
+    eligible: bool
+    ineligible_reason: str | None
+
+
 class EmployeeDetail(EmployeeListItem):
     onboarding_status: str
     probation_end_date: date | None = None
@@ -206,6 +227,7 @@ class EmployeeDetail(EmployeeListItem):
     bank_name: str | None = None
     emergency_contacts: list[EmergencyContactOut] | None = None
     invite: InviteState | None = None  # HR only
+    previous_employee: PreviousEmploymentOut | None = None
     viewer: Viewer
 
 
@@ -245,6 +267,7 @@ class EmployeeCreateIn(BaseModel):
     skip_onboarding: bool = False
     # Roles HR gives at the start (23 Nov 2026). Any role except the System Admin's; Employee if left out.
     roles: list[str] = Field(default_factory=lambda: ["employee"])
+    previous_employee_id: uuid.UUID | None = None
 
     clean_n = field_validator("full_name")(classmethod(lambda cls, v: _clean(v)))
     clean_m = field_validator("mobile")(classmethod(lambda cls, v: _required_mobile(v)))

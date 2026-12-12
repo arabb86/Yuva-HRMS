@@ -18,6 +18,7 @@ from app.schemas.employees import (
     EmployeeDetail,
     EmployeeListItem,
     EmployeeUpdateIn,
+    FormerEmployeeOut,
     HistoryItem,
     OrgItemIn,
     OrgItemOut,
@@ -91,6 +92,11 @@ def list_employees(
 ):
     return _list(db, q, department_id, designation_id, location_id, employment_type,
                  status_filter, page, page_size, sort, manager_id=manager_id)
+
+
+@router.get("/employees/former-for-rehire", response_model=list[FormerEmployeeOut])
+def former_for_rehire(_: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    return svc.list_former_for_rehire(db)
 
 
 @router.post("/employees", response_model=EmployeeDetail, status_code=status.HTTP_201_CREATED)

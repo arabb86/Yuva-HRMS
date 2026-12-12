@@ -1,7 +1,7 @@
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -9,6 +9,7 @@ from app.core.deps import current_user, require
 from app.core.errors import not_found
 from app.models import User
 from app.schemas.offboarding import (
+    BuyoutDecisionIn,
     CancelIn,
     ExitAcceptIn,
     ExitListItem,
@@ -16,13 +17,18 @@ from app.schemas.offboarding import (
     ExitStartIn,
     ExitSummary,
     ExitUpdateIn,
+    OffboardingSettingsOut,
+    OffboardingSettingsPatch,
     ResignationIn,
     TemplateItemIn,
     TemplateItemOut,
     TemplateItemPatch,
     TickIn,
+    WithdrawDecisionIn,
+    WithdrawRequestIn,
 )
 from app.services import offboarding as svc
+from app.services import settings as settings_svc
 from app.services.audit import RequestMeta
 from app.services.email import deliver
 
@@ -56,7 +62,31 @@ def withdraw_resignation(request: Request, user: User = Depends(current_user), d
     svc.withdraw(db, case, user, RequestMeta.from_request(request))
 
 
+@router.post("/me/resignation/request-withdraw", response_model=ExitOut)
+def request_withdraw_resignation(body: WithdrawRequestIn, request: Request, user: User = Depends(current_user),
+                                 db: Session = Depends(get_db)):
+    case = svc.my_open_exit(db, user)
+    if case is None:
+        raise not_found("You have no exit in progress.")
+    svc.request_withdraw(db, case, user, body.reason, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
 # ---------------------------------------------------------------- HR lists and settings
+
+@router.get("/offboarding/settings", response_model=OffboardingSettingsOut)
+def get_offboarding_settings(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    return OffboardingSettingsOut(**settings_svc.get(db, "offboarding"))
+
+
+@router.patch("/offboarding/settings", response_model=OffboardingSettingsOut)
+def update_offboarding_settings(body: OffboardingSettingsPatch, request: Request,
+                                actor: User = Depends(require("offboarding.manage")), db: Session = Depends(get_db)):
+    current = settings_svc.get(db, "offboarding")
+    changes = body.model_dump(exclude_none=True, mode="json")  # only what was sent; the rest is kept
+    return OffboardingSettingsOut(**settings_svc.put(db, "offboarding", {**current, **changes},
+                                                      actor, RequestMeta.from_request(request)))
+
 
 @router.get("/exits", response_model=list[ExitListItem])
 def exits(
@@ -116,11 +146,29 @@ def get_exit(case_id: uuid.UUID, user: User = Depends(current_user), db: Session
     return svc.to_out(db, case, user, rel)
 
 
-@router.post("/exits/{case_id}/accept", response_model=ExitOut)
-def accept_resignation(case_id: uuid.UUID, body: ExitAcceptIn, request: Request, user: User = Depends(current_user),
-                       db: Session = Depends(get_db)):
+@router.post("/exits/{case_id}/buyout", response_model=ExitOut)
+def decide_buyout(case_id: uuid.UUID, body: BuyoutDecisionIn, request: Request, user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
-    svc.accept(db, case, rel, body.last_working_day, body.notice_given_on, user, RequestMeta.from_request(request))
+    svc.decide_buyout(db, case, rel, body.approved, user, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
+@router.post("/exits/{case_id}/withdraw-decision", response_model=ExitOut)
+def decide_withdraw(case_id: uuid.UUID, body: WithdrawDecisionIn, request: Request, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    svc.decide_withdraw(db, case, rel, body.approved, body.reason, user, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
+@router.post("/exits/{case_id}/accept", response_model=ExitOut)
+def accept_resignation(case_id: uuid.UUID, body: ExitAcceptIn, request: Request, background: BackgroundTasks,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    mail = svc.accept(db, case, rel, body.last_working_day, body.notice_given_on, user, RequestMeta.from_request(request))
+    if mail:
+        background.add_task(deliver, mail)
     return _out(db, case, user)
 
 
@@ -155,30 +203,53 @@ def tick_item(case_id: uuid.UUID, item_id: uuid.UUID, body: TickIn, request: Req
     return _out(db, case, user)
 
 
+@router.post("/exits/{case_id}/items/{item_id}/file", response_model=ExitOut)
+async def upload_item_file(case_id: uuid.UUID, item_id: uuid.UUID, request: Request,
+                           file: UploadFile = File(...), user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    data = await file.read()
+    svc.upload_item_file(db, case, rel, item_id, file.filename or "attachment", file.content_type, data,
+                         user, RequestMeta.from_request(request))
+    return _out(db, case, user)
+
+
+@router.get("/exits/{case_id}/items/{item_id}/file")
+def download_item_file(case_id: uuid.UUID, item_id: uuid.UUID, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    case, rel = svc.get_visible(db, user, case_id)
+    data, filename, ctype = svc.download_item_file(case, rel, item_id)
+    return Response(content=data, media_type=ctype, headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
+
+
 # ---------------------------------------------------------------- the relieving and experience letter (19 Nov 2026)
 
 @router.get("/exits/{case_id}/letter-preview")
-def preview_letter(case_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def preview_letter(case_id: uuid.UUID, kind: str = Query(default="relieving", pattern="^(relieving|experience)$"),
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The letter as it would go out today, for HR to check first. Nothing is saved or sent."""
     case, rel = svc.get_visible(db, user, case_id)
     svc._require_hr(user, case, rel)
-    data, filename = svc.preview_letter(case)
+    data, filename = svc.preview_letter(case, db=db, kind=kind)
     return Response(content=data, media_type="application/pdf", headers={
         "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
 
 
 @router.post("/exits/{case_id}/release-letter", response_model=ExitOut)
 def release_letter(case_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                   kind: str | None = Query(default=None, pattern="^(relieving|experience)$"),
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """HR releases (or reissues) the letter: saved and emailed to the leaver's personal email."""
+    """HR releases (or reissues) the relieving and/or experience letters: saved and emailed to the leaver's personal email."""
     case, rel = svc.get_visible(db, user, case_id)
-    background.add_task(deliver, svc.release_letter(db, case, rel, user, RequestMeta.from_request(request)))
+    background.add_task(deliver, svc.release_letter(db, case, rel, user, RequestMeta.from_request(request), kind=kind))
     return _out(db, case, user)
 
 
 @router.post("/exits/{case_id}/email-letter", response_model=ExitOut)
 def email_letter(case_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                 kind: str | None = Query(default=None, pattern="^(relieving|experience)$"),
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
     case, rel = svc.get_visible(db, user, case_id)
-    background.add_task(deliver, svc.email_letter_again(db, case, rel, user, RequestMeta.from_request(request)))
+    background.add_task(deliver, svc.email_letter_again(db, case, rel, user, RequestMeta.from_request(request), kind=kind))
     return _out(db, case, user)

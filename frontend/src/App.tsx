@@ -124,6 +124,7 @@ export default function App() {
                 <Route path="/hr/organisation" element={<RequirePermission permission="settings.manage"><OrganisationPage /></RequirePermission>} />
                 <Route path="/team" element={<RequirePermission permission="team.read"><TeamPage /></RequirePermission>} />
                 <Route path="/team/approvals" element={<RequirePermission permission="team.approve"><TeamApprovalsPage /></RequirePermission>} />
+                <Route path="/team/exits/:id" element={<RequirePermission permission="team.read"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/team/attendance" element={<RequirePermission permission="team.read"><TeamAttendancePage /></RequirePermission>} />
                 <Route path="/team/leave" element={<RequirePermission permission="team.read"><TeamLeavePage /></RequirePermission>} />
                 <Route path="/team/timesheets" element={<RequirePermission permission="team.read"><TeamTimesheetsPage /></RequirePermission>} />

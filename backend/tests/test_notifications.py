@@ -268,7 +268,7 @@ def test_domain_events_create_safe_notifications(client, db):
     resign_res = client.post(
         "/api/v1/me/resignation",
         headers=auth(emp_tok),
-        json={"requested_last_day": (today + timedelta(days=30)).isoformat(), "reason": "Moving on"},
+        json={"requested_last_day": (today + timedelta(days=60)).isoformat(), "reason": "Moving on"},
     )
     assert resign_res.status_code == 201, resign_res.text
     case_id = resign_res.json()["id"]
@@ -278,7 +278,7 @@ def test_domain_events_create_safe_notifications(client, db):
     acc_res = client.post(
         f"/api/v1/exits/{case_id}/accept",
         headers=auth(hr_tok),
-        json={"last_working_day": (today + timedelta(days=30)).isoformat()},
+        json={"last_working_day": (today + timedelta(days=60)).isoformat()},
     )
     assert acc_res.status_code == 200, acc_res.text
     emp_notifs = client.get("/api/v1/notifications", headers=auth(emp_tok)).json()

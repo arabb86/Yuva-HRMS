@@ -1,5 +1,7 @@
 import { api } from './client'
 import type {
+  AbscondingFlag,
+  ExitListItem,
   TeamApprovals,
   TeamCandidate,
   TeamMember,
@@ -14,3 +16,7 @@ export const addTeamMember = (employeeId: string) =>
 export const removeTeamMember = (employeeId: string) =>
   api<void>(`/team/members/${employeeId}`, { method: 'DELETE' })
 export const getTeamApprovals = () => api<TeamApprovals>('/team/approvals')
+export const listTeamExits = () => api<ExitListItem[]>('/team/exits')
+export const listAbscondingFlags = () => api<AbscondingFlag[]>('/team/absconding')
+export const reportAbsconding = (employeeId: string, note: string) =>
+  api<void>(`/team/absconding/${employeeId}/report`, { method: 'POST', body: { note } })

@@ -150,9 +150,15 @@ ONBOARDING_EMAILS = {
          "Sign in and upload the signed copy again. The offer letter is on your onboarding page."],
     ),
     "exit_letter": lambda c, s: (
-        f"Your relieving and experience letter from {s.organization_name}",
-        ["Your relieving and experience letter is attached to this email as a PDF.",
-         "Please keep it safe. If anything in it needs correcting, please contact HR."],
+        f"Your relieving and experience letters from {s.organization_name}",
+        ["Your relieving and experience letter(s) are attached to this email as PDFs.",
+         "Please keep them safe. If anything needs correcting, please contact HR."],
+    ),
+    "resignation_accepted": lambda c, s: (
+        f"Resignation accepted — {s.organization_name}",
+        [f"Hi {c['full_name']},",
+         f"Your resignation has been accepted. Your last working day is {c['last_working_day']}.",
+         c["buyout_line"]],
     ),
     "onboarding_completed": lambda c, s: (
         f"Welcome to {s.organization_name}",

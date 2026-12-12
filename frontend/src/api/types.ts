@@ -169,7 +169,27 @@ export type EmployeeDetail = EmployeeListItem & {
   bank_name: string | null
   emergency_contacts: EmergencyContact[] | null
   invite?: InviteState | null // HR only (5 Dec 2026)
+  previous_employee?: {
+    id: string
+    employee_id: string
+    full_name: string
+    date_of_joining: string | null
+    date_of_exit: string | null
+  } | null
   viewer: Viewer
+}
+
+export type FormerEmployee = {
+  id: string
+  employee_id: string
+  full_name: string
+  personal_email: string
+  mobile: string | null
+  date_of_joining: string | null
+  date_of_exit: string | null
+  exit_type: string | null
+  eligible: boolean
+  ineligible_reason: string | null
 }
 
 /** Where someone's sign-in invite stands. HR only. */
@@ -315,13 +335,21 @@ export type OnboardingSummary = { invited: number; in_progress: number; submitte
 
 /* ---------------- Offboarding ---------------- */
 
-export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'other'
+export type ExitType = 'resignation' | 'termination' | 'contract_end' | 'absconding' | 'other'
 export type ExitStatus = 'requested' | 'scheduled' | 'completed' | 'cancelled'
+
+export type OwnerRole = 'manager' | 'hr' | 'hr_finance'
 
 export type ExitChecklistItem = {
   id: string
   title: string
   description: string | null
+  owner_role: OwnerRole
+  file_required_label: string | null
+  file_name: string | null
+  has_file: boolean
+  can_view_file: boolean
+  can_upload_file: boolean
   done: boolean
   done_at: string | null
   done_by: string | null
@@ -342,7 +370,14 @@ export type ExitCase = {
   completed_at: string | null
   cancelled_at: string | null
   cancel_reason: string | null
+  buyout_status: 'none' | 'requested' | 'approved' | 'rejected'
+  buyout_decided_at: string | null
+  withdraw_request_status: 'none' | 'requested' | 'approved' | 'declined'
+  withdraw_request_reason: string | null
+  withdraw_requested_at: string | null
+  withdraw_decline_reason: string | null
   settlement_status: string
+  settlement_due_date: string | null
   created_at: string
   days_left: number | null
   progress_done: number
@@ -350,28 +385,53 @@ export type ExitCase = {
   employee: EmployeeListItem
   items: ExitChecklistItem[]
   viewer: {
-    relation: 'hr' | 'self'
+    relation: 'hr' | 'manager' | 'self'
     can_accept: boolean
+    can_decide_buyout: boolean
     can_edit: boolean
     can_cancel: boolean
     can_complete: boolean
     can_withdraw: boolean
+    can_request_withdraw: boolean
+    can_decide_withdraw: boolean
     /** The relieving and experience letter (HR only, 19 Nov 2026). Warnings are unticked checklist items. */
     can_release_letter: boolean
     letter_blockers: string[]
     letter_warnings: string[]
   }
   letter: ExitLetter | null
+  relieving_letter: ExitLetter | null
+  experience_letter: ExitLetter | null
 }
 
 export type ExitLetter = { doc_id: string | null; filename: string | null; released_at: string; released_by: string | null; emailed_at: string | null }
 
 export type ExitListItem = Pick<ExitCase, 'id' | 'status' | 'exit_type' | 'requested_last_day' | 'last_working_day' | 'days_left'
-  | 'progress_done' | 'progress_total' | 'created_at' | 'employee'> & { letter_released: boolean }
+  | 'progress_done' | 'progress_total' | 'created_at' | 'employee' | 'buyout_status'> & { letter_released: boolean }
+
+export type AbscondingFlag = {
+  employee_id: string
+  employee_code: string
+  full_name: string
+  department: string | null
+  designation: string | null
+  absent_working_days: number
+  in_notice: boolean
+}
+
+export type SettlementDue = {
+  case_id: string
+  employee_id: string
+  employee_code: string
+  full_name: string
+  last_working_day: string
+  due_date: string
+  overdue: boolean
+}
 
 export type ExitSummary = { requested: number; scheduled: number; leaving_in_30_days: number; completed_last_30_days: number; letters_to_release: number }
 
-export type ExitTemplateItem = { id: string; title: string; description: string | null; is_active: boolean }
+export type ExitTemplateItem = { id: string; title: string; description: string | null; owner_role: OwnerRole; file_required_label: string | null; is_active: boolean }
 
 /* ---------------- Attendance ---------------- */
 
@@ -674,6 +734,8 @@ export type HrDashboard = {
     trend: MonthPay[]
   } | null
   failed_invites?: { id: string; employee_id: string; full_name: string }[] | null
+  absconding_flags?: AbscondingFlag[] | null
+  settlements_due?: SettlementDue[] | null
 }
 
 /* ---------------- Team (Manager Role) ---------------- */

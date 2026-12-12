@@ -176,6 +176,11 @@ function Overview({ emp, onEdit }: { emp: EmployeeDetail; onEdit: (s: Section) =
           // "Joining" until the date arrives (20 Nov 2026); compared as YYYY-MM-DD in local time.
           [emp.date_of_joining && emp.date_of_joining > new Date().toLocaleDateString('en-CA') ? 'Joining' : 'Joined',
             emp.date_of_joining ? formatDate(emp.date_of_joining) : null],
+          emp.previous_employee ? ['Previously employed', (
+            <Link to={`/hr/employees/${emp.previous_employee.id}`} className="font-semibold text-brand hover:underline">
+              {emp.previous_employee.employee_id} ({emp.previous_employee.date_of_joining ? formatDate(emp.previous_employee.date_of_joining) : '—'} – {emp.previous_employee.date_of_exit ? formatDate(emp.previous_employee.date_of_exit) : '—'})
+            </Link>
+          )] : ['Previously employed', null],
           ['Probation ends', emp.probation_end_date ? formatDate(emp.probation_end_date) : null],
           ['Experience', emp.is_fresher ? 'Fresher' : (emp.experience_years != null || emp.experience_months != null)
             ? `${emp.experience_years ?? 0} yr ${emp.experience_months ?? 0} mo`

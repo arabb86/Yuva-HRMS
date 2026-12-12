@@ -154,20 +154,28 @@ def ensure_document_types(db: Session) -> None:
 
 # Standard exit tasks copied onto every new exit. HR can change, add or switch off items.
 DEFAULT_EXIT_CHECKLIST = [
-    ("Knowledge handover", "Hand over ongoing work, documents and contacts."),
-    ("Return laptop and equipment", "Laptop, charger, accessories and any other company equipment."),
-    ("Return ID card", "Office ID or access card."),
-    ("Remove system access", "Email, tools and shared accounts. HRMS sign-in ends automatically after the last day."),
-    ("Exit interview", "A short conversation about their time here."),
-    ("Final settlement to payroll", "Send the exit to payroll for final settlement."),
+    ("Work handover (manager assigns someone to take the knowledge transfer)", None, "manager", "Handover note"),
+    ("Return laptop, charger, company SIM, phone and other assets", None, "hr", None),
+    ("Return ID card and access card", None, "hr", None),
+    ("Remove system, email and tool access", None, "hr", None),
+    ("Exit interview", None, "hr", "Exit interview form"),
+    ("Manager sign-off", None, "manager", None),
+    ("Accounts and finance clearance (advances, dues)", None, "hr_finance", "No-dues form"),
+    ("Final settlement (salary)", None, "hr_finance", None),
 ]
+# The item HR's Home settlement alert follows (12 Dec 2026).
+FINAL_SETTLEMENT_TITLE = "Final settlement (salary)"
 
 
 def ensure_exit_checklist(db: Session) -> None:
     if db.scalar(select(ExitChecklistTemplate.id).limit(1)) is not None:
         return
-    for i, (title, description) in enumerate(DEFAULT_EXIT_CHECKLIST):
-        db.add(ExitChecklistTemplate(title=title, description=description, position=i))
+    for i, (title, description, owner_role, file_required_label) in enumerate(DEFAULT_EXIT_CHECKLIST):
+        db.add(ExitChecklistTemplate(
+            title=title, description=description, owner_role=owner_role,
+            file_required_label=file_required_label, position=i,
+            system_key="final_settlement" if title == FINAL_SETTLEMENT_TITLE else None,
+        ))
     db.commit()
     print(f"Added {len(DEFAULT_EXIT_CHECKLIST)} default exit checklist items.")
 
