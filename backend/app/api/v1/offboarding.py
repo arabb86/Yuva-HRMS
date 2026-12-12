@@ -82,7 +82,9 @@ def get_offboarding_settings(_: User = Depends(current_user), db: Session = Depe
 @router.patch("/offboarding/settings", response_model=OffboardingSettingsOut)
 def update_offboarding_settings(body: OffboardingSettingsPatch, request: Request,
                                 actor: User = Depends(require("offboarding.manage")), db: Session = Depends(get_db)):
-    return OffboardingSettingsOut(**settings_svc.put(db, "offboarding", {"notice_period_days": body.notice_period_days},
+    current = settings_svc.get(db, "offboarding")
+    changes = body.model_dump(exclude_none=True, mode="json")  # only what was sent; the rest is kept
+    return OffboardingSettingsOut(**settings_svc.put(db, "offboarding", {**current, **changes},
                                                       actor, RequestMeta.from_request(request)))
 
 

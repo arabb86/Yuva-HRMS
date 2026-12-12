@@ -829,11 +829,21 @@ function TemplateSettings() {
   const settingsQ = useQuery({ queryKey: ['offboarding-settings'], queryFn: offApi.getSettings })
   const [noticeDays, setNoticeDays] = useState<string>('')
   const saveNotice = useMutation({
-    mutationFn: () => offApi.updateSettings(Number(noticeDays || (settingsQ.data?.notice_period_days ?? 60))),
+    mutationFn: () => offApi.updateSettings({ notice_period_days: Number(noticeDays || (settingsQ.data?.notice_period_days ?? 60)) }),
     onSuccess: async (d) => {
       qc.setQueryData(['offboarding-settings'], d)
       setNoticeDays('')
       toast('good', `Notice period updated to ${d.notice_period_days} days.`)
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  const [countFrom, setCountFrom] = useState<string>('')
+  const saveCountFrom = useMutation({
+    mutationFn: () => offApi.updateSettings({ absconding_count_from: countFrom }),
+    onSuccess: async (d) => {
+      qc.setQueryData(['offboarding-settings'], d)
+      setCountFrom('')
+      toast('good', `Absences now count from ${formatDate(d.absconding_count_from)}.`)
     },
     onError: (e) => toast('bad', errText(e)),
   })
@@ -856,6 +866,22 @@ function TemplateSettings() {
           <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); saveNotice.mutate() }}>
             <TextField label="Days" type="number" min={0} max={365} value={shownNotice} onChange={(e) => setNoticeDays(e.target.value)} className="w-28" />
             <Button type="submit" busy={saveNotice.isPending}>Save</Button>
+          </form>
+        </div>
+      </Card>
+      <Card className="p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-md">
+            <h2 className="text-[16px] font-bold">Absconding flag</h2>
+            <p className="text-[13.5px] text-ink-3">
+              Someone is flagged after 7 working days in a row with no check-in, leave, work from home or on duty.
+              Days before this date don’t count (attendance go-live), nor days before someone joined.
+            </p>
+          </div>
+          <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (countFrom) saveCountFrom.mutate() }}>
+            <TextField label="Count absences from" type="date" value={countFrom || settingsQ.data?.absconding_count_from || ''}
+              onChange={(e) => setCountFrom(e.target.value)} className="w-44" />
+            <Button type="submit" busy={saveCountFrom.isPending} disabled={!countFrom}>Save</Button>
           </form>
         </div>
       </Card>

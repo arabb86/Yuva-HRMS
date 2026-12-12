@@ -28,7 +28,9 @@ DEFAULTS: dict[str, dict] = {
     # Who decides HR's own leave, timesheets and attendance requests. None = the System Admins.
     "approvals": {"hr_requests_approver": None},
     # Standard notice period in calendar days (5 Dec 2026).
-    "offboarding": {"notice_period_days": 60},
+    # absconding_count_from (12 Dec 2026): absences count for the absconding flag only from this date (attendance
+    # go-live), or from the joining date if later, so nobody is flagged for days before they used check-in.
+    "offboarding": {"notice_period_days": 60, "absconding_count_from": "2027-01-01"},
 }
 
 

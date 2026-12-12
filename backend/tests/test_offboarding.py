@@ -744,3 +744,36 @@ def test_checklist_files_who_can_see_them(client, monkeypatch, tmp_path):
     # The leaver: none
     assert client.get(f"{base}/{handover['id']}/file", headers=s["emp"]).status_code == 404
     assert client.get(f"{base}/{interview['id']}/file", headers=s["emp"]).status_code == 404
+
+
+def test_absconding_counts_from_attendance_go_live(client, monkeypatch):
+    """12 Dec 2026: absences count only from the attendance go-live (1 Jan 2027 by default, HR can change it),
+    so staff with no check-ins from before go-live aren't flagged."""
+    from app.services import attendance as att_svc
+    from app.services import offboarding as off_svc
+
+    def on(day):
+        monkeypatch.setattr(off_svc, "org_today", lambda: day)
+        monkeypatch.setattr(att_svc, "org_today", lambda: day)
+
+    s = _setup(client)  # Esha joined 1 Jan 2024 and has never checked in
+    flagged = lambda: [f["employee_id"] for f in client.get("/api/v1/dashboard/hr", headers=s["hr"]).json()["absconding_flags"]]  # noqa: E731
+
+    settings = client.get("/api/v1/offboarding/settings", headers=s["hr"]).json()
+    assert settings == {"notice_period_days": 60, "absconding_count_from": "2027-01-01"}
+
+    on(date(2026, 12, 28))  # before go-live: nobody flagged, whatever their history
+    assert flagged() == []
+    on(date(2027, 1, 5))  # only a few working days since go-live
+    assert s["emp_id"] not in flagged()
+    on(date(2027, 1, 20))  # well past 7 working days with no check-in since go-live
+    assert s["emp_id"] in flagged()
+
+    # HR moves go-live later: the count restarts from the new date. Changing it keeps the notice period.
+    r = client.patch("/api/v1/offboarding/settings", headers=s["hr"], json={"absconding_count_from": "2027-01-18"})
+    assert r.status_code == 200 and r.json() == {"notice_period_days": 60, "absconding_count_from": "2027-01-18"}
+    assert s["emp_id"] not in flagged()
+    r = client.patch("/api/v1/offboarding/settings", headers=s["hr"], json={"notice_period_days": 45})
+    assert r.json() == {"notice_period_days": 45, "absconding_count_from": "2027-01-18"}
+    # Only HR changes it
+    assert client.patch("/api/v1/offboarding/settings", headers=s["emp"], json={"absconding_count_from": "2026-01-01"}).status_code == 403

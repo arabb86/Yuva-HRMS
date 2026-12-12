@@ -189,6 +189,8 @@ def absconding_flags(db: Session, *, manager_employee_id: uuid.UUID | None = Non
     today = org_today()
     yesterday = today - timedelta(days=1)
     lookback_start = yesterday - timedelta(days=60)
+    # Attendance go-live (12 Dec 2026): days before it never count, so nobody is flagged for the time before check-in.
+    count_from = date.fromisoformat(str(settings_svc.get(db, "offboarding")["absconding_count_from"]))
 
     q = select(Employee).where(staff(), Employee.employment_status == EmploymentStatus.active)
     if manager_employee_id is not None:
@@ -257,7 +259,7 @@ def absconding_flags(db: Session, *, manager_employee_id: uuid.UUID | None = Non
         d = yesterday
         join_date = emp.date_of_joining
         while d >= lookback_start:
-            if join_date and d < join_date:
+            if (join_date and d < join_date) or d < count_from:
                 break
             if d in holidays:
                 d -= timedelta(days=1)

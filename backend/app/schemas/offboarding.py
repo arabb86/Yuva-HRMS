@@ -31,10 +31,12 @@ class ResignationIn(BaseModel):
 
 class OffboardingSettingsOut(BaseModel):
     notice_period_days: int
+    absconding_count_from: date  # attendance go-live: the absconding flag counts absences from here (12 Dec 2026)
 
 
 class OffboardingSettingsPatch(BaseModel):
-    notice_period_days: int = Field(ge=0, le=365)
+    notice_period_days: int | None = Field(default=None, ge=0, le=365)
+    absconding_count_from: date | None = None
 
 
 class BuyoutDecisionIn(BaseModel):

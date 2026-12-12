@@ -42,9 +42,11 @@ export const releaseLetter = (id: string, kind?: LetterKind) =>
 export const emailLetter = (id: string, kind?: LetterKind) =>
   api<ExitCase>(`/exits/${id}/email-letter${kind ? `?kind=${kind}` : ''}`, { method: 'POST' })
 
-export const getSettings = () => api<{ notice_period_days: number }>('/offboarding/settings')
-export const updateSettings = (notice_period_days: number) =>
-  api<{ notice_period_days: number }>('/offboarding/settings', { method: 'PATCH', body: { notice_period_days } })
+/** absconding_count_from: the attendance go-live; the absconding flag counts absences from this date (12 Dec 2026). */
+export type OffboardingSettings = { notice_period_days: number; absconding_count_from: string }
+export const getSettings = () => api<OffboardingSettings>('/offboarding/settings')
+export const updateSettings = (body: Partial<OffboardingSettings>) =>
+  api<OffboardingSettings>('/offboarding/settings', { method: 'PATCH', body })
 export const decideBuyout = (id: string, approved: boolean) =>
   api<ExitCase>(`/exits/${id}/buyout`, { method: 'POST', body: { approved } })
 export const decideWithdraw = (id: string, approved: boolean, reason?: string) =>
