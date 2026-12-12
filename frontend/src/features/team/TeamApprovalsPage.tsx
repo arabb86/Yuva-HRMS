@@ -14,6 +14,7 @@ import * as teamApi from '@/api/team'
 import * as tsApi from '@/api/timesheets'
 import { ApiError, downloadFile } from '@/api/client'
 import type { AttendanceRequest, LeaveRequest, Timesheet } from '@/api/types'
+import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import {
   Avatar,
   Banner,
@@ -399,6 +400,7 @@ function TeamAttendanceQueue({ items }: { items: AttendanceRequest[] }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [rejecting, setRejecting] = useState<AttendanceRequest | null>(null)
+  const [viewing, setViewing] = useState<ViewedFile | null>(null)
   const [rejectNote, setRejectNote] = useState('')
 
   const approveM = useMutation({
@@ -406,7 +408,7 @@ function TeamAttendanceQueue({ items }: { items: AttendanceRequest[] }) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['team'] })
       await qc.invalidateQueries({ queryKey: ['attendance'] })
-      toast('good', 'Attendance request approved. Sent to HR for final sign-off.')
+      toast('good', 'Attendance request approved.')
     },
     onError: (e) => toast('bad', errText(e, 'Couldn’t approve attendance request.')),
   })
@@ -457,6 +459,16 @@ function TeamAttendanceQueue({ items }: { items: AttendanceRequest[] }) {
                     “{r.reason}”
                   </p>
 
+                  {r.document_name && (
+                    <button
+                      type="button"
+                      onClick={() => setViewing({ title: r.document_name!, path: attApi.documentPath(r.id), filename: r.document_name! })}
+                      className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand hover:underline"
+                    >
+                      <Paperclip aria-hidden className="size-3.5" /> {r.document_name}
+                    </button>
+                  )}
+
                   <p className="mt-2 text-[12.5px] text-ink-3">
                     Asked {timeAgo(r.created_at)}
                   </p>
@@ -488,6 +500,7 @@ function TeamAttendanceQueue({ items }: { items: AttendanceRequest[] }) {
       </ul>
 
       {/* Reject Dialog */}
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
       <Dialog
         open={!!rejecting}
         onClose={() => setRejecting(null)}

@@ -177,6 +177,8 @@ class RequestOut(BaseModel):
     employee: EmployeeListItem
     can_review: bool
     can_cancel: bool
+    document_name: str | None = None
+    document_size: int | None = None
 
 
 class DayEditIn(BaseModel):

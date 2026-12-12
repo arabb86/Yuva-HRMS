@@ -506,6 +506,8 @@ export type AttendanceRequest = {
   employee: EmployeeListItem
   can_review: boolean
   can_cancel: boolean
+  document_name: string | null
+  document_size: number | null
 }
 
 export type RegisterRow = { employee: EmployeeListItem; day: AttendanceDay }

@@ -163,5 +163,9 @@ class AttendanceRequest(UUIDPk, Timestamps, Base):
     manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     manager_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     manager_note: Mapped[str | None] = mapped_column(String(500))
+    document_key: Mapped[str | None] = mapped_column(String(255))
+    document_name: Mapped[str | None] = mapped_column(String(255))
+    document_type: Mapped[str | None] = mapped_column(String(80))
+    document_size: Mapped[int | None] = mapped_column(Integer)
 
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

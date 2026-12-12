@@ -529,6 +529,59 @@ def test_client_site_requests(client, at):
     assert client.post(f"/api/v1/attendance/requests/{legacy_id}/approve", headers=s["hr"], json={"note": None}).status_code == 200
 
 
+def test_attendance_request_optional_document(client):
+    s = _setup(client)
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+    from tests.conftest import auth, login, make_user
+
+    mgr_username, _, mgr_user_id = make_user(["manager"], "Maya Manager")
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(User.employee_id).where(User.id == mgr_user_id))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+    mgr_hdr = auth(login(client, mgr_username)["access_token"])
+
+    today = svc.org_today()
+    # 1. Request without file works.
+    r_no_file = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                            json={"kind": "on_duty", "start_date": today.isoformat(), "reason": "Site A"})
+    assert r_no_file.status_code == 201 and r_no_file.json()["document_name"] is None
+
+    # 2. Request with a valid PDF works.
+    d2 = today + timedelta(days=1)
+    r_with_file = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                              json={"kind": "on_duty", "start_date": d2.isoformat(), "reason": "Site B"})
+    assert r_with_file.status_code == 201
+    req_id = r_with_file.json()["id"]
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+    up = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                     files={"file": ("proof.pdf", pdf_bytes, "application/pdf")})
+    assert up.status_code == 200 and up.json()["document_name"] == "proof.pdf"
+
+    # 3. Renamed non-PDF (e.g. .exe or HTML renamed to .pdf) is refused.
+    bad_exe = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                          files={"file": ("malware.exe", b"MZ\x90\x00", "application/octet-stream")})
+    assert bad_exe.status_code == 400 and bad_exe.json()["code"] == "unsupported_file"
+    bad_renamed = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                              files={"file": ("fake.pdf", b"<html>not a pdf</html>", "application/pdf")})
+    assert bad_renamed.status_code == 400 and bad_renamed.json()["code"] == "unsupported_file"
+
+    # 4. 12 MB file is refused.
+    big = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                      files={"file": ("big.pdf", b"%PDF-1.4\n" + b"0" * (12 * 1024 * 1024), "application/pdf")})
+    assert big.status_code in (400, 413)
+
+    # 5. Requester, reporting manager, and HR can open it; another employee gets 404.
+    dl_url = f"/api/v1/attendance/requests/{req_id}/document"
+    assert client.get(dl_url, headers=s["emp"]).status_code == 200
+    assert client.get(dl_url, headers=mgr_hdr).status_code == 200
+    assert client.get(dl_url, headers=s["hr"]).status_code == 200
+    assert client.get(dl_url, headers=s["solo"]).status_code == 404
+
+
 def test_hr_fixes_days_but_not_their_own(client):
     s = _setup(client)
     d = date(2026, 10, 8)

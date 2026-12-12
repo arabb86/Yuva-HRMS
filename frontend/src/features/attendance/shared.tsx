@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Briefcase, CalendarClock, ChevronLeft, ChevronRight, Home, MapPin, Pencil, Plane, Wifi } from 'lucide-react'
+import { Briefcase, CalendarClock, ChevronLeft, ChevronRight, FileText, Home, MapPin, Pencil, Plane, Wifi } from 'lucide-react'
 
 import * as attApi from '@/api/attendance'
 import { ApiError } from '@/api/client'
 import type { AttendanceDay, AttendanceMonth, AttendanceRequest, AttendanceSummary, DayStatus, RequestKind } from '@/api/types'
+import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import { Banner, Button, Dialog, Drawer, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
@@ -296,12 +297,17 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
   const [ci, setCi] = useState(initial.day?.check_in ?? '')
   const [co, setCo] = useState(initial.day?.check_out ?? '')
   const [reason, setReason] = useState('')
+  const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
   const m = useMutation({
-    mutationFn: () => attApi.createRequest({
-      kind, start_date: start, end_date: start, reason: reason.trim(),
-      check_in_time: kind === 'correction' ? ci || null : null, check_out_time: kind === 'correction' ? co || null : null,
-    }),
+    mutationFn: async () => {
+      const req = await attApi.createRequest({
+        kind, start_date: start, end_date: start, reason: reason.trim(),
+        check_in_time: kind === 'correction' ? ci || null : null, check_out_time: kind === 'correction' ? co || null : null,
+      })
+      if (file) await attApi.uploadDocument(req.id, file)
+      return req
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['attendance'] })
       toast('good', 'Request sent for approval.')
@@ -351,6 +357,13 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
           <textarea id="req-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} className={areaCls}
             placeholder={kind === 'correction' ? 'e.g. Office internet was down when I arrived' : 'e.g. Client visit in Gachibowli'} />
         </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="req-file" className="text-[13.5px] font-semibold">Supporting document <span className="font-normal text-ink-3">(optional)</span></label>
+          <input id="req-file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-[13.5px] text-ink-2 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-surface-2 file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-ink hover:file:bg-line" />
+          <p className="text-[12.5px] text-ink-3">PDF, JPG or PNG, up to 10 MB.</p>
+        </div>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" busy={m.isPending}>Send request</Button>
@@ -371,6 +384,7 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
   const qc = useQueryClient()
   const toast = useToast()
   const [rejecting, setRejecting] = useState<AttendanceRequest | null>(null)
+  const [viewing, setViewing] = useState<ViewedFile | null>(null)
   const [note, setNote] = useState('')
   const done = async (msg: string) => { await qc.invalidateQueries({ queryKey: ['attendance'] }); toast('good', msg) }
   const ok = useMutation({ mutationFn: (r: AttendanceRequest) => attApi.approve(r.id, null), onSuccess: () => done('Approved.'), onError: (e) => toast('bad', errText(e)) })
@@ -394,6 +408,12 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
                 </p>
                 <p className="tabular mt-0.5 text-[13.5px] font-medium text-ink-2">{requestWhen(r)}</p>
                 <p className="mt-1 text-[14px]">“{r.reason}”</p>
+                {r.document_name && (
+                  <button type="button" onClick={() => setViewing({ title: r.document_name!, path: attApi.documentPath(r.id), filename: r.document_name! })}
+                    className="mt-1.5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand hover:underline">
+                    <FileText aria-hidden className="size-3.5" /> {r.document_name}
+                  </button>
+                )}
                 <p className="mt-1 text-[12.5px] text-ink-3">
                   Asked {timeAgo(r.created_at)}
                   {r.manager_name && ` · Approved by manager ${r.manager_name}${r.manager_note ? `: “${r.manager_note}”` : ''}`}
@@ -410,6 +430,7 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
           </li>
         ))}
       </ul>
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
       <Dialog open={!!rejecting} onClose={() => setRejecting(null)} title="Reject this request?"
         description={rejecting ? `${rejecting.employee.full_name} will see your reason.` : undefined}>
         <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 3) no.mutate() }}>

@@ -24,7 +24,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import csv_safe
+from app.core import csv_safe, storage
 from app.core.client_ip import IPAddress
 from app.core.config import get_settings
 from app.core.errors import bad_request, conflict, forbidden, not_found
@@ -770,6 +770,8 @@ def request_out(db: Session, req: AttendanceRequest, viewer: User) -> RequestOut
         employee=emp_service.to_list_item(req.employee),
         can_review=can_review(db, viewer, req),
         can_cancel=req.status in (RequestStatus.pending, RequestStatus.manager_approved) and req.employee_id == viewer.employee_id,
+        document_name=req.document_name,
+        document_size=req.document_size,
     )
 
 
@@ -1005,6 +1007,40 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
         ))
     db.commit()
     return emails
+
+
+def attach_document(db: Session, user: User, req: AttendanceRequest, data: bytes, filename: str, meta: RequestMeta) -> None:
+    if req.employee_id != user.employee_id:
+        raise forbidden()
+    if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
+        raise conflict("closed", "You can’t add a document to this request any more.")
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.",
+                          {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    sniffed = emp_service._sniff(data)
+    if sniffed is None:
+        raise bad_request("unsupported_file", "Upload a PDF, JPG or PNG.", {"file": "Upload a PDF, JPG or PNG."})
+    ctype, ext = sniffed
+    old = req.document_key
+    req.document_key = storage.save(data, f"attendance/{req.employee_id}", ext)
+    req.document_name = emp_service._safe_filename(filename or f"document.{ext}")[:255]
+    req.document_type = ctype
+    req.document_size = len(data)
+    audit.record(db, "attendance.request.document_added", actor_id=user.id, meta=meta, entity_type="attendance",
+                 entity_id=req.employee_id, details={"employee_id": req.employee.employee_code, "file": req.document_name})
+    db.commit()
+    if old:
+        storage.delete(old)
+
+
+def get_document(db: Session, viewer: User, req: AttendanceRequest) -> tuple[bytes, str, str]:
+    if not req.document_key:
+        raise not_found("No document.")
+    audit.record(db, "attendance.request.document_downloaded", actor_id=viewer.id, entity_type="attendance",
+                 entity_id=req.employee_id, details={"employee_id": req.employee.employee_code, "file": req.document_name})
+    db.commit()
+    return storage.read(req.document_key), req.document_type or "application/octet-stream", req.document_name or "document"
 
 
 def cancel_request(db: Session, user: User, req: AttendanceRequest, meta: RequestMeta) -> None:

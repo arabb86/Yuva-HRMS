@@ -1,10 +1,11 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.client_ip import client_ip
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
 from app.core.permissions import APPROVE_HR
@@ -79,6 +80,24 @@ def new_request(body: RequestIn, request: Request, background: BackgroundTasks, 
     for e in emails:
         background.add_task(deliver, e)
     return svc.request_out(db, req, user)
+
+
+@router.post("/me/attendance/requests/{req_id}/document", response_model=RequestOut)
+async def attach_document(req_id: uuid.UUID, request: Request, file: UploadFile = File(...),
+                          user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    req = svc.get_request(db, user, req_id)
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    svc.attach_document(db, user, req, await file.read(limit + 1), file.filename or "", RequestMeta.from_request(request))
+    db.refresh(req)
+    return svc.request_out(db, req, user)
+
+
+@router.get("/attendance/requests/{req_id}/document")
+def download_document(req_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    req = svc.get_request(db, user, req_id)
+    data, ctype, name = svc.get_document(db, user, req)
+    return Response(content=data, media_type=ctype,
+                    headers={"Content-Disposition": f'inline; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/me/attendance/requests/{req_id}/cancel", response_model=RequestOut)
