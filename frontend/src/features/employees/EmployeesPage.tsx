@@ -396,7 +396,7 @@ export function AddEmployeeDrawer({ open, onClose, onCreated, newHire = false }:
                     setValue('personal_email', f.personal_email)
                     if (f.mobile) setValue('mobile', f.mobile)
                   }
-                }} className={selectCls}>
+                }} className="h-11 w-full cursor-pointer rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none hover:border-ink-3 focus:border-brand focus:ring-4 focus:ring-brand/15">
                   <option value="">Choose a former employee</option>
                   {(former.data ?? []).map((f) => (
                     <option key={f.id} value={f.id}>

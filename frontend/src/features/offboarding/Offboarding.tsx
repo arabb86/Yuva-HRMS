@@ -555,7 +555,7 @@ export function Checklist({ c }: { c: ExitCase }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={cx('font-semibold', i.done && 'text-ink-2 line-through decoration-ink-3/60')}>{i.title}</span>
                   <Tag>{OWNER_LABELS[i.owner_role] ?? i.owner_role}</Tag>
-                  {i.file_required_label && !i.has_file && <Tag tone="attention">File needed: {i.file_required_label}</Tag>}
+                  {i.file_required_label && !i.has_file && <StatusPill tone="attention">File needed: {i.file_required_label}</StatusPill>}
                 </div>
                 <span id={`exit-item-${i.id}`} className="block text-[13px] text-ink-3">
                   {i.done && i.done_by ? `Done by ${i.done_by}${i.done_at ? `, ${timeAgo(i.done_at)}` : ''}${i.note ? `: ${i.note}` : ''}` : i.description}
@@ -563,7 +563,7 @@ export function Checklist({ c }: { c: ExitCase }) {
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   {i.has_file && (
                     <button type="button" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-brand hover:underline"
-                      onClick={() => setViewed({ title: i.file_name ?? i.title, path: offApi.itemFilePath(c.id, i.id) })}>
+                      onClick={() => setViewed({ title: i.title, filename: i.file_name ?? 'attachment', path: offApi.itemFilePath(c.id, i.id) })}>
                       <Eye aria-hidden className="size-3.5" /> {i.file_name ?? 'View file'}
                     </button>
                   )}
@@ -876,7 +876,7 @@ function TemplateSettings() {
                 <p className="flex flex-wrap items-center gap-2 font-semibold">
                   {t.title}
                   <Tag>{OWNER_LABELS[t.owner_role] ?? t.owner_role}</Tag>
-                  {t.file_required_label && <Tag tone="attention">File: {t.file_required_label}</Tag>}
+                  {t.file_required_label && <StatusPill tone="attention">File: {t.file_required_label}</StatusPill>}
                   {!t.is_active && <Tag>Off</Tag>}
                 </p>
                 {t.description && <p className="truncate text-[13px] text-ink-3">{t.description}</p>}
