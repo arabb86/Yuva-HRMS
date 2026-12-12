@@ -215,6 +215,56 @@ def test_overtime_covers_late_mark(client):
     assert "Overtime (h)" in csv_text
 
 
+def test_parallel_approvers_first_action_wins(client):
+    s = _setup(client)
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+    from app.services.attendance import org_today
+    from tests.conftest import auth, login, make_user
+
+    mgr_username, _, mgr_user_id = make_user(["manager"], "Maya Manager")
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(User.employee_id).where(User.id == mgr_user_id))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+    mgr_hdr = auth(login(client, mgr_username)["access_token"])
+
+    today = org_today()
+    d1 = today - timedelta(days=1)
+    while d1.weekday() == 6:
+        d1 -= timedelta(days=1)
+    r1 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d1.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Missed punch"}).json()
+    assert r1["status"] == "pending"
+
+    # Both manager and HR see it as reviewable, and both received a notification.
+    hr_list = client.get("/api/v1/attendance/requests?status=pending", headers=s["hr"]).json()
+    assert any(x["id"] == r1["id"] and x["can_review"] for x in hr_list)
+    mgr_list = client.get("/api/v1/team/approvals", headers=mgr_hdr).json()["attendance"]
+    assert any(x["id"] == r1["id"] and x["can_review"] for x in mgr_list)
+
+    # Manager approves -> immediately approved; HR's buttons are gone and day counts as present.
+    app_res = client.post(f"/api/v1/attendance/requests/{r1['id']}/approve", headers=mgr_hdr, json={"note": None})
+    assert app_res.status_code == 200 and app_res.json()["status"] == "approved"
+    assert client.post(f"/api/v1/attendance/requests/{r1['id']}/approve", headers=s["hr"], json={"note": None}).json()["code"] == "already_reviewed"
+    hr_done = client.get("/api/v1/attendance/requests?status=approved", headers=s["hr"]).json()
+    assert any(x["id"] == r1["id"] and not x["can_review"] for x in hr_done)
+
+    # Second request: HR rejects first -> immediately rejected; manager cannot approve.
+    d2 = d1 - timedelta(days=1)
+    while d2.weekday() == 6:
+        d2 -= timedelta(days=1)
+    r2 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d2.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Missed punch 2"}).json()
+    rej_res = client.post(f"/api/v1/attendance/requests/{r2['id']}/reject", headers=s["hr"], json={"note": "Not valid"})
+    assert rej_res.status_code == 200 and rej_res.json()["status"] == "rejected"
+    assert client.post(f"/api/v1/attendance/requests/{r2['id']}/approve", headers=mgr_hdr, json={"note": None}).json()["code"] == "already_reviewed"
+
+
 # ---------------------------------------------------------------- requests and approvals
 
 def test_correction_goes_to_hr(client):

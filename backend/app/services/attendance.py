@@ -764,6 +764,20 @@ def my_requests(db: Session, user: User) -> list[RequestOut]:
     return [request_out(db, r, user) for r in rows]
 
 
+def _parallel_deciders(db: Session, emp: Employee) -> list[User]:
+    """Both the reporting manager (if active with team.approve) and HR deciders; HR's own goes to named approver."""
+    if approvals.goes_to_named(db, emp, MANAGE):
+        return approvals.hr_deciders(db, emp, MANAGE)
+    seen: dict[uuid.UUID, User] = {}
+    if emp.reporting_manager_id:
+        mgr = db.scalar(select(User).where(User.employee_id == emp.reporting_manager_id, User.is_active.is_(True)))
+        if mgr and "team.approve" in mgr.permission_codes and mgr.employee_id != emp.id:
+            seen[mgr.id] = mgr
+    for u in approvals.hr_deciders(db, emp, MANAGE):
+        seen.setdefault(u.id, u)
+    return list(seen.values())
+
+
 def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> AttendanceRequest:
     emp = user.employee
     today = org_today()
@@ -802,7 +816,7 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     kind_label = KIND_LABELS[data.kind].lower()
     when = notif.short_date_range(data.start_date, data.end_date)
     named = approvals.goes_to_named(db, emp, MANAGE)
-    for approver_user in approvals.deciders(db, emp, MANAGE):
+    for approver_user in _parallel_deciders(db, emp):
         if named:
             link = "/approvals"
         elif approver_user.employee_id == emp.reporting_manager_id and MANAGE not in approver_user.permission_codes:
@@ -881,6 +895,8 @@ def _set_times(row: AttendanceDay, d: date, ci: time | None, co: time | None, *,
 
 
 def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> None:
+    db.scalar(select(AttendanceRequest.id).where(AttendanceRequest.id == req.id).with_for_update())
+    db.refresh(req)
     if not can_review(db, viewer, req):
         if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
             raise conflict("already_reviewed", "This request has already been dealt with.")
@@ -888,71 +904,8 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
     if not approve and not note:
         raise bad_request("note_required", "Say why you’re rejecting it.", {"note": "Add a short reason."})
 
-    is_manager_step = (
-        req.employee.reporting_manager_id
-        and viewer.employee_id == req.employee.reporting_manager_id
-        and req.status == RequestStatus.pending
-    )
-
     kind_label = KIND_LABELS[req.kind].lower()
     when = notif.short_date_range(req.start_date, req.end_date)
-
-    if is_manager_step:
-        req.manager_id = viewer.id
-        req.manager_action_at = _now_utc()
-        req.manager_note = note
-        if approve:
-            req.status = RequestStatus.manager_approved
-            audit.record(db, "attendance.request.manager_approved", actor_id=viewer.id, meta=meta,
-                         entity_type="attendance", entity_id=req.employee_id,
-                         details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
-                                  "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
-            notif.notify(
-                db,
-                notif.active_user_id(req.employee),
-                "attendance_request_manager_approved",
-                "attendance",
-                f"Your {kind_label} request for {when} was approved by your manager and sent to HR",
-                link="/me/attendance",
-                entity=("attendance_request", req.id),
-                actor_id=viewer.id,
-            )
-            named = approvals.goes_to_named(db, req.employee, MANAGE)
-            hr_link = "/approvals" if named else "/hr/attendance"
-            for hr_u in approvals.hr_deciders(db, req.employee, MANAGE):
-                notif.notify(
-                    db,
-                    hr_u.id,
-                    "attendance_request_waiting_hr",
-                    "attendance",
-                    f"{req.employee.full_name}'s {kind_label} request for {when} is waiting for your final approval",
-                    link=hr_link,
-                    entity=("attendance_request", req.id),
-                    actor_id=viewer.id,
-                )
-        else:
-            req.status = RequestStatus.rejected
-            audit.record(db, "attendance.request.manager_rejected", actor_id=viewer.id, meta=meta,
-                         entity_type="attendance", entity_id=req.employee_id,
-                         details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
-                                  "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
-            notif.notify(
-                db,
-                notif.active_user_id(req.employee),
-                "attendance_request_rejected",
-                "attendance",
-                f"Your {kind_label} request for {when} was not approved",
-                link="/me/attendance",
-                entity=("attendance_request", req.id),
-                actor_id=viewer.id,
-            )
-        db.commit()
-        return
-
-    # HR step (or HR stepping in at Step 1)
-    if req.status == RequestStatus.pending and req.employee.reporting_manager_id:
-        if not req.manager_note:
-            req.manager_note = "Skipped by HR"
 
     if approve and req.kind == RequestKind.correction:
         row = _upsert_row(db, req.employee, req.start_date)
@@ -976,6 +929,24 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
         entity=("attendance_request", req.id),
         actor_id=viewer.id,
     )
+    named = approvals.goes_to_named(db, req.employee, MANAGE)
+    verb = "approved" if approve else "rejected"
+    for other in _parallel_deciders(db, req.employee):
+        if other.id == viewer.id:
+            continue
+        link = "/approvals" if named else (
+            "/team/approvals" if other.employee_id == req.employee.reporting_manager_id and MANAGE not in other.permission_codes else "/hr/attendance"
+        )
+        notif.notify(
+            db,
+            other.id,
+            f"attendance_request_{verb}",
+            "attendance",
+            f"{req.employee.full_name}'s {kind_label} request for {when} was {verb}",
+            link=link,
+            entity=("attendance_request", req.id),
+            actor_id=viewer.id,
+        )
     db.commit()
 
 

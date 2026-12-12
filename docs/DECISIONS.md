@@ -130,7 +130,7 @@ the code does not assume an answer.
 | Check-in rules | One check-in a day; check-out can be repeated and the latest counts; nothing before the joining date | `app/services/attendance.py` |
 | Work from home / on duty | A request for up to 31 days, from 30 days back to 90 days ahead. Once approved the days count as present even without a check-in, and check-in works from any network | `app/services/attendance.py` |
 | Corrections | For today or up to 60 days back; one waiting request per day; approved times replace the recorded ones | `app/services/attendance.py` |
-| Approver | HR (attendance admins); HR's own go to the chosen person. Rejecting needs a reason. Nobody approves their own | `can_review()` |
+| Approver | Parallel approvers (D1–D2, implemented for attendance 12 Dec 2026): reporting manager (with `team.approve`) and HR (`attendance.manage`) are both notified; whoever acts first approves or rejects (rejecting needs a reason). Without a manager, HR alone; HR's own go to the chosen person. Nobody approves their own | `can_review()`, `_parallel_deciders()` |
 | HR corrections | HR can set or clear any day's times with a note; not their own days | Employee attendance page |
 | Statuses | Worked out when read, never stored, so rule changes apply to past days too. A day keeps the shift times it had when first recorded | `build_day()` |
 | Leave rules per type | Days a year with yearly or monthly credit, or "HR grants when needed"; pro-rating on joining; carry forward none / all / capped; half days; counting weekly offs and holidays; negative balance; days of backdating; document above N days; employment types | Leave → Leave policy |

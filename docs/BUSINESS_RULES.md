@@ -110,7 +110,7 @@ Sources are written as: a decision ID (`D1`, `PA3`); `DEC: <row title> (<date>)`
 | BR-AT-15 | A correction request is for today or up to 60 days back, one waiting request per day. Approved times replace the recorded ones. | PROPOSED | DEC: Corrections (attendance requests) |
 | BR-AT-16 | Work from home and on duty: a request for up to 31 days, from 30 days back to 90 ahead. Once approved the days count as present without a check-in, and check-in works from any network. | PROPOSED | DEC: Work from home / on duty |
 | BR-AT-17 | HR can set or clear any day's times with a note, but not their own days. | PROPOSED | DEC: HR corrections |
-| BR-AT-18 | Who decides attendance requests: section 4. Correcting or reversing approved records: section 8. | APPROVED | D1–D3, D9 |
+| BR-AT-18 | Who decides attendance requests: section 4 (parallel approvers, first action wins; implemented 12 Dec 2026). Correcting or reversing approved records: section 8. | APPROVED | D1–D3, D9 |
 | BR-AT-19 | Attendance feeds payroll only when HR has switched on "absence counts as unpaid" (BR-PY-11). | PROPOSED | DEC: Unpaid days in a run |
 
 ---
