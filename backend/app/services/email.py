@@ -75,9 +75,15 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             f"{_button(ctx['reset_url'], 'Set a new password')}"
             "<p>If you did not ask for this, you can ignore this email.</p>"
         )
-    elif template in ONBOARDING_EMAILS or template in LEAVE_EMAILS or template in PAYROLL_EMAILS or template in TRAINING_EMAILS:
+    elif (
+        template in ONBOARDING_EMAILS
+        or template in LEAVE_EMAILS
+        or template in PAYROLL_EMAILS
+        or template in TRAINING_EMAILS
+        or template in ATTENDANCE_EMAILS
+    ):
         subject, paragraphs = (ONBOARDING_EMAILS.get(template) or LEAVE_EMAILS.get(template) or PAYROLL_EMAILS.get(template)
-                               or TRAINING_EMAILS[template])(ctx, s)
+                               or TRAINING_EMAILS.get(template) or ATTENDANCE_EMAILS[template])(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
         html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + _button(
@@ -249,6 +255,24 @@ TRAINING_EMAILS = {
          + "; ".join(c["titles"]) + ".",
          f"Please finish it by {c['due']}." if c.get("due") else "There is no due date.",
          "Sign in and open My training to start."],
+    ),
+}
+
+ATTENDANCE_EMAILS = {
+    "attendance_request_created": lambda c, s: (
+        f"{c['employee_name']} requested {c['kind_label']} ({c['when']})",
+        [f"{c['employee_name']} ({c['employee_code']}) requested {c['kind_label']} for {c['when']}.",
+         f"Reason: {c['reason']}",
+         "Sign in to approve or reject it."],
+    ),
+    "attendance_request_approved": lambda c, s: (
+        f"Your {c['kind_label']} request ({c['when']}) was approved",
+        [f"Your {c['kind_label']} request for {c['when']} was approved."],
+    ),
+    "attendance_request_rejected": lambda c, s: (
+        f"Your {c['kind_label']} request ({c['when']}) was not approved",
+        [f"Your {c['kind_label']} request for {c['when']} was not approved.",
+         f"Reason: {c['note']}"],
     ),
 }
 

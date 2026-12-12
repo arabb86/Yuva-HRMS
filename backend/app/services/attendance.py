@@ -73,6 +73,7 @@ from app.services import employees as emp_service
 from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
+from app.services.email import OutgoingEmail, queue_email
 from app.services.staff import staff
 
 REMOTE = (RequestKind.work_from_home, RequestKind.on_duty)
@@ -778,7 +779,13 @@ def _parallel_deciders(db: Session, emp: Employee) -> list[User]:
     return list(seen.values())
 
 
-def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> AttendanceRequest:
+def _contact(emp: Employee | None) -> str | None:
+    if emp is None:
+        return None
+    return emp.work_email or emp.personal_email
+
+
+def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> tuple[AttendanceRequest, list[OutgoingEmail]]:
     emp = user.employee
     today = org_today()
     if emp.date_of_joining and data.start_date < emp.date_of_joining:
@@ -816,6 +823,8 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     kind_label = KIND_LABELS[data.kind].lower()
     when = notif.short_date_range(data.start_date, data.end_date)
     named = approvals.goes_to_named(db, emp, MANAGE)
+    emails: list[OutgoingEmail] = []
+    seen_addrs: set[str] = set()
     for approver_user in _parallel_deciders(db, emp):
         if named:
             link = "/approvals"
@@ -833,9 +842,18 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
             entity=("attendance_request", req.id),
             actor_id=user.id,
         )
+        addr = _contact(approver_user.employee)
+        if addr and addr.lower() not in seen_addrs:
+            seen_addrs.add(addr.lower())
+            emails.append(queue_email(
+                db, to=addr, template="attendance_request_created", related_user_id=approver_user.id,
+                context={"full_name": approver_user.employee.full_name if approver_user.employee else "Approver",
+                         "employee_name": emp.full_name, "employee_code": emp.employee_code,
+                         "kind_label": kind_label, "when": when, "reason": data.reason},
+            ))
     db.commit()
     db.refresh(req)
-    return req
+    return req, emails
 
 
 def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> AttendanceRequest:
@@ -894,7 +912,7 @@ def _set_times(row: AttendanceDay, d: date, ci: time | None, co: time | None, *,
     row.is_corrected = True
 
 
-def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> None:
+def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> list[OutgoingEmail]:
     db.scalar(select(AttendanceRequest.id).where(AttendanceRequest.id == req.id).with_for_update())
     db.refresh(req)
     if not can_review(db, viewer, req):
@@ -947,7 +965,17 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
             entity=("attendance_request", req.id),
             actor_id=viewer.id,
         )
+    emails: list[OutgoingEmail] = []
+    emp_addr = _contact(req.employee)
+    if emp_addr and req.employee_id != viewer.employee_id:
+        emails.append(queue_email(
+            db, to=emp_addr,
+            template="attendance_request_approved" if approve else "attendance_request_rejected",
+            related_user_id=notif.active_user_id(req.employee),
+            context={"full_name": req.employee.full_name, "kind_label": kind_label, "when": when, "note": note or ""},
+        ))
     db.commit()
+    return emails
 
 
 def cancel_request(db: Session, user: User, req: AttendanceRequest, meta: RequestMeta) -> None:

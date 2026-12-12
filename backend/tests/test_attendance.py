@@ -265,6 +265,54 @@ def test_parallel_approvers_first_action_wins(client):
     assert client.post(f"/api/v1/attendance/requests/{r2['id']}/approve", headers=mgr_hdr, json={"note": None}).json()["code"] == "already_reviewed"
 
 
+def test_attendance_request_emails(client):
+    s = _setup(client)
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+    from app.services import email as email_service
+    from app.services.attendance import org_today
+    from tests.conftest import auth, login, make_user
+
+    mgr_username, _, mgr_user_id = make_user(["manager"], "Maya Manager", email="maya.mgr@example.com")
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(User.employee_id).where(User.id == mgr_user_id))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+    mgr_hdr = auth(login(client, mgr_username)["access_token"])
+
+    today = org_today()
+    d1 = today - timedelta(days=1)
+    while d1.weekday() == 6:
+        d1 -= timedelta(days=1)
+
+    email_service.OUTBOX.clear()
+    r1 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d1.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Network down"}).json()
+    # One email each to manager and HR users; none to employee.
+    tos = [m["To"] for m in email_service.OUTBOX]
+    assert len(tos) == 3 and set(tos) == {"maya.mgr@example.com", "hema@example.com", "harsh@example.com"}
+
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/attendance/requests/{r1['id']}/approve", headers=mgr_hdr, json={"note": None}).status_code == 200
+    assert len(email_service.OUTBOX) == 1
+    assert "approved" in email_service.OUTBOX[0]["Subject"].lower()
+    assert email_service.OUTBOX[0]["To"] != "maya.mgr@example.com"
+
+    d2 = d1 - timedelta(days=1)
+    while d2.weekday() == 6:
+        d2 -= timedelta(days=1)
+    r2 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d2.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Network down 2"}).json()
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/attendance/requests/{r2['id']}/reject", headers=s["hr"], json={"note": "No proof"}).status_code == 200
+    assert len(email_service.OUTBOX) == 1
+    assert "No proof" in email_service.OUTBOX[0].get_body(preferencelist=("plain",)).get_content()
+
+
 # ---------------------------------------------------------------- requests and approvals
 
 def test_correction_goes_to_hr(client):

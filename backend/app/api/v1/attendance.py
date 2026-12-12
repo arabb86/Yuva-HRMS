@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.client_ip import client_ip
@@ -33,6 +33,7 @@ from app.schemas.attendance import (
 from app.services import attendance as svc
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
+from app.services.email import deliver
 
 router = APIRouter(tags=["attendance"])
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
@@ -72,8 +73,11 @@ def my_requests(user: User = Depends(me_dep), db: Session = Depends(get_db)):
 
 
 @router.post("/me/attendance/requests", response_model=RequestOut, status_code=status.HTTP_201_CREATED)
-def new_request(body: RequestIn, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
-    req = svc.create_request(db, user, body, RequestMeta.from_request(request))
+def new_request(body: RequestIn, request: Request, background: BackgroundTasks, user: User = Depends(me_dep),
+                db: Session = Depends(get_db)):
+    req, emails = svc.create_request(db, user, body, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
     return svc.request_out(db, req, user)
 
 
@@ -129,17 +133,21 @@ def requests(status_filter: str = STATUS, hr_only: bool = False, user: User = De
 
 
 @router.post("/attendance/requests/{req_id}/approve", response_model=RequestOut)
-def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(review_dep),
+            db: Session = Depends(get_db)):
     req = svc.get_request(db, user, req_id)
-    svc.review(db, user, req, True, body.note, RequestMeta.from_request(request))
+    for e in svc.review(db, user, req, True, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     db.refresh(req)
     return svc.request_out(db, req, user)
 
 
 @router.post("/attendance/requests/{req_id}/reject", response_model=RequestOut)
-def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(review_dep),
+           db: Session = Depends(get_db)):
     req = svc.get_request(db, user, req_id)
-    svc.review(db, user, req, False, body.note, RequestMeta.from_request(request))
+    for e in svc.review(db, user, req, False, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     db.refresh(req)
     return svc.request_out(db, req, user)
 
