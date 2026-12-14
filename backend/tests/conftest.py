@@ -1,6 +1,17 @@
 import os
 
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres@localhost:5432/yuva_hrms_test")
+
+# Safety net (12 Dec 2026): the tests empty the whole database they connect to (DROP SCHEMA public CASCADE).
+# Refuse to run unless its name ends in "_test", so a dev or real database is never wiped by accident,
+# e.g. by running pytest inside the Docker api container, where DATABASE_URL points at yuva_hrms.
+_db_name = os.environ["DATABASE_URL"].rsplit("/", 1)[-1].split("?", 1)[0]
+if not _db_name.endswith("_test"):
+    raise SystemExit(
+        f"\nRefusing to run the tests: they would delete everything in the database '{_db_name}'.\n"
+        "Point them at a test database whose name ends in '_test', for example:\n"
+        "  DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/yuva_hrms_test pytest -q\n"
+    )
 os.environ["ENVIRONMENT"] = "test"
 os.environ["EMAIL_BACKEND"] = "memory"
 os.environ["RUN_SCHEDULER"] = "false"

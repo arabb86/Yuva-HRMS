@@ -77,6 +77,10 @@ docker-compose.yml   Local stack: Postgres, mail catcher, API, web
 ### Option A: Docker (simplest)
 
 ```bash
+# Once per computer: create the volumes for the database and uploaded files
+docker volume create yuva-hrms_pgdata
+docker volume create yuva-hrms_files
+
 docker compose up --build
 ```
 
@@ -87,6 +91,20 @@ docker compose up --build
 On first start the API creates the first System Admin and prints its **Employee ID** (`YIS0001`) and
 **temporary password** in the `api` container log (`docker compose logs api`). The invite email also
 appears in the mail catcher.
+
+**Keeping your local data safe**
+
+- The database and uploaded files are in external volumes, so `docker compose down` (with or without `-v`)
+  never deletes them. Deleting them takes `docker volume rm yuva-hrms_pgdata yuva-hrms_files`, on purpose only.
+- Back up before anything risky (switching to a branch with older migrations, downgrading, resetting):
+
+  ```bash
+  docker compose exec db pg_dump -U yuva yuva_hrms > backup.sql                # back up
+  docker compose exec -T db psql -U yuva -d yuva_hrms < backup.sql             # restore into an empty database
+  ```
+- If the API stops with "Can't locate revision", the database is newer than the code you switched to.
+  Switch back to your branch; don't reset the database.
+- Never run the tests inside the `api` container: the tests refuse any database whose name doesn't end in `_test`.
 
 ### Option B: without Docker
 
@@ -190,7 +208,8 @@ real new joiners need the hosted address (Phase 11). Delete `backend/.env` to go
 ### Unit and component tests
 
 ```bash
-# Backend unit tests (needs a Postgres database named yuva_hrms_test)
+# Backend unit tests (needs a Postgres database named yuva_hrms_test; they empty it on every run
+# and refuse to run on any database whose name doesn't end in _test)
 cd backend && pytest -q
 
 # Frontend unit and component tests (Vitest + React Testing Library)
