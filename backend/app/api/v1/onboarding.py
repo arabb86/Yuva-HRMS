@@ -24,7 +24,6 @@ from app.schemas.onboarding import (
     OnboardingSettings,
     OnboardingSummary,
     OnboardingView,
-    OptionalNoteIn,
     RoleChoice,
     RolesIn,
 )
@@ -315,14 +314,6 @@ def return_signed_offer(employee_id: uuid.UUID, body: NoteIn, request: Request, 
                         actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
     emp, rel = _hr_target(db, actor, employee_id)
     background.add_task(deliver, svc.return_signed_offer(db, emp, body.note, actor, RequestMeta.from_request(request)))
-    return svc.view(db, emp, actor, rel)
-
-
-@router.post("/onboarding/{employee_id}/flag", response_model=OnboardingView)
-def flag_onboarding(employee_id: uuid.UUID, body: OptionalNoteIn, request: Request, background: BackgroundTasks,
-                    actor: User = Depends(require("onboarding.manage")), db: Session = Depends(get_db)):
-    emp, rel = _hr_target(db, actor, employee_id)
-    background.add_task(deliver, svc.flag(db, emp, body.note, actor, RequestMeta.from_request(request)))
     return svc.view(db, emp, actor, rel)
 
 

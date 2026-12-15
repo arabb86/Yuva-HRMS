@@ -7,10 +7,9 @@ import {
 import { Link } from 'react-router-dom'
 
 import * as empApi from '@/api/employees'
-import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { ExitPanel, useExitActions } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
 import { formatMobileInput, validateMobile } from '@/lib/forms'
@@ -42,9 +41,8 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
   const [tab, setTab] = useState<Tab>('overview')
   const [editing, setEditing] = useState<Section | null>(null)
   const isSelf = v.relation === 'self'
-  const onb = useOnboardingAction(emp)
   const exit = useExitActions(emp)
-  const actions = [...onb.items, ...exit.items]
+  const actions = [...exit.items]
   const tabs: { value: Tab; label: string }[] = [{ value: 'overview', label: 'Overview' }]
   if (v.can_view_documents) tabs.push({ value: 'documents', label: 'Documents' })
   if (v.can_view_history) tabs.push({ value: 'history', label: 'Change history' })
@@ -95,7 +93,6 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
       {tab === 'history' && <HistoryTab emp={emp} />}
 
       <EditDrawer emp={emp} section={editing} onClose={() => setEditing(null)} />
-      {onb.dialogs}
       {exit.dialogs}
     </div>
   )
@@ -665,41 +662,6 @@ function HistoryTab({ emp }: { emp: EmployeeDetail }) {
 }
 
 /* ---------------------------------------------------------------- onboarding (HR) */
-
-/** HR's "Ask to complete onboarding" for the profile's Actions menu. */
-function useOnboardingAction(emp: EmployeeDetail): { items: MenuItem[]; dialogs: ReactNode } {
-  const qc = useQueryClient()
-  const toast = useToast()
-  const [asking, setAsking] = useState(false)
-  const [note, setNote] = useState('')
-  const flag = useMutation({
-    mutationFn: () => onbApi.flag(emp.id, note.trim()),
-    onSuccess: async (v) => {
-      qc.setQueryData(['employee', emp.id], v.employee)
-      await qc.invalidateQueries({ queryKey: ['onboarding'] })
-      setAsking(false)
-      setNote('')
-      toast('good', `${emp.full_name} has been asked to complete onboarding. They’ll get an email.`)
-    },
-    onError: (e) => toast('bad', e instanceof ApiError ? e.message : 'That didn’t work.'),
-  })
-  const show = emp.viewer.relation === 'hr' && emp.onboarding_status === 'active' && emp.viewer.can_manage_onboarding
-    && emp.employment_status === 'active' && emp.has_login
-  const items: MenuItem[] = show ? [{ label: 'Ask to complete onboarding', icon: ClipboardCheck, onSelect: () => setAsking(true) }] : []
-  const dialogs = (
-    <Dialog open={asking} onClose={() => setAsking(false)} title="Ask to complete onboarding?"
-      description={`${emp.full_name} gets an email, and until HR verifies their details again they can only use the onboarding screens.`}>
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); flag.mutate() }}>
-        <TextField label="Note for them (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please add your bank details" />
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>
-          <Button type="submit" busy={flag.isPending}>Send request</Button>
-        </div>
-      </form>
-    </Dialog>
-  )
-  return { items, dialogs }
-}
 
 /** Invite actions for someone who hasn't signed in yet, including staff added with "Already works here" (HR only, 5 Dec 2026). */
 function InviteStrip({ emp }: { emp: EmployeeDetail }) {

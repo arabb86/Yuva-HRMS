@@ -133,11 +133,6 @@ ONBOARDING_EMAILS = {
         ["HR has reviewed your onboarding and needs a few changes.", f"HR’s note: {c['note']}",
          "Sign in, make the changes and submit again."],
     ),
-    "onboarding_flagged": lambda c, s: (
-        f"Please complete your {s.app_name} onboarding",
-        ["HR has asked you to complete or update your onboarding details.", *( [f"HR’s note: {c['note']}"] if c.get("note") else []),
-         "Sign in with your Employee ID to finish it. Until you do, only the onboarding screens are available."],
-    ),
     "offer_released": lambda c, s: (
         f"Your offer letter from {s.organization_name}",
         ["HR has verified your details and documents. Your offer letter is attached to this email.",

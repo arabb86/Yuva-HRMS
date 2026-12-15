@@ -108,7 +108,7 @@ the code does not assume an answer.
 | Document verification | HR only; every uploaded file must be verified or rejected before activation; rejection needs a reason | `app/services/onboarding.py` |
 | Activation | Only after the new hire submits; every required document verified | `activate()` |
 | Reminder | One email, 2 days before joining by default, only if onboarding isn't finished; changeable from 30 days before to 60 days after | Onboarding settings |
-| HR flag | HR can ask an active employee to complete onboarding again; they get an email and are limited to onboarding screens until HR verifies | Profile, "Ask to complete onboarding" |
+| HR flag | Removed 15 Dec 2026. HR corrects details on the profile and replaces documents on the Documents tab instead; sending a current employee back through onboarding locked them out of attendance, leave and timesheets | — |
 | Employee uploads | Employees upload their own documents during onboarding only; afterwards only HR uploads | `app/services/onboarding.py` |
 | Bank details | Account number (9 to 18 digits, encrypted, masked), IFSC (checked for format), bank name; editable by HR, or by the employee during onboarding | `app/schemas/employees.py` |
 | Nobody reviews themselves | HR can't verify, send back, activate or flag their own onboarding | `app/services/onboarding.py` |

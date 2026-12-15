@@ -3,6 +3,7 @@
 import io
 import re
 import struct
+import uuid
 import zlib
 from datetime import date, datetime, timedelta, timezone
 
@@ -12,6 +13,7 @@ from sqlalchemy import select
 from app.core import storage
 from app.core.db import SessionLocal
 from app.models import AuditLog, Employee, EmployeeDocument
+from app.models.employee import OnboardingStatus
 from app.seed import ensure_document_types
 from app.services import email as email_service
 from app.services import onboarding as onboarding_service
@@ -304,7 +306,7 @@ def test_onboarding_endpoints_are_scoped(client):
     assert client.get("/api/v1/onboarding/me", headers=temp_only).json()["code"] == "password_change_required"
 
 
-def test_existing_staff_skip_onboarding_and_hr_can_flag_them(client):
+def test_existing_staff_skip_onboarding_and_cannot_be_sent_back(client):
     h = _hr(client)
     _types(client, h)
     r = client.post("/api/v1/employees", headers=h, json={
@@ -315,21 +317,11 @@ def test_existing_staff_skip_onboarding_and_hr_can_flag_them(client):
     eh = _sign_in_first_time(client, emp)
     assert client.get("/api/v1/me/profile", headers=eh).status_code == 200
 
-    flagged = client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={"note": "Please add your bank details."})
-    assert flagged.status_code == 200 and flagged.json()["status"] == "in_progress" and flagged.json()["flagged_at"]
-    assert any(m["Subject"].startswith("Please complete") for m in email_service.OUTBOX)
-    assert client.get("/api/v1/me/profile", headers=eh).json()["code"] == "onboarding_incomplete"
-    assert client.get("/api/v1/onboarding/me", headers=eh).json()["note"] == "Please add your bank details."
-    again = client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={})
-    assert again.status_code == 409
-
-
-def test_hr_cannot_review_their_own_onboarding(client):
-    h = _hr(client)
-    me = client.get("/api/v1/me", headers=h).json()
-    with SessionLocal() as db:
-        emp_id = db.scalar(select(Employee.id).where(Employee.employee_code == me["employee_id"]))
-    assert client.post(f"/api/v1/onboarding/{emp_id}/flag", headers=h, json={}).status_code == 403
+    # "Ask to complete onboarding" was removed (15 Dec 2026): HR corrects details and documents on the profile.
+    gone = client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={"note": "Please add your bank details."})
+    assert gone.status_code in (404, 405)
+    assert client.get("/api/v1/me/profile", headers=eh).status_code == 200
+    assert not any(m["Subject"].startswith("Please complete") for m in email_service.OUTBOX)
 
 
 # ---------------------------------------------------------------- the single reminder
@@ -889,7 +881,12 @@ def test_flagged_existing_staff_cannot_be_cancelled_or_redated(client):
         "employment_type": "full_time", "skip_onboarding": True, "mobile": "9876543210",
     }).json()
     _sign_in_first_time(client, emp)
-    assert client.post(f"/api/v1/onboarding/{emp['id']}/flag", headers=h, json={"note": "Update bank"}).status_code == 200
+    # Someone flagged before the feature was removed (15 Dec 2026) is still back in onboarding.
+    with SessionLocal() as db:
+        row = db.get(Employee, uuid.UUID(emp["id"]))
+        row.onboarding_status = OnboardingStatus.in_progress
+        row.onboarding_flagged_at = datetime.now(timezone.utc)
+        db.commit()
 
     redate = client.post(f"/api/v1/onboarding/{emp['id']}/change-joining-date", headers=h,
                          json={"date_of_joining": (onboarding_service.org_today() + timedelta(days=5)).isoformat()})

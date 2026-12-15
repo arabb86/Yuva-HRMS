@@ -755,38 +755,6 @@ def activate(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> list
     return out
 
 
-def flag(db: Session, emp: Employee, note: str | None, actor: User, meta: RequestMeta) -> OutgoingEmail:
-    """Ask an employee to (re)complete onboarding. Their access narrows to onboarding until HR verifies it again."""
-    if actor.employee_id == emp.id:
-        raise forbidden("self_change_not_allowed", "You can’t flag your own account.")
-    if emp.employment_status != EmploymentStatus.active:
-        raise conflict("not_active", "Only current employees can be asked to complete onboarding.")
-    if emp.onboarding_status != OnboardingStatus.active:
-        raise conflict("already_onboarding", "This person is already in onboarding.")
-    if emp.user is None or emp.user.must_change_password:
-        raise conflict("not_signed_in", "This person hasn’t signed in yet. Send them a new invite instead.")
-    emp.onboarding_status = OnboardingStatus.in_progress
-    emp.onboarding_flagged_at = _now()
-    emp.onboarding_note = note
-    emp.onboarding_submitted_at = None
-    emp.onboarding_reminder_sent_at = _now()  # this email is their notice; no automatic reminder on top
-    out = _email(db, emp, "onboarding_flagged", note=note)
-    notif.notify(
-        db,
-        notif.active_user_id(emp),
-        "onboarding_flagged",
-        "onboarding",
-        "HR asked you to update your onboarding details",
-        link="/onboarding",
-        entity=("employee", emp.id),
-        actor_id=actor.id,
-    )
-    audit.record(db, "onboarding.flagged", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
-                 details={"employee_id": emp.employee_code, **({"note": note} if note else {})})
-    db.commit()
-    return out
-
-
 def resend_invite(db: Session, emp: Employee, actor: User, meta: RequestMeta) -> OutgoingEmail:
     if emp.onboarding_status == OnboardingStatus.cancelled:
         raise conflict("onboarding_cancelled", "This onboarding has been cancelled.")
