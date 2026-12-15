@@ -108,8 +108,11 @@ the code does not assume an answer.
 | Document verification | HR only; every uploaded file must be verified or rejected before activation; rejection needs a reason | `app/services/onboarding.py` |
 | Activation | Only after the new hire submits; every required document verified | `activate()` |
 | Reminder | One email, 2 days before joining by default, only if onboarding isn't finished; changeable from 30 days before to 60 days after | Onboarding settings |
-| HR flag | Removed 15 Dec 2026. HR corrects details on the profile and replaces documents on the Documents tab instead; sending a current employee back through onboarding locked them out of attendance, leave and timesheets | — |
-| Employee uploads | Employees upload their own documents during onboarding only; afterwards only HR uploads | `app/services/onboarding.py` |
+| HR flag | Removed 15 Dec 2026. HR corrects details on the profile and asks for new documents through document requests instead; sending a current employee back through onboarding locked them out of attendance, leave and timesheets | — |
+| Employee uploads | Changed 15 Dec 2026: HR never uploads for an employee. During onboarding the new hire uploads; afterwards the employee uploads only what HR requests | `app/services/document_requests.py` |
+| Document requests | 15 Dec 2026, current staff who finished onboarding. HR's Delete needs a reason, deletes the file permanently (SharePoint included) and asks the employee for a new one; "Request a document" asks for one never uploaded. Employee uploads, HR verifies; Reject deletes the upload and sends the request back with HR's note. HR can cancel only while it waits on the employee. Email and notification to the employee; HR's Home lists open requests | `app/services/document_requests.py`, Documents tab |
+| Company letters | Offer letter, signed offer, relieving and experience letter can't be deleted. Appraisal, increment and warning letters will be issued like the offer letter (future work) | `SYSTEM_LETTERS` |
+| Viewing documents | HR views employee documents in the HRMS and can't download them; the employee can view and download their own | `/documents/{id}/view`, `/download` |
 | Bank details | Account number (9 to 18 digits, encrypted, masked), IFSC (checked for format), bank name; editable by HR, or by the employee during onboarding | `app/schemas/employees.py` |
 | Nobody reviews themselves | HR can't verify, send back, activate or flag their own onboarding | `app/services/onboarding.py` |
 | Exit checklist | Knowledge handover, Return laptop and equipment, Return ID card, Remove system access, Exit interview, Final settlement to payroll; all ticked by HR; copied onto each exit when it is scheduled | Offboarding, Checklist |

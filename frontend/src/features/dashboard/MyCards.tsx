@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { CalendarHeart, ChevronRight, ClipboardList, Receipt, Sun, Wallet } from 'lucide-react'
+import { CalendarHeart, ChevronRight, ClipboardList, FileUp, Receipt, Sun, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { CardHead, EmptyLine } from '@/components/brand'
 
 import * as attApi from '@/api/attendance'
+import * as empApi from '@/api/employees'
 import * as dashApi from '@/api/dashboard'
 import * as payApi from '@/api/payroll'
 import { Card } from '@/components/ui'
@@ -54,6 +55,28 @@ export function UnsentTimesheetsCard() {
           {q.data.oldest && <span className="block text-[13px] text-ink-2">The oldest is {formatDate(q.data.oldest)}. You can fill in up to 30 days back.</span>}
         </span>
         <span className="flex-none text-[14px] font-semibold text-brand">Fill in</span>
+      </Link>
+    </Card>
+  )
+}
+
+/** Home: documents HR has asked for (15 Dec 2026). Uploading happens on My profile > Documents. */
+export function DocumentRequestsCard() {
+  const { can } = useAuth()
+  const q = useQuery({ queryKey: ['doc-requests', 'mine'], queryFn: empApi.myRequests, enabled: can('me.profile') })
+  const open = (q.data ?? []).filter((r) => r.status === 'open')
+  if (open.length === 0) return null
+  return (
+    <Card className="p-6">
+      <Link to="/me/profile?tab=documents" className="flex items-center gap-3 rounded-xl bg-attention-soft/70 px-4 py-3 hover:bg-attention-soft">
+        <FileUp aria-hidden className="size-5 flex-none text-attention" />
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">
+            {open.length === 1 ? `HR asked you to upload your ${open[0].title}` : `HR asked you to upload ${open.length} documents`}
+          </span>
+          <span className="block text-[13px] text-ink-2">{open.length === 1 ? `Reason: ${open[0].reason}` : open.map((r) => r.title).join(', ')}</span>
+        </span>
+        <span className="flex-none text-[14px] font-semibold text-brand">Upload now</span>
       </Link>
     </Card>
   )

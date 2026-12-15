@@ -6,7 +6,6 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
-import * as empApi from '@/api/employees'
 import * as onbApi from '@/api/onboarding'
 import { ApiError } from '@/api/client'
 import type { DocumentType, EmployeeDocument, OnboardingListItem, OnboardingView } from '@/api/types'
@@ -231,7 +230,7 @@ function Review({ view }: { view: OnboardingView }) {
   })
   const letterName = `Offer letter - ${e.full_name}.pdf`
   const [viewing, setViewing] = useState<ViewedFile | null>(null)
-  const viewDoc = (docId: string, title: string, filename: string) => setViewing({ title, filename, path: onbApi.employeeFilePath(e.id, docId) })
+  const viewDoc = (docId: string, title: string, filename: string) => setViewing({ title, filename, path: onbApi.employeeFilePath(e.id, docId), canDownload: false })
   // Roles: HR's choice until onboarding is complete (23 Nov 2026).
   const roleChoices = useAssignableRoles(view.can_change_roles)
   const [changingRoles, setChangingRoles] = useState(false)
@@ -268,10 +267,7 @@ function Review({ view }: { view: OnboardingView }) {
   })
   const done = (key: string) => view.checklist.find((i) => i.key === key)?.done
   const a = e.address
-  const download = async (docId: string) => {
-    const doc = view.requirements.flatMap((r) => r.documents).find((d) => d.id === docId)
-    if (doc) try { await empApi.downloadDocument(e.id, doc) } catch { toast('bad', 'Download failed.') }
-  }
+
 
   return (
     <div className="flex flex-col gap-6">
@@ -466,7 +462,7 @@ function Review({ view }: { view: OnboardingView }) {
             <ul className="flex flex-col gap-3">
               {view.requirements.map((r) => (
                 <div key={r.type.id}>
-                  <DocumentRow req={r} editable={false} onDownload={download} onView={(id) => {
+                  <DocumentRow req={r} editable={false} onView={(id) => {
                     const d = r.documents.find((x) => x.id === id)
                     if (d) viewDoc(id, r.type.name, d.original_filename)
                   }} />

@@ -133,6 +133,11 @@ ONBOARDING_EMAILS = {
         ["HR has reviewed your onboarding and needs a few changes.", f"HR’s note: {c['note']}",
          "Sign in, make the changes and submit again."],
     ),
+    "document_requested": lambda c, s: (
+        f"Please upload your {c['title']}",
+        [f"HR has asked you to upload your {c['title']}.", f"HR’s reason: {c['reason']}",
+         "Sign in with your Employee ID, open My profile, then Documents, and upload the file there."],
+    ),
     "offer_released": lambda c, s: (
         f"Your offer letter from {s.organization_name}",
         ["HR has verified your details and documents. Your offer letter is attached to this email.",

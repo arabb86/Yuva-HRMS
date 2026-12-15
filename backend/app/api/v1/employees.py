@@ -1,18 +1,20 @@
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
-from app.core.errors import bad_request, forbidden
-from app.models import DocumentCategory, EmploymentType, User
+from app.core.errors import forbidden
+from app.models import EmploymentType, User
 from app.schemas.admin import Page
 from app.schemas.employees import (
+    DeleteDocumentIn,
     DocumentOut,
+    DocumentRequestOut,
     EmergencyContactsIn,
     EmployeeCreateIn,
     EmployeeDetail,
@@ -23,8 +25,11 @@ from app.schemas.employees import (
     OrgItemIn,
     OrgItemOut,
     OrgItemPatch,
+    RequestDocumentIn,
+    ReviewUploadIn,
     SelfUpdateIn,
 )
+from app.services import document_requests as req_svc
 from app.services import employees as svc
 from app.services.audit import RequestMeta
 from app.services.email import deliver
@@ -175,48 +180,96 @@ def list_documents(employee_id: uuid.UUID, actor: User = Depends(current_user), 
     return svc.list_documents(db, _doc_access(db, actor, employee_id, manage=False))
 
 
-@router.post("/employees/{employee_id}/documents", response_model=list[DocumentOut], status_code=status.HTTP_201_CREATED)
-async def upload_document(
-    employee_id: uuid.UUID,
-    request: Request,
-    file: UploadFile = File(...),
-    category: DocumentCategory = Form(...),
-    title: str | None = Form(default=None, max_length=150),
-    actor: User = Depends(require("employees.write")),
-    db: Session = Depends(get_db),
-):
-    emp = _doc_access(db, actor, employee_id, manage=True)
-    limit = get_settings().max_upload_mb * 1024 * 1024
-    data = await file.read(limit + 1)
-    if len(data) > limit:
-        raise bad_request("file_too_large", "The file is too large.", {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
-    svc.upload_document(db, emp, data=data, filename=file.filename, category=category, title=title, actor=actor,
-                        meta=RequestMeta.from_request(request))
-    return svc.list_documents(db, emp)
-
-
 @router.delete("/employees/{employee_id}/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_document(employee_id: uuid.UUID, doc_id: uuid.UUID, request: Request,
+def delete_document(employee_id: uuid.UUID, doc_id: uuid.UUID, body: DeleteDocumentIn, request: Request, background: BackgroundTasks,
                     actor: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    """Deletes the file permanently and asks the employee for a new one (15 Dec 2026)."""
     emp = _doc_access(db, actor, employee_id, manage=True)
-    svc.remove_document(db, emp, doc_id, actor, RequestMeta.from_request(request))
+    out = req_svc.delete_and_request(db, emp, doc_id, body.reason, actor, RequestMeta.from_request(request))
+    if out is not None:
+        background.add_task(deliver, out)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _file_response(db: Session, actor: User, employee_id: uuid.UUID, doc_id: uuid.UUID, request: Request, inline: bool) -> Response:
+    emp = _doc_access(db, actor, employee_id, manage=False)
+    doc, data = svc.download_document(db, emp, doc_id, actor, RequestMeta.from_request(request), viewed=inline)
+    return Response(
+        content=data,
+        media_type=doc.content_type,
+        headers={
+            "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(doc.original_filename)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/employees/{employee_id}/documents/{doc_id}/view")
+def view_document(employee_id: uuid.UUID, doc_id: uuid.UUID, request: Request,
+                  actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Opens the file in the HRMS's viewer. HR and the employee."""
+    return _file_response(db, actor, employee_id, doc_id, request, inline=True)
 
 
 @router.get("/employees/{employee_id}/documents/{doc_id}/download")
 def download_document(employee_id: uuid.UUID, doc_id: uuid.UUID, request: Request,
                       actor: User = Depends(current_user), db: Session = Depends(get_db)):
-    emp = _doc_access(db, actor, employee_id, manage=False)
-    doc, data = svc.download_document(db, emp, doc_id, actor, RequestMeta.from_request(request))
-    return Response(
-        content=data,
-        media_type=doc.content_type,
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(doc.original_filename)}",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    """Only the employee downloads their own documents; HR views them (15 Dec 2026)."""
+    if actor.employee_id != employee_id:
+        raise forbidden("view_only", "Open the document with View.")
+    return _file_response(db, actor, employee_id, doc_id, request, inline=False)
+
+
+# ---------------------------------------------------------------- document requests (15 Dec 2026)
+
+@router.get("/employees/{employee_id}/document-requests", response_model=list[DocumentRequestOut])
+def list_document_requests(employee_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return req_svc.open_for(db, _doc_access(db, actor, employee_id, manage=False))
+
+
+@router.post("/employees/{employee_id}/document-requests", response_model=list[DocumentRequestOut], status_code=status.HTTP_201_CREATED)
+def request_document(employee_id: uuid.UUID, body: RequestDocumentIn, request: Request, background: BackgroundTasks,
+                     actor: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    emp = _doc_access(db, actor, employee_id, manage=True)
+    background.add_task(deliver, req_svc.request_document(db, emp, body.document_type_id, body.reason, actor,
+                                                          RequestMeta.from_request(request)))
+    return req_svc.open_for(db, emp)
+
+
+@router.post("/employees/{employee_id}/document-requests/{request_id}/cancel", response_model=list[DocumentRequestOut])
+def cancel_document_request(employee_id: uuid.UUID, request_id: uuid.UUID, request: Request,
+                            actor: User = Depends(require("employees.write")), db: Session = Depends(get_db)):
+    emp = _doc_access(db, actor, employee_id, manage=True)
+    req_svc.cancel(db, emp, request_id, actor, RequestMeta.from_request(request))
+    return req_svc.open_for(db, emp)
+
+
+@router.post("/employees/{employee_id}/document-requests/{request_id}/review", response_model=list[DocumentRequestOut])
+def review_document_upload(employee_id: uuid.UUID, request_id: uuid.UUID, body: ReviewUploadIn, request: Request,
+                           background: BackgroundTasks, actor: User = Depends(require("employees.write")),
+                           db: Session = Depends(get_db)):
+    emp = _doc_access(db, actor, employee_id, manage=True)
+    out = req_svc.review(db, emp, request_id, body.status, body.note, actor, RequestMeta.from_request(request))
+    if out is not None:
+        background.add_task(deliver, out)
+    return req_svc.open_for(db, emp)
+
+
+@router.get("/me/document-requests", response_model=list[DocumentRequestOut])
+def my_document_requests(viewer: User = Depends(require("me.profile")), db: Session = Depends(get_db)):
+    emp, _ = svc.get_visible(db, viewer, viewer.employee_id)
+    return req_svc.open_for(db, emp)
+
+
+@router.post("/me/document-requests/{request_id}/upload", response_model=list[DocumentRequestOut])
+async def upload_requested_document(request_id: uuid.UUID, request: Request, file: UploadFile = File(...),
+                                    viewer: User = Depends(require("me.profile")), db: Session = Depends(get_db)):
+    emp, _ = svc.get_visible(db, viewer, viewer.employee_id)
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    req_svc.upload(db, emp, request_id, data=data, filename=file.filename, actor=viewer, meta=RequestMeta.from_request(request))
+    return req_svc.open_for(db, emp)
 
 
 # ---------------------------------------------------------------- my profile

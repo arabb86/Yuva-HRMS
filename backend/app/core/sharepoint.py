@@ -2,7 +2,8 @@
 
 The API signs in as an app registered in Microsoft Entra with the Graph permission Sites.Selected, granted on one
 SharePoint site (see SHAREPOINT_* in app/core/config.py). Only two things happen here: a file is saved into the
-site's document library, and a saved file is read back. Nothing is ever deleted or overwritten.
+site's document library, and a saved file is read back. Nothing is overwritten. The only deletion is delete(), used
+when HR deletes an employee's document and asks for a new one (decided 15 Dec 2026).
 
 Every call can fail because SharePoint is down, slow or refusing the app. That is one error, SharePointError, so
 callers can stop cleanly: nothing is saved, emailed or marked as released.
@@ -163,3 +164,15 @@ def download(path: str) -> bytes:
     if status != 200:
         raise _fail("reading the file", status, body)
     return body
+
+
+def delete(path: str) -> None:
+    """Permanently deletes a saved file (15 Dec 2026: HR deletes a document and asks the employee for a new one).
+    A file that is already gone counts as deleted."""
+    s = get_settings()
+    token = _token(s)
+    drive = _drive(s, token)
+    status, _, body = _call(s, "DELETE", _item_url(drive, path).rstrip(":"), token=token)  # /root:/{path}, as Graph documents it
+    if status in (200, 204, 404):
+        return
+    raise _fail("deleting the file", status, body)

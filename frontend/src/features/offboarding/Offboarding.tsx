@@ -1017,7 +1017,7 @@ function LetterCard({ c }: { c: ExitCase }) {
           <>
             {doc.doc_id && (
               <Button size="sm" variant="secondary" onClick={() => setViewing({ title, filename: doc.filename ?? `${title} - ${e.full_name}.pdf`,
-                path: `/employees/${e.id}/documents/${doc.doc_id}/download` })}><Eye aria-hidden className="size-3.5" /> View</Button>
+                path: `/employees/${e.id}/documents/${doc.doc_id}/view`, canDownload: false })}><Eye aria-hidden className="size-3.5" /> View</Button>
             )}
             <Button size="sm" variant="secondary" busy={again.isPending} onClick={() => again.mutate(kind)}><Mail aria-hidden className="size-3.5" /> Email again</Button>
             <Button size="sm" variant="secondary" disabled={!v.can_release_letter} onClick={() => setConfirmKind({ mode: 'reissue', kind })}><RefreshCw aria-hidden className="size-3.5" /> Reissue</Button>

@@ -216,6 +216,23 @@ export type EmployeeDocument = {
   review_status: 'pending' | 'verified' | 'rejected' | null
   review_note: string | null
   reviewed_at: string | null
+  system_letter: boolean // offer letter, signed offer, relieving letter: never deleted (15 Dec 2026)
+  request_id: string | null // set while this is an employee's new upload waiting for HR
+}
+
+/** HR asks a current employee for a document (15 Dec 2026). */
+export type DocumentRequest = {
+  id: string
+  employee_id: string
+  employee_code: string
+  full_name: string
+  title: string
+  category: DocumentCategory
+  reason: string
+  status: 'open' | 'uploaded'
+  requested_at: string
+  uploaded_at: string | null
+  document_id: string | null
 }
 
 export type HistoryItem = {
@@ -736,6 +753,7 @@ export type HrDashboard = {
   failed_invites?: { id: string; employee_id: string; full_name: string }[] | null
   absconding_flags?: AbscondingFlag[] | null
   settlements_due?: SettlementDue[] | null
+  document_requests?: DocumentRequest[] | null
 }
 
 /* ---------------- Team (Manager Role) ---------------- */

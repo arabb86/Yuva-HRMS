@@ -26,6 +26,8 @@ from app.models import (
     Department,
     Designation,
     DocumentCategory,
+    DocumentRequest,
+    DocumentRequestStatus,
     EmergencyContact,
     Employee,
     EmployeeDocument,
@@ -713,7 +715,17 @@ def list_documents(db: Session, emp: Employee) -> list[DocumentOut]:
         .where(EmployeeDocument.employee_id == emp.id, EmployeeDocument.deleted_at.is_(None))
         .order_by(EmployeeDocument.uploaded_at.desc())
     ).all()
-    return [document_out(d, name) for d, name in rows]
+    waiting = dict(db.execute(
+        select(DocumentRequest.document_id, DocumentRequest.id)
+        .where(DocumentRequest.employee_id == emp.id, DocumentRequest.status == DocumentRequestStatus.uploaded)
+    ).all())
+    out = []
+    for d, name in rows:
+        o = document_out(d, name)
+        o.system_letter = d.category in (DocumentCategory.offer_letter, DocumentCategory.exit_letter)
+        o.request_id = waiting.get(d.id)
+        out.append(o)
+    return out
 
 
 def document_out(d: EmployeeDocument, uploaded_by: str | None) -> DocumentOut:
@@ -778,7 +790,8 @@ def _get_document(db: Session, emp: Employee, doc_id: uuid.UUID) -> EmployeeDocu
 
 
 def remove_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, meta: RequestMeta) -> None:
-    """Hidden from everyone; the file is kept until a retention rule is decided."""
+    """Hidden from everyone; the file is kept until a retention rule is decided. Used by a new hire removing their own
+    upload during onboarding. HR's Delete for current staff is document_requests.delete_and_request (15 Dec 2026)."""
     doc = _get_document(db, emp, doc_id)
     doc.deleted_at = datetime.now(timezone.utc)
     audit.record(db, "employee.document.removed", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
@@ -786,15 +799,17 @@ def remove_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, 
     db.commit()
 
 
-def download_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, meta: RequestMeta) -> tuple[EmployeeDocument, bytes]:
+def download_document(db: Session, emp: Employee, doc_id: uuid.UUID, actor: User, meta: RequestMeta,
+                      viewed: bool = False) -> tuple[EmployeeDocument, bytes]:
     doc = _get_document(db, emp, doc_id)
     try:
         data = storage.read(doc.storage_key)
     except FileNotFoundError:
-        raise AppError(410, "file_missing", "This file is no longer available. Ask HR to upload it again.") from None
+        raise AppError(410, "file_missing", "This file is no longer available. Ask HR to request it again.") from None
     except storage.StorageUnavailable:
         raise storage_unavailable(saving=False) from None
-    audit.record(db, "employee.document.downloaded", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+    action = "employee.document.viewed" if viewed else "employee.document.downloaded"
+    audit.record(db, action, actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "title": doc.title})
     db.commit()
     return doc, data

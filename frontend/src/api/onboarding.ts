@@ -35,7 +35,7 @@ export const previewOffer = (id: string, name: string, content: LetterContent) =
 export const listLetterTexts = () => api<LetterTextItem[]>('/letter-texts')
 export const getLetterText = (id: string) => api<LetterTextFull>(`/letter-texts/${id}`)
 export const saveLetterText = (name: string, content: LetterContent) => api<LetterTextItem>('/letter-texts', { method: 'POST', body: { name, content } })
-export const employeeFilePath = (empId: string, docId: string) => `/employees/${empId}/documents/${docId}/download`
+export const employeeFilePath = (empId: string, docId: string) => `/employees/${empId}/documents/${docId}/view` // HR views, never downloads (15 Dec 2026)
 export const releaseOffer = (id: string, content: LetterContent) =>
   api<OnboardingView>(`/onboarding/${id}/release-offer`, { method: 'POST', body: { content } })
 export const returnSignedOffer = (id: string, note: string) =>

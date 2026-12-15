@@ -289,6 +289,23 @@ function FailedInvites({ people }: { people: NonNullable<Data['failed_invites']>
   )
 }
 
+/** Documents HR asked current staff for: waiting on the employee, or uploaded and waiting on HR (15 Dec 2026). */
+function DocumentRequests({ items }: { items: NonNullable<Data['document_requests']> }) {
+  const toCheck = items.filter((r) => r.status === 'uploaded').length
+  return (
+    <Banner kind="attention" title={`Waiting on documents: ${items.length}${toCheck ? `, ${toCheck} uploaded and ready for you to check` : ''}`}>
+      {items.map((r, i) => (
+        <span key={r.id}>
+          {i > 0 && ', '}
+          <Link to={`/hr/employees/${r.employee_id}?tab=documents`} className="font-semibold underline">
+            {r.full_name} ({r.title}{r.status === 'uploaded' ? ', uploaded' : ''})
+          </Link>
+        </span>
+      ))}
+    </Banner>
+  )
+}
+
 /* ---------------------------------------------------------------- the dashboard */
 
 function AbscondingFlags({ flags }: { flags: NonNullable<Data['absconding_flags']> }) {
@@ -334,6 +351,7 @@ export function HrDashboard() {
       {d.failed_invites && d.failed_invites.length > 0 && <FailedInvites people={d.failed_invites} />}
       {d.absconding_flags && d.absconding_flags.length > 0 && <AbscondingFlags flags={d.absconding_flags} />}
       {d.settlements_due && d.settlements_due.length > 0 && <SettlementsDue items={d.settlements_due} />}
+      {d.document_requests && d.document_requests.length > 0 && <DocumentRequests items={d.document_requests} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-2">
         <div className="flex flex-col gap-6">
           {d.attendance && <AttendanceCard a={d.attendance} />}

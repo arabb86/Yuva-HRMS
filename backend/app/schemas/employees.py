@@ -345,6 +345,42 @@ class DocumentOut(BaseModel):
     review_status: str | None = None
     review_note: str | None = None
     reviewed_at: datetime | None = None
+    system_letter: bool = False  # offer letter, signed offer, relieving letter: never deleted (15 Dec 2026)
+    request_id: uuid.UUID | None = None  # set while this is an employee's new upload waiting for HR
+
+
+class DeleteDocumentIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("reason")(classmethod(lambda cls, v: _clean(v)))
+
+
+class RequestDocumentIn(BaseModel):
+    document_type_id: uuid.UUID
+    reason: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("reason")(classmethod(lambda cls, v: _clean(v)))
+
+
+class ReviewUploadIn(BaseModel):
+    status: Literal["verified", "rejected"]
+    note: str | None = Field(default=None, max_length=500)
+
+    clean = field_validator("note")(classmethod(lambda cls, v: _clean(v)))
+
+
+class DocumentRequestOut(BaseModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_code: str
+    full_name: str
+    title: str
+    category: DocumentCategory
+    reason: str
+    status: Literal["open", "uploaded"]
+    requested_at: datetime
+    uploaded_at: datetime | None = None
+    document_id: uuid.UUID | None = None
 
 
 class ChangeOut(BaseModel):
