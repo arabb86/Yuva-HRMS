@@ -139,21 +139,21 @@ def test_day_statuses_follow_the_shift(client):
     assert mon.weekday() == 0
     d = lambda n: mon + timedelta(days=n)  # noqa: E731
     _put_day(emp, d(0), "10:05", "19:10")  # present, within grace
-    _put_day(emp, d(1), "10:20", "19:00")  # late, still a full day
+    _put_day(emp, d(1), "10:35", "19:00")  # late (>30 min grace) and <9h -> half_day, counted late mark
     _put_day(emp, d(2), "10:00", "15:00")  # 5 hours: half day
     _put_day(emp, d(3), "10:00", "12:00")  # 2 hours: absent
     # d(4) Friday: nothing recorded -> absent
     _put_day(emp, d(5), "10:00", "14:00")  # Saturday half-day shift, 4 hours: present
     # d(6) Sunday -> weekly off
     _put_day(emp, d(8), "09:55", None)  # Tuesday, forgot to check out
-    _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, left an hour early
+    _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, 8h (<9h full day): half day, left an hour early
     client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": d(7).isoformat(), "name": "Dussehra"})
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     st = lambda n: days[d(n).isoformat()]["status"]  # noqa: E731
-    assert [st(n) for n in range(10)] == ["present", "present", "half_day", "absent", "absent", "present", "weekly_off",
-                                          "holiday", "missing_checkout", "present"]
-    assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 20
+    assert [st(n) for n in range(10)] == ["present", "half_day", "half_day", "absent", "absent", "present", "weekly_off",
+                                          "holiday", "missing_checkout", "half_day"]
+    assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 35
     assert not days[d(0).isoformat()]["late"]
     assert days[d(5).isoformat()]["shift"]["end"] == "14:00"
     assert days[d(7).isoformat()]["holiday_name"] == "Dussehra"
@@ -163,17 +163,242 @@ def test_day_statuses_follow_the_shift(client):
     m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
     w = next(x for x in m["days"] if x["date"] == d(9).isoformat())
     assert w["left_early"] and w["early_minutes"] == 60
-    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 1
+    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 3
     assert m["summary"]["holidays"] == 1 and m["summary"]["missing_checkout"] == 1
     before = next(x for x in client.get("/api/v1/me/attendance?month=2023-12", headers=s["emp"]).json()["days"])
     assert before["status"] == "not_employed"
+
+
+def test_general_shift_new_defaults(client):
+    s = _setup(client)
+    emp = s["ids"]["emp"]
+    mon = date(2026, 10, 5)
+    d = lambda n: mon + timedelta(days=n)  # noqa: E731
+    _put_day(emp, d(0), "10:30", "19:30")  # on grace boundary -> not late, 9h -> present
+    _put_day(emp, d(1), "10:31", "19:00")  # 31 min after start, <9h -> counted late mark
+    _put_day(emp, d(2), "10:00", "18:50")  # 8h 50m -> half_day
+    _put_day(emp, d(3), "10:00", "19:00")  # 9h -> present
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> present
+
+    days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
+    assert days[d(0).isoformat()]["late"] is False and days[d(0).isoformat()]["status"] == "present"
+    assert days[d(1).isoformat()]["late"] is True and days[d(1).isoformat()]["late_minutes"] == 31
+    assert days[d(2).isoformat()]["status"] == "half_day"
+    assert days[d(3).isoformat()]["status"] == "present"
+    assert days[d(5).isoformat()]["status"] == "present"
+
+
+def test_overtime_covers_late_mark(client):
+    s = _setup(client)
+    emp = s["ids"]["emp"]
+    mon = date(2026, 10, 5)
+    d = lambda n: mon + timedelta(days=n)  # noqa: E731
+    _put_day(emp, d(0), "10:45", "19:50")  # 9h 05m: Late, covered + 5 min overtime
+    _put_day(emp, d(1), "10:45", "19:00")  # 8h 15m: counted late mark, 0 overtime
+
+    m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
+    days = {x["date"]: x for x in m["days"]}
+    covered = days[d(0).isoformat()]
+    assert covered["status"] == "present"
+    assert covered["late"] is False and covered["late_covered"] is True
+    assert covered["overtime_minutes"] == 5
+
+    counted = days[d(1).isoformat()]
+    assert counted["late"] is True and counted["late_covered"] is False
+    assert counted["overtime_minutes"] == 0
+
+    assert m["summary"]["late"] == 1
+    assert m["summary"]["late_covered"] == 1
+    assert m["summary"]["overtime_minutes"] == 5
+
+    csv_text = client.get("/api/v1/attendance/report.csv?month=2026-10", headers=s["hr"]).text
+    assert "Overtime (h)" in csv_text
+
+
+def test_parallel_approvers_first_action_wins(client):
+    s = _setup(client)
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+    from app.services.attendance import org_today
+    from tests.conftest import auth, login, make_user
+
+    mgr_username, _, mgr_user_id = make_user(["manager"], "Maya Manager")
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(User.employee_id).where(User.id == mgr_user_id))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+    mgr_hdr = auth(login(client, mgr_username)["access_token"])
+
+    today = org_today()
+    d1 = today - timedelta(days=1)
+    while d1.weekday() == 6:
+        d1 -= timedelta(days=1)
+    r1 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d1.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Missed punch"}).json()
+    assert r1["status"] == "pending"
+
+    # Both manager and HR see it as reviewable, and both received a notification.
+    hr_list = client.get("/api/v1/attendance/requests?status=pending", headers=s["hr"]).json()
+    assert any(x["id"] == r1["id"] and x["can_review"] for x in hr_list)
+    mgr_list = client.get("/api/v1/team/approvals", headers=mgr_hdr).json()["attendance"]
+    assert any(x["id"] == r1["id"] and x["can_review"] for x in mgr_list)
+
+    # Manager approves -> immediately approved; HR's buttons are gone and day counts as present.
+    app_res = client.post(f"/api/v1/attendance/requests/{r1['id']}/approve", headers=mgr_hdr, json={"note": None})
+    assert app_res.status_code == 200 and app_res.json()["status"] == "approved"
+    assert client.post(f"/api/v1/attendance/requests/{r1['id']}/approve", headers=s["hr"], json={"note": None}).json()["code"] == "already_reviewed"
+    hr_done = client.get("/api/v1/attendance/requests?status=approved", headers=s["hr"]).json()
+    assert any(x["id"] == r1["id"] and not x["can_review"] for x in hr_done)
+
+    # Second request: HR rejects first -> immediately rejected; manager cannot approve.
+    d2 = d1 - timedelta(days=1)
+    while d2.weekday() == 6:
+        d2 -= timedelta(days=1)
+    r2 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d2.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Missed punch 2"}).json()
+    rej_res = client.post(f"/api/v1/attendance/requests/{r2['id']}/reject", headers=s["hr"], json={"note": "Not valid"})
+    assert rej_res.status_code == 200 and rej_res.json()["status"] == "rejected"
+    assert client.post(f"/api/v1/attendance/requests/{r2['id']}/approve", headers=mgr_hdr, json={"note": None}).json()["code"] == "already_reviewed"
+
+
+def test_attendance_request_emails(client):
+    s = _setup(client)
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+    from app.services import email as email_service
+    from app.services.attendance import org_today
+    from tests.conftest import auth, login, make_user
+
+    mgr_username, _, mgr_user_id = make_user(["manager"], "Maya Manager", email="maya.mgr@example.com")
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(User.employee_id).where(User.id == mgr_user_id))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+    mgr_hdr = auth(login(client, mgr_username)["access_token"])
+
+    today = org_today()
+    d1 = today - timedelta(days=1)
+    while d1.weekday() == 6:
+        d1 -= timedelta(days=1)
+
+    email_service.OUTBOX.clear()
+    r1 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d1.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Network down"}).json()
+    # One email each to manager and HR users; none to employee.
+    tos = [m["To"] for m in email_service.OUTBOX]
+    assert len(tos) == 3 and set(tos) == {"maya.mgr@example.com", "hema@example.com", "harsh@example.com"}
+
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/attendance/requests/{r1['id']}/approve", headers=mgr_hdr, json={"note": None}).status_code == 200
+    assert len(email_service.OUTBOX) == 1
+    assert "approved" in email_service.OUTBOX[0]["Subject"].lower()
+    assert email_service.OUTBOX[0]["To"] != "maya.mgr@example.com"
+
+    d2 = d1 - timedelta(days=1)
+    while d2.weekday() == 6:
+        d2 -= timedelta(days=1)
+    r2 = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                     json={"kind": "correction", "start_date": d2.isoformat(), "check_in_time": "10:00",
+                           "check_out_time": "19:00", "reason": "Network down 2"}).json()
+    email_service.OUTBOX.clear()
+    assert client.post(f"/api/v1/attendance/requests/{r2['id']}/reject", headers=s["hr"], json={"note": "No proof"}).status_code == 200
+    assert len(email_service.OUTBOX) == 1
+    assert "No proof" in email_service.OUTBOX[0].get_body(preferencelist=("plain",)).get_content()
+
+
+def test_employee_corrections_window_and_finalized_payroll(client):
+    s = _setup(client)
+    from app.models import PayrollRun, RunStatus, Timesheet, TimesheetStatus
+    from app.services.attendance import org_today
+
+    today = org_today()
+    prev_month_end = today.replace(day=1) - timedelta(days=1)
+    prev_month_start = prev_month_end.replace(day=1)
+    two_months_back = (prev_month_start - timedelta(days=1)).replace(day=15)
+
+    # 1. Two months back is refused.
+    r_old = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                        json={"kind": "correction", "start_date": two_months_back.isoformat(),
+                              "check_in_time": "10:00", "check_out_time": "19:00", "reason": "Too old"})
+    assert r_old.status_code == 400 and r_old.json()["code"] == "invalid_date"
+
+    # 2. Day in previous month with an approved timesheet is refused with the exact message.
+    d_ts = prev_month_start + timedelta(days=1)
+    d_free = prev_month_start + timedelta(days=2)
+    with SessionLocal() as db:
+        db.add(Timesheet(employee_id=s["ids"]["emp"], work_date=d_ts, status=TimesheetStatus.approved, total_minutes=480))
+        db.commit()
+    r_ts = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={"kind": "correction", "start_date": d_ts.isoformat(),
+                             "check_in_time": "10:00", "check_out_time": "19:00", "reason": "Late punch"})
+    assert r_ts.status_code == 409
+    assert r_ts.json()["message"] == "This day's timesheet is approved. Ask HR to correct it."
+
+    # 3. Day in previous month without a timesheet is accepted.
+    r_ok = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={"kind": "correction", "start_date": d_free.isoformat(),
+                             "check_in_time": "10:00", "check_out_time": "19:00", "reason": "No punch"})
+    assert r_ok.status_code == 201
+    req_id = r_ok.json()["id"]
+
+    # 4. Approving a correction for a month whose payroll is finalised is refused.
+    with SessionLocal() as db:
+        db.add(PayrollRun(month=prev_month_start, status=RunStatus.finalized, version=1))
+        db.commit()
+    r_fin = client.post(f"/api/v1/attendance/requests/{req_id}/approve", headers=s["hr"], json={"note": None})
+    assert r_fin.status_code == 409
+    assert r_fin.json()["message"] == "Payroll for this month is finalised. Reopen it first."
+
+
+def test_hr_corrections_blocked_when_payroll_finalized(client):
+    s = _setup(client)
+    from app.models import PayrollRun, RunStatus
+    from app.services.attendance import org_today
+
+    today = org_today()
+    last_month_end = today.replace(day=1) - timedelta(days=1)
+    d = last_month_end
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    with SessionLocal() as db:
+        run = PayrollRun(month=d.replace(day=1), status=RunStatus.finalized, version=1)
+        db.add(run)
+        db.commit()
+        run_id = run.id
+
+    url = f"/api/v1/attendance/employees/{s['ids']['emp']}/days/{d.isoformat()}"
+    body = {"check_in_time": "10:00", "check_out_time": "19:00", "note": "Missed punch"}
+    r1 = client.put(url, headers=s["hr"], json=body)
+    assert r1.status_code == 409
+    assert r1.json()["message"] == "Payroll for this month is finalised. Reopen it first."
+
+    # After reopening payroll (status -> draft), HR correction succeeds.
+    with SessionLocal() as db:
+        run = db.get(PayrollRun, run_id)
+        run.status = RunStatus.draft
+        db.commit()
+    assert client.put(url, headers=s["hr"], json=body).status_code == 204
 
 
 # ---------------------------------------------------------------- requests and approvals
 
 def test_correction_goes_to_hr(client):
     s = _setup(client)
-    fri = date(2026, 10, 9)
+    from app.services.attendance import org_today
+
+    today = org_today()
+    last_month_end = today.replace(day=1) - timedelta(days=1)
+    fri = last_month_end
+    while fri.weekday() >= 5:
+        fri -= timedelta(days=1)
+    mon_str = fri.strftime("%Y-%m")
     body = {"kind": "correction", "start_date": fri.isoformat(), "check_in_time": "10:00", "check_out_time": "19:00",
             "reason": "Office internet was down"}
     assert client.post("/api/v1/me/attendance/requests", headers=s["emp"],
@@ -185,7 +410,7 @@ def test_correction_goes_to_hr(client):
     req = r.json()
     assert req["status"] == "pending" and req["can_cancel"] and not req["can_review"]
     assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=body).json()["code"] == "request_exists"
-    month = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
+    month = client.get(f"/api/v1/me/attendance?month={mon_str}", headers=s["emp"]).json()
     assert next(x for x in month["days"] if x["date"] == fri.isoformat())["has_pending_request"]
 
     # HR sees it; nobody else does; the employee can't approve their own.
@@ -199,13 +424,13 @@ def test_correction_goes_to_hr(client):
     r = client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={"note": "OK"})
     assert r.json()["status"] == "approved" and r.json()["reviewed_by"] == "Harsh Pal"
     assert client.post(f"/api/v1/attendance/requests/{req['id']}/approve", headers=s["mgr"], json={}).json()["code"] == "already_reviewed"
-    day = next(x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]
+    day = next(x for x in client.get(f"/api/v1/me/attendance?month={mon_str}", headers=s["emp"]).json()["days"]
                if x["date"] == fri.isoformat())
     assert day["status"] == "present" and day["is_corrected"] and day["check_in"] == "10:00"
 
     # Only HR sees other people's attendance.
-    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["other"]).status_code == 404
-    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month=2026-10", headers=s["admin"]).status_code == 404
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={mon_str}", headers=s["other"]).status_code == 404
+    assert client.get(f"/api/v1/attendance/employees/{s['ids']['emp']}?month={mon_str}", headers=s["admin"]).status_code == 404
     for who in ("emp", "admin"):
         assert client.get("/api/v1/attendance/register", headers=s[who]).status_code == 403
 
@@ -218,9 +443,10 @@ def test_correction_goes_to_hr(client):
 
 def test_work_from_home_skips_the_network(client, at):
     s = _setup(client)
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"allow_wfh_requests": True}).status_code == 200
     home = at(HOME)
     today = svc.org_today()
-    wfh = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
+    wfh = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": today.isoformat(),
            "reason": "Plumber visit"}
     r = client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=wfh)
     assert r.status_code == 201
@@ -238,6 +464,122 @@ def test_work_from_home_skips_the_network(client, at):
     rid = r.json()["id"]
     assert client.post(f"/api/v1/me/attendance/requests/{rid}/cancel", headers=s["solo"]).status_code == 404
     assert client.post(f"/api/v1/me/attendance/requests/{rid}/cancel", headers=s["emp"]).json()["status"] == "cancelled"
+
+
+def test_wfh_switch_and_one_day_rule(client):
+    s = _setup(client)
+    today = svc.org_today()
+    assert client.get("/api/v1/me/attendance/rules", headers=s["emp"]).json()["allow_wfh_requests"] is False
+
+    # Off by default -> new WFH request is refused.
+    one_day = {"kind": "work_from_home", "start_date": today.isoformat(), "end_date": today.isoformat(), "reason": "Repair"}
+    r_off = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=one_day)
+    assert r_off.status_code == 403 and r_off.json()["code"] == "wfh_disabled"
+
+    # Switch on -> 2-day request refused, 1-day accepted.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"allow_wfh_requests": True}).status_code == 200
+    two_days = {**one_day, "end_date": (today + timedelta(days=1)).isoformat()}
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=two_days).status_code == 422
+    r_ok = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=one_day)
+    assert r_ok.status_code == 201
+    req_id = r_ok.json()["id"]
+
+    # Switch back off -> new WFH refused, but waiting request can still be approved.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"allow_wfh_requests": False}).status_code == 200
+    assert client.post("/api/v1/me/attendance/requests", headers=s["solo"], json=one_day).status_code == 403
+    app_r = client.post(f"/api/v1/attendance/requests/{req_id}/approve", headers=s["hr"], json={"note": None})
+    assert app_r.status_code == 200 and app_r.json()["status"] == "approved"
+
+
+def test_client_site_requests(client, at):
+    s = _setup(client)
+    from app.models import AttendanceRequest, RequestKind, RequestStatus
+    from app.services import email as email_service
+
+    today = svc.org_today()
+    # Two-day Client site request is refused.
+    two_days = {"kind": "on_duty", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
+                "reason": "Client visit"}
+    assert client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=two_days).status_code == 422
+
+    # One-day Client site request is accepted and email uses "client site".
+    email_service.OUTBOX.clear()
+    one_day = {"kind": "on_duty", "start_date": today.isoformat(), "end_date": today.isoformat(), "reason": "Client visit"}
+    r = client.post("/api/v1/me/attendance/requests", headers=s["emp"], json=one_day)
+    assert r.status_code == 201
+    assert "client site" in email_service.OUTBOX[0]["Subject"].lower()
+
+    # Approved Client site counts as present, but check-in from outside office network is still refused.
+    assert client.post(f"/api/v1/attendance/requests/{r.json()['id']}/approve", headers=s["hr"], json={"note": None}).status_code == 200
+    home = at(HOME)
+    assert home.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 403
+    today_card = home.get("/api/v1/me/attendance/today", headers=s["emp"]).json()
+    assert today_card["day"]["status"] == "present" and today_card["day"]["remote"] == "on_duty"
+
+    # Legacy waiting multi-day on_duty request can still be approved as-is.
+    with SessionLocal() as db:
+        legacy = AttendanceRequest(
+            employee_id=s["ids"]["solo"], kind=RequestKind.on_duty,
+            start_date=today + timedelta(days=2), end_date=today + timedelta(days=4),
+            reason="Legacy multi-day", status=RequestStatus.pending,
+        )
+        db.add(legacy)
+        db.commit()
+        legacy_id = legacy.id
+    assert client.post(f"/api/v1/attendance/requests/{legacy_id}/approve", headers=s["hr"], json={"note": None}).status_code == 200
+
+
+def test_attendance_request_optional_document(client):
+    s = _setup(client)
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+    from tests.conftest import auth, login, make_user
+
+    mgr_username, _, mgr_user_id = make_user(["manager"], "Maya Manager")
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(User.employee_id).where(User.id == mgr_user_id))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+    mgr_hdr = auth(login(client, mgr_username)["access_token"])
+
+    today = svc.org_today()
+    # 1. Request without file works.
+    r_no_file = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                            json={"kind": "on_duty", "start_date": today.isoformat(), "reason": "Site A"})
+    assert r_no_file.status_code == 201 and r_no_file.json()["document_name"] is None
+
+    # 2. Request with a valid PDF works.
+    d2 = today + timedelta(days=1)
+    r_with_file = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                              json={"kind": "on_duty", "start_date": d2.isoformat(), "reason": "Site B"})
+    assert r_with_file.status_code == 201
+    req_id = r_with_file.json()["id"]
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+    up = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                     files={"file": ("proof.pdf", pdf_bytes, "application/pdf")})
+    assert up.status_code == 200 and up.json()["document_name"] == "proof.pdf"
+
+    # 3. Renamed non-PDF (e.g. .exe or HTML renamed to .pdf) is refused.
+    bad_exe = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                          files={"file": ("malware.exe", b"MZ\x90\x00", "application/octet-stream")})
+    assert bad_exe.status_code == 400 and bad_exe.json()["code"] == "unsupported_file"
+    bad_renamed = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                              files={"file": ("fake.pdf", b"<html>not a pdf</html>", "application/pdf")})
+    assert bad_renamed.status_code == 400 and bad_renamed.json()["code"] == "unsupported_file"
+
+    # 4. 12 MB file is refused.
+    big = client.post(f"/api/v1/me/attendance/requests/{req_id}/document", headers=s["emp"],
+                      files={"file": ("big.pdf", b"%PDF-1.4\n" + b"0" * (12 * 1024 * 1024), "application/pdf")})
+    assert big.status_code in (400, 413)
+
+    # 5. Requester, reporting manager, and HR can open it; another employee gets 404.
+    dl_url = f"/api/v1/attendance/requests/{req_id}/document"
+    assert client.get(dl_url, headers=s["emp"]).status_code == 200
+    assert client.get(dl_url, headers=mgr_hdr).status_code == 200
+    assert client.get(dl_url, headers=s["hr"]).status_code == 200
+    assert client.get(dl_url, headers=s["solo"]).status_code == 404
 
 
 def test_hr_fixes_days_but_not_their_own(client):

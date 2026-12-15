@@ -13,6 +13,12 @@ export const myMonth = (month: string) => api<AttendanceMonth>('/me/attendance',
 export const myRequests = () => api<AttendanceRequest[]>('/me/attendance/requests')
 export type RequestBody = { kind: RequestKind; start_date: string; end_date?: string | null; check_in_time?: string | null; check_out_time?: string | null; reason: string }
 export const createRequest = (body: RequestBody) => api<AttendanceRequest>('/me/attendance/requests', { method: 'POST', body })
+export const uploadDocument = (id: string, file: File) => {
+  const form = new FormData()
+  form.append('file', file)
+  return api<AttendanceRequest>(`/me/attendance/requests/${id}/document`, { method: 'POST', body: form })
+}
+export const documentPath = (id: string) => `/attendance/requests/${id}/document`
 export const cancelRequest = (id: string) => api<AttendanceRequest>(`/me/attendance/requests/${id}/cancel`, { method: 'POST' })
 
 /* Managers and HR */
@@ -41,5 +47,7 @@ export const patchShift = (id: string, body: Partial<ShiftBody> & { is_active?: 
 export const holidays = (year: number) => api<Holiday[]>('/attendance/holidays', { query: { year } })
 export const addHoliday = (body: { date: string; name: string }) => api<Holiday>('/attendance/holidays', { method: 'POST', body })
 export const removeHoliday = (id: string) => api<void>(`/attendance/holidays/${id}`, { method: 'DELETE' })
-export const rules = () => api<{ left_early_enabled: boolean }>('/attendance/rules')
-export const putRules = (body: { left_early_enabled: boolean }) => api<{ left_early_enabled: boolean }>('/attendance/rules', { method: 'PUT', body })
+export type AttendanceRules = { left_early_enabled: boolean; allow_wfh_requests: boolean }
+export const myRules = () => api<AttendanceRules>('/me/attendance/rules')
+export const rules = () => api<AttendanceRules>('/attendance/rules')
+export const putRules = (body: Partial<AttendanceRules>) => api<AttendanceRules>('/attendance/rules', { method: 'PUT', body })

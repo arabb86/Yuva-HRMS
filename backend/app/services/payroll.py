@@ -350,7 +350,8 @@ def _days(a: date, b: date):
         d += timedelta(days=1)
 
 
-def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, extra: Decimal) -> dict:
+def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, extra: Decimal,
+            removed_auto: Decimal = ZERO) -> dict:
     from app.services import leave as leave_service  # leave imports attendance; keep payroll importable on its own
 
     first = max(start, emp.date_of_joining) if emp.date_of_joining else start
@@ -365,22 +366,35 @@ def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, 
     else:
         period = Decimal((end - start).days + 1)
         employed = Decimal((last - first).days + 1) if first <= last else ZERO
-    unpaid = ZERO
+    leave_unpaid = ZERO
+    absent_unpaid = ZERO
+    late_count = 0
+    late_penalty = ZERO
     if first <= last:
         for lr in db.scalars(select(LeaveRequest).where(
                 LeaveRequest.employee_id == emp.id, LeaveRequest.status == LeaveStatus.approved,
                 LeaveRequest.start_date <= last, LeaveRequest.end_date >= first)).unique().all():
             if lr.leave_type.is_paid:
                 continue
-            unpaid += leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last), lr.half_day,
-                                               skip=lr.worked_dates)
-        if settings.get("absent_as_unpaid"):
+            leave_unpaid += leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last), lr.half_day,
+                                                     skip=lr.worked_dates)
+        past_end = min(last, att.org_today() - timedelta(days=1))
+        if first <= past_end:
             ctx = att.load_context(db, [emp.id], first, min(last, att.org_today()))
-            for d in _days(first, min(last, att.org_today() - timedelta(days=1))):
-                status = att.build_day(emp, d, ctx).status
-                unpaid += Decimal(1) if status == "absent" else (Decimal("0.5") if status == "half_day" else ZERO)
+            for d in _days(first, past_end):
+                day_out = att.build_day(emp, d, ctx)
+                if day_out.late:
+                    late_count += 1
+                if settings.get("absent_as_unpaid"):
+                    absent_unpaid += Decimal(1) if day_out.status == "absent" else (Decimal("0.5") if day_out.status == "half_day" else ZERO)
+            late_penalty = Decimal(late_count // 3) * Decimal("0.5")
+    auto_unpaid = absent_unpaid + late_penalty
+    removed = min(auto_unpaid, max(ZERO, removed_auto))
+    unpaid = leave_unpaid + (auto_unpaid - removed)
     paid = max(ZERO, employed - unpaid - extra)
     return {"period": period, "employed": employed, "unpaid": unpaid, "paid": paid,
+            "late_count": late_count, "late_penalty_days": late_penalty,
+            "auto_unpaid_days": auto_unpaid, "auto_unpaid_removed_days": removed,
             "factor": (paid / period) if period else ZERO}
 
 
@@ -400,7 +414,8 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
     start, end = _month_range(run.month)
     emp = line.employee
     sal = salary_on(db, emp.id, min(end, emp.date_of_exit) if emp.date_of_exit else end)
-    inputs = _inputs(db, emp, start, end, run.settings, Decimal(line.extra_unpaid_days or 0))
+    inputs = _inputs(db, emp, start, end, run.settings, Decimal(line.extra_unpaid_days or 0),
+                     Decimal(line.auto_unpaid_removed_days or 0))
     comps = comps_for(components, sal.overrides if sal else {})
     manual = {k: Decimal(str(v)) for k, v in (line.manual or {}).items()}
     r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual)
@@ -419,6 +434,8 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
     line.monthly_ctc = r.monthly_ctc
     line.period_days, line.employed_days = inputs["period"], inputs["employed"]
     line.leave_unpaid_days, line.paid_days = inputs["unpaid"], inputs["paid"]
+    line.late_count, line.late_penalty_days = inputs["late_count"], inputs["late_penalty_days"]
+    line.auto_unpaid_days, line.auto_unpaid_removed_days = inputs["auto_unpaid_days"], inputs["auto_unpaid_removed_days"]
     line.gross, line.employer_costs, line.deductions, line.net = r.gross, r.employer_costs, r.deductions, r.net
     line.breakdown = r.lines
     line.exceptions = issues
@@ -532,6 +549,30 @@ def update_line(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, d
                  details={"month": run.month.isoformat(), "employee_id": line.employee.employee_code, "before": before,
                           "after": {"manual": line.manual, "extra_unpaid_days": str(line.extra_unpaid_days), "on_hold": line.on_hold},
                           "note": data.note})
+    db.commit()
+    return line
+
+
+def remove_auto_unpaid(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, days: Decimal | None,
+                       reason: str, meta: RequestMeta) -> PayrollLine:
+    if run.status != RunStatus.draft:
+        raise conflict("not_draft", "Reopen the run before changing it.")
+    line = next((x for x in run.lines if x.id == line_id), None)
+    if line is None:
+        raise not_found("Payroll line not found.")
+    if line.employee_id == actor.employee_id:
+        raise forbidden("self_change_not_allowed", "Ask another HR admin to change your own pay.")
+    auto = Decimal(line.auto_unpaid_days or 0)
+    if auto <= ZERO:
+        raise bad_request("no_auto_unpaid", "There are no automatically counted unpaid days to remove.")
+    target = auto if days is None else min(auto, days)
+    line.auto_unpaid_removed_days = target
+    line.auto_unpaid_remove_reason = reason
+    line.auto_unpaid_removed_by_id = actor.id
+    _calc_line(db, line, run, _active_components(db))
+    audit.record(db, "payroll.line.auto_unpaid_removed", actor_id=actor.id, meta=meta, entity_type="payroll_line",
+                 entity_id=line.id, details={"month": run.month.isoformat(), "employee_id": line.employee.employee_code,
+                                             "removed_days": str(target), "reason": reason})
     db.commit()
     return line
 
@@ -651,7 +692,10 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
         lines=[LineOut(id=x.id, employee=emp_service.to_list_item(x.employee), on_hold=x.on_hold,
                        manual={k: Decimal(v) for k, v in (x.manual or {}).items()}, extra_unpaid_days=x.extra_unpaid_days, note=x.note,
                        annual_ctc=x.annual_ctc, monthly_ctc=x.monthly_ctc, period_days=x.period_days, employed_days=x.employed_days,
-                       leave_unpaid_days=x.leave_unpaid_days, paid_days=x.paid_days, gross=x.gross, employer_costs=x.employer_costs,
+                       leave_unpaid_days=x.leave_unpaid_days, late_count=x.late_count, late_penalty_days=x.late_penalty_days,
+                       auto_unpaid_days=x.auto_unpaid_days, auto_unpaid_removed_days=x.auto_unpaid_removed_days,
+                       auto_unpaid_remove_reason=x.auto_unpaid_remove_reason,
+                       paid_days=x.paid_days, gross=x.gross, employer_costs=x.employer_costs,
                        deductions=x.deductions, net=x.net, breakdown=x.breakdown, exceptions=x.exceptions,
                        can_edit=draft and x.employee_id != actor.employee_id) for x in lines],
         not_included=[emp_service.to_list_item(p) for p in missing],

@@ -52,7 +52,7 @@ class Shift(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
     early_leave_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
 
     days: Mapped[list["ShiftDay"]] = relationship(
@@ -163,5 +163,9 @@ class AttendanceRequest(UUIDPk, Timestamps, Base):
     manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     manager_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     manager_note: Mapped[str | None] = mapped_column(String(500))
+    document_key: Mapped[str | None] = mapped_column(String(255))
+    document_name: Mapped[str | None] = mapped_column(String(255))
+    document_type: Mapped[str | None] = mapped_column(String(80))
+    document_size: Mapped[int | None] = mapped_column(Integer)
 
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

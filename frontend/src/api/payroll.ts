@@ -35,6 +35,8 @@ export const deleteRun = (month: string) => api<void>(`/payroll/runs/${month}`, 
 export const recalculate = (month: string) => api<RunDetail>(`/payroll/runs/${month}/recalculate`, { method: 'POST' })
 export const updateLine = (month: string, lineId: string, body: { manual: Record<string, number>; extra_unpaid_days: number; on_hold: boolean; note: string | null }) =>
   api<RunDetail>(`/payroll/runs/${month}/lines/${lineId}`, { method: 'PUT', body })
+export const removeAutoUnpaid = (month: string, lineId: string, body: { days?: number | null; reason: string }) =>
+  api<RunDetail>(`/payroll/runs/${month}/lines/${lineId}/remove-auto-unpaid`, { method: 'POST', body })
 export const finalize = (month: string) => api<RunDetail>(`/payroll/runs/${month}/finalize`, { method: 'POST' })
 export const reopen = (month: string, reason: string) => api<RunDetail>(`/payroll/runs/${month}/reopen`, { method: 'POST', body: { reason } })
 export const registerPath = (month: string) => `/payroll/runs/${month}/register.csv`

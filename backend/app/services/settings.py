@@ -17,14 +17,14 @@ DEFAULTS: dict[str, dict] = {
         "signature_content_type": None,
     },
     # "Left early" is recorded but not flagged until HR switches it on (each shift sets the minutes).
-    "attendance": {"left_early_enabled": False},
+    "attendance": {"left_early_enabled": False, "allow_wfh_requests": False},
     # Leave year: 1 = January to December, 4 = April to March.
     "leave": {"year_start_month": 1},
     # A day is flagged when the hours on its timesheet and the time in the office differ by more than this.
     "timesheets": {"discrepancy_minutes": 60},
     # Unpaid days: "calendar" = monthly pay / days in the month; "working" = / working days in the month.
-    # Absences in attendance aren't unpaid unless HR switches that on; HR can always add unpaid days by hand.
-    "payroll": {"lop_basis": "calendar", "absent_as_unpaid": False},
+    # Absences in attendance are unpaid by default (12 Dec 2026); HR can switch that off or remove auto-counted days per person.
+    "payroll": {"lop_basis": "calendar", "absent_as_unpaid": True},
     # Who decides HR's own leave, timesheets and attendance requests. None = the System Admins.
     "approvals": {"hr_requests_approver": None},
     # Standard notice period in calendar days (5 Dec 2026).

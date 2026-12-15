@@ -180,9 +180,8 @@ def ensure_exit_checklist(db: Session) -> None:
     print(f"Added {len(DEFAULT_EXIT_CHECKLIST)} default exit checklist items.")
 
 
-# The office's general shift: Monday to Friday 10:00-19:00, every Saturday 10:00-14:00, Sunday off.
-# A full day needs 8 hours in the office (the 9-hour day less a 1-hour break); half of that is a half day.
-GENERAL_SHIFT = [(wd, time(10), time(19), 480, 240) for wd in range(5)] + [(5, time(10), time(14), 240, 120)]
+# The office's general shift: Monday to Friday 10:00-19:00 (9h full day, breaks included), Saturday 10:00-14:00 (4h), Sunday off.
+GENERAL_SHIFT = [(wd, time(10), time(19), 540, 240) for wd in range(5)] + [(5, time(10), time(14), 240, 120)]
 
 # Starting values from the office connection seen on 6 Nov 2026 (ACT Fibernet). Confirm the IPv4 address
 # is static before go-live. The IPv6 entry is the office /64 range: devices change the second half often.
@@ -194,7 +193,7 @@ DEFAULT_NETWORKS = [
 
 def ensure_attendance_defaults(db: Session) -> None:
     if db.scalar(select(Shift.id).limit(1)) is None:
-        shift = Shift(name="General", is_default=True, grace_minutes=15, early_leave_minutes=15)
+        shift = Shift(name="General", is_default=True, grace_minutes=30, early_leave_minutes=15)
         shift.days = [ShiftDay(weekday=wd, start_time=a, end_time=b, full_day_minutes=f, half_day_minutes=h)
                       for wd, a, b, f, h in GENERAL_SHIFT]
         db.add(shift)
