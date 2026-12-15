@@ -35,7 +35,7 @@ export const previewOffer = (id: string, name: string, content: LetterContent) =
 export const listLetterTexts = () => api<LetterTextItem[]>('/letter-texts')
 export const getLetterText = (id: string) => api<LetterTextFull>(`/letter-texts/${id}`)
 export const saveLetterText = (name: string, content: LetterContent) => api<LetterTextItem>('/letter-texts', { method: 'POST', body: { name, content } })
-export const employeeFilePath = (empId: string, docId: string) => `/employees/${empId}/documents/${docId}/download`
+export const employeeFilePath = (empId: string, docId: string) => `/employees/${empId}/documents/${docId}/view` // HR views, never downloads (15 Dec 2026)
 export const releaseOffer = (id: string, content: LetterContent) =>
   api<OnboardingView>(`/onboarding/${id}/release-offer`, { method: 'POST', body: { content } })
 export const returnSignedOffer = (id: string, note: string) =>
@@ -52,7 +52,6 @@ export const sendBack = (id: string, note: string) => api<OnboardingView>(`/onbo
 export const assignableRoles = () => api<RoleChoice[]>('/onboarding/roles')
 export const setRoles = (id: string, roles: string[]) => api<OnboardingView>(`/onboarding/${id}/roles`, { method: 'PUT', body: { roles } })
 export const activate = (id: string) => api<OnboardingView>(`/onboarding/${id}/activate`, { method: 'POST' })
-export const flag = (id: string, note: string) => api<OnboardingView>(`/onboarding/${id}/flag`, { method: 'POST', body: { note: note || null } })
 export const resendInvite = (id: string) => api<OnboardingView>(`/onboarding/${id}/resend-invite`, { method: 'POST' })
 export const inviteReminder = (id: string) => api<OnboardingView>(`/onboarding/${id}/invite-reminder`, { method: 'POST' })
 export const changeJoiningDate = (id: string, date_of_joining: string, note?: string) =>

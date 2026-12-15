@@ -1,4 +1,5 @@
 # Local development stack: PostgreSQL, a mail catcher, the API and the web app.
+#   docker volume create yuva-hrms_pgdata && docker volume create yuva-hrms_files   (once per computer)
 #   docker compose up --build
 # Web app:      http://localhost:5173
 # API docs:     http://localhost:8000/api/docs
@@ -53,6 +54,14 @@ services:
     ports: ["5173:5173"]
     depends_on: [api]
 
+# The database and uploaded files live in "external" volumes, so Docker never deletes them,
+# not even with "docker compose down -v" (12 Dec 2026). Create them once on each computer:
+#   docker volume create yuva-hrms_pgdata
+#   docker volume create yuva-hrms_files
 volumes:
   pgdata:
+    external: true
+    name: yuva-hrms_pgdata
   files:
+    external: true
+    name: yuva-hrms_files

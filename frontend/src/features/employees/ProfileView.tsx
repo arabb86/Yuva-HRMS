@@ -1,20 +1,20 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Briefcase, ChevronDown, ClipboardCheck, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Landmark, Mail, MapPin, Pencil, Phone, Plus,
+  Briefcase, Check, ChevronDown, ClipboardCheck, Clock, Download, Eye, EyeOff, FileText, History, IdCard, ImageIcon, Landmark, Mail, MapPin, Pencil, Phone, Plus,
   ShieldAlert, Trash2, Upload, UserRound,
 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import * as empApi from '@/api/employees'
+import { ApiError, downloadFile } from '@/api/client'
 import * as onbApi from '@/api/onboarding'
-import { ApiError } from '@/api/client'
-import type { DocumentCategory, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField, type MenuItem } from '@/components/ui'
+import type { DocumentRequest, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import { ExitPanel, useExitActions } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
 import { formatMobileInput, validateMobile } from '@/lib/forms'
-import { cx } from '@/lib/cx'
 import { timeAgo } from '@/lib/format'
 import { DOCUMENT_CATEGORIES, EMPLOYMENT_TYPES, GENDERS, ONBOARDING_STATUS, formatBytes, formatDate } from '@/lib/labels'
 import { OrgSelect, useOrgLists } from './EmployeesPage'
@@ -39,12 +39,12 @@ export function ProfileSkeleton() {
 
 export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNode }) {
   const v = emp.viewer
-  const [tab, setTab] = useState<Tab>('overview')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<Tab>(params.get('tab') === 'documents' && v.can_view_documents ? 'documents' : 'overview')
   const [editing, setEditing] = useState<Section | null>(null)
   const isSelf = v.relation === 'self'
-  const onb = useOnboardingAction(emp)
   const exit = useExitActions(emp)
-  const actions = [...onb.items, ...exit.items]
+  const actions = [...exit.items]
   const tabs: { value: Tab; label: string }[] = [{ value: 'overview', label: 'Overview' }]
   if (v.can_view_documents) tabs.push({ value: 'documents', label: 'Documents' })
   if (v.can_view_history) tabs.push({ value: 'history', label: 'Change history' })
@@ -95,7 +95,6 @@ export function ProfileView({ emp, back }: { emp: EmployeeDetail; back?: ReactNo
       {tab === 'history' && <HistoryTab emp={emp} />}
 
       <EditDrawer emp={emp} section={editing} onClose={() => setEditing(null)} />
-      {onb.dialogs}
       {exit.dialogs}
     </div>
   )
@@ -500,20 +499,57 @@ function DocIcon({ type }: { type: string }) {
   return <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink-2"><Icon aria-hidden className="size-5" /></span>
 }
 
-function DocumentsTab({ emp }: { emp: EmployeeDetail }) {
+/**
+ * Documents (15 Dec 2026). HR views but never downloads, and doesn't upload for the employee: to replace a document HR
+ * deletes it (with a reason) and the employee is asked for a new one; HR can also ask for one never uploaded. The
+ * employee uploads against HR's request and can view and download their own files. Letters issued by the company
+ * (offer letter, signed offer, relieving letter) can't be deleted.
+ */
+export function DocumentsTab({ emp }: { emp: EmployeeDetail }) {
   const toast = useToast()
   const qc = useQueryClient()
-  const canManage = emp.viewer.can_manage_documents
+  const isHr = emp.viewer.can_manage_documents
+  const isSelf = emp.viewer.relation === 'self'
+  const first = emp.full_name.split(' ')[0]
   const docs = useQuery({ queryKey: ['documents', emp.id], queryFn: () => empApi.listDocuments(emp.id) })
-  const [uploading, setUploading] = useState(false)
+  const reqs = useQuery({ queryKey: ['doc-requests', emp.id], queryFn: () => empApi.listRequests(emp.id) })
+  const [viewing, setViewing] = useState<ViewedFile | null>(null)
   const [removing, setRemoving] = useState<EmployeeDocument | null>(null)
-  const remove = useMutation({
-    mutationFn: (d: EmployeeDocument) => empApi.removeDocument(emp.id, d.id),
-    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['documents', emp.id] }); setRemoving(null); toast('good', 'Document removed.') },
-  })
-  const download = async (d: EmployeeDocument) => {
-    try { await empApi.downloadDocument(emp.id, d) } catch (e) { toast('bad', e instanceof ApiError ? e.message : 'Download failed.') }
+  const [reason, setReason] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [rejecting, setRejecting] = useState<string | null>(null)
+  const [note, setNote] = useState('')
+  const refresh = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['documents', emp.id] }),
+      qc.invalidateQueries({ queryKey: ['doc-requests'] }),
+      qc.invalidateQueries({ queryKey: ['dashboard'] }),
+    ])
   }
+  const fail = (e: unknown) => toast('bad', e instanceof ApiError ? e.message : 'That didn’t work. Try again.')
+  const remove = useMutation({
+    mutationFn: (d: EmployeeDocument) => empApi.removeDocument(emp.id, d.id, reason.trim()),
+    onSuccess: async () => { await refresh(); setRemoving(null); setReason(''); toast('good', `Deleted. ${first} has been asked to upload a new one.`) },
+    onError: fail,
+  })
+  const cancel = useMutation({
+    mutationFn: (rid: string) => empApi.cancelRequest(emp.id, rid),
+    onSuccess: async () => { await refresh(); toast('good', 'Request cancelled.') },
+    onError: fail,
+  })
+  const review = useMutation({
+    mutationFn: ({ rid, status }: { rid: string; status: 'verified' | 'rejected' }) => empApi.reviewUpload(emp.id, rid, status, note.trim()),
+    onSuccess: async (_, v) => {
+      await refresh()
+      setRejecting(null)
+      setNote('')
+      toast('good', v.status === 'verified' ? 'Verified.' : `Rejected. ${first} has been asked to upload it again.`)
+    },
+    onError: fail,
+  })
+  const view = (d: EmployeeDocument) =>
+    setViewing({ title: d.title, filename: d.original_filename, path: empApi.viewDocumentPath(emp.id, d.id), canDownload: isSelf })
+  const open = reqs.data ?? []
 
   return (
     <Card>
@@ -521,18 +557,39 @@ function DocumentsTab({ emp }: { emp: EmployeeDetail }) {
         <div>
           <h2 className="text-[16px] font-bold">Documents</h2>
           <p className="text-[13.5px] text-ink-3">
-            {canManage ? 'PDF, JPG or PNG, up to 10 MB. Only HR and this employee can open them.' : 'Your documents on file. To add or replace one, send it to HR.'}
+            {isHr ? `Only HR and ${first} can open them. To replace one, delete it and ${first} will be asked for a new one.`
+              : 'Your documents on file. When HR asks for one, upload it here.'}
           </p>
         </div>
-        {canManage && <Button onClick={() => setUploading(true)}><Upload aria-hidden className="size-4" /> Upload</Button>}
+        {isHr && <Button onClick={() => setAsking(true)}><Plus aria-hidden className="size-4" /> Request a document</Button>}
       </div>
+
+      {open.length > 0 && (
+        <ul className="divide-y divide-line border-b border-line bg-attention-soft/40">
+          {open.map((r) => isSelf
+            ? <MyRequestRow key={r.id} req={r} onDone={refresh} />
+            : (
+              <li key={r.id} className="flex flex-wrap items-center gap-3 px-6 py-3.5">
+                <Clock aria-hidden className="size-5 text-attention" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{r.status === 'open' ? `Waiting for ${first}: ${r.title}` : `${first} uploaded a new ${r.title}. Verify or reject it below.`}</p>
+                  <p className="text-[13px] text-ink-3">Reason: {r.reason}. Asked {timeAgo(r.requested_at)}.</p>
+                </div>
+                {isHr && r.status === 'open' && (
+                  <Button size="sm" variant="secondary" busy={cancel.isPending && cancel.variables === r.id} onClick={() => cancel.mutate(r.id)}>Cancel request</Button>
+                )}
+              </li>
+            ))}
+        </ul>
+      )}
+
       {docs.isPending ? (
         <div className="flex flex-col gap-3 p-6">{[0, 1].map((i) => <Skeleton key={i} className="h-14" />)}</div>
       ) : docs.isError ? (
         <div className="p-6"><Banner kind="bad">{docs.error instanceof ApiError ? docs.error.message : 'Couldn’t load documents.'}</Banner></div>
       ) : docs.data.length === 0 ? (
-        <EmptyState icon={FileText} title="No documents yet" action={canManage && <Button variant="secondary" onClick={() => setUploading(true)}>Upload the first one</Button>}>
-          ID proof, certificates and other files appear here.
+        <EmptyState icon={FileText} title="No documents yet" action={isHr && <Button variant="secondary" onClick={() => setAsking(true)}>Request a document</Button>}>
+          ID proof, certificates and letters appear here.
         </EmptyState>
       ) : (
         <ul className="divide-y divide-line">
@@ -551,69 +608,126 @@ function DocumentsTab({ emp }: { emp: EmployeeDetail }) {
                   {DOCUMENT_CATEGORIES[d.category]}, {formatBytes(d.size_bytes)}, added {timeAgo(d.uploaded_at)}{d.uploaded_by ? ` by ${d.uploaded_by}` : ''}
                 </p>
               </div>
-              <div className="flex gap-1">
-                <Button variant="secondary" size="sm" onClick={() => download(d)}><Download aria-hidden className="size-3.5" /> Download</Button>
-                {canManage && <Button variant="danger-ghost" size="icon" onClick={() => setRemoving(d)} aria-label={`Remove ${d.title}`}><Trash2 aria-hidden className="size-4" /></Button>}
+              <div className="flex flex-wrap gap-1">
+                <Button variant="secondary" size="sm" onClick={() => view(d)}><Eye aria-hidden className="size-3.5" /> View</Button>
+                {isSelf && (
+                  <Button variant="secondary" size="sm" aria-label={`Download ${d.title}`}
+                    onClick={() => downloadFile(empApi.downloadDocumentPath(emp.id, d.id), d.original_filename).catch(fail)}>
+                    <Download aria-hidden className="size-3.5" /> Download
+                  </Button>
+                )}
+                {isHr && d.request_id && (
+                  <>
+                    <Button size="sm" busy={review.isPending && review.variables?.status === 'verified'}
+                      onClick={() => review.mutate({ rid: d.request_id!, status: 'verified' })}><Check aria-hidden className="size-3.5" /> Verify</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setRejecting(d.request_id)}>Reject</Button>
+                  </>
+                )}
+                {isHr && !d.request_id && !d.system_letter && (
+                  <Button variant="danger-ghost" size="icon" onClick={() => setRemoving(d)} aria-label={`Delete ${d.title}`}><Trash2 aria-hidden className="size-4" /></Button>
+                )}
               </div>
             </li>
           ))}
         </ul>
       )}
-      {canManage && <UploadDialog emp={emp} open={uploading} onClose={() => setUploading(false)} />}
-      <Dialog open={!!removing} onClose={() => setRemoving(null)} title="Remove this document?"
-        description={removing ? `“${removing.title}” will no longer be visible to anyone. The removal is recorded in the change history.` : undefined}>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setRemoving(null)}>Cancel</Button>
-          <Button variant="danger" busy={remove.isPending} onClick={() => removing && remove.mutate(removing)}>Remove</Button>
-        </div>
+
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
+      {isHr && <RequestDocumentDialog emp={emp} open={asking} onClose={() => setAsking(false)} onDone={refresh} />}
+      <Dialog open={!!removing} onClose={() => { setRemoving(null); setReason('') }} title={`Delete ${removing?.title ?? 'this document'}?`}
+        description={removing ? `This permanently deletes ${first}’s ${removing.title}. It can’t be recovered. ${first} will be emailed and asked to upload a new one.` : undefined}>
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (removing && reason.trim().length >= 3) remove.mutate(removing) }}>
+          <TextField label={`Reason (${first} will see this)`} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500}
+            placeholder="e.g. The scan is blurry" autoFocus />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => { setRemoving(null); setReason('') }}>Cancel</Button>
+            <Button type="submit" variant="danger" busy={remove.isPending} disabled={reason.trim().length < 3}>OK, delete</Button>
+          </div>
+        </form>
+      </Dialog>
+      <Dialog open={!!rejecting} onClose={() => { setRejecting(null); setNote('') }} title="Reject this upload?"
+        description={`The file is deleted and ${first} is asked to upload it again with your reason.`}>
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (rejecting && note.trim().length >= 3) review.mutate({ rid: rejecting, status: 'rejected' }) }}>
+          <TextField label={`Reason (${first} will see this)`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
+            placeholder="e.g. This is the wrong card" autoFocus />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => { setRejecting(null); setNote('') }}>Cancel</Button>
+            <Button type="submit" variant="danger" busy={review.isPending} disabled={note.trim().length < 3}>Reject</Button>
+          </div>
+        </form>
       </Dialog>
     </Card>
   )
 }
 
-function UploadDialog({ emp, open, onClose }: { emp: EmployeeDetail; open: boolean; onClose: () => void }) {
-  const qc = useQueryClient()
+/** HR asks for a document the employee never uploaded (15 Dec 2026). */
+function RequestDocumentDialog({ emp, open, onClose, onDone }: { emp: EmployeeDetail; open: boolean; onClose: () => void; onDone: () => Promise<void> }) {
   const toast = useToast()
-  const [file, setFile] = useState<File | null>(null)
-  const [category, setCategory] = useState<DocumentCategory>('id_proof')
-  const [title, setTitle] = useState('')
+  const first = emp.full_name.split(' ')[0]
+  const types = useQuery({ queryKey: ['document-types'], queryFn: onbApi.listTypes, enabled: open })
+  const [typeId, setTypeId] = useState('')
+  const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const upload = useMutation({
-    mutationFn: () => empApi.uploadDocument(emp.id, file!, category, title),
-    onSuccess: async (list) => {
-      qc.setQueryData(['documents', emp.id], list)
-      toast('good', 'Document uploaded.')
-      close()
-    },
-    onError: (e) => setError(e instanceof ApiError ? (e.details.file ?? e.message) : 'Upload failed. Try again.'),
+  const choices = (types.data ?? []).filter((t) => t.is_active && t.category !== 'offer_letter' && t.category !== 'exit_letter')
+  const close = () => { setTypeId(''); setReason(''); setError(null); onClose() }
+  const ask = useMutation({
+    mutationFn: () => empApi.requestDocument(emp.id, typeId, reason.trim()),
+    onSuccess: async () => { await onDone(); toast('good', `${first} has been asked. They’ll get an email.`); close() },
+    onError: (e) => setError(e instanceof ApiError ? e.message : 'That didn’t work. Try again.'),
   })
-  const close = () => { setFile(null); setTitle(''); setCategory('id_proof'); setError(null); upload.reset(); onClose() }
   return (
-    <Dialog open={open} onClose={close} title="Upload a document" description={`For ${emp.full_name}. PDF, JPG or PNG, up to 10 MB.`}>
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (file) upload.mutate(); else setError('Choose a file.') }}>
+    <Dialog open={open} onClose={close} title="Request a document" description={`${first} gets an email and uploads it from their profile.`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => {
+        e.preventDefault()
+        if (!typeId) setError('Choose a document.')
+        else if (reason.trim().length < 3) setError('Add a short reason.')
+        else ask.mutate()
+      }}>
         {error && <Banner kind="bad">{error}</Banner>}
-        <label className={cx('flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors hover:bg-surface-2', file ? 'border-brand bg-brand-soft' : 'border-line-2')}>
-          <Upload aria-hidden className="size-6 text-ink-3" />
-          <span className="font-semibold">{file ? file.name : 'Choose a file'}</span>
-          <span className="text-[13px] text-ink-3">{file ? formatBytes(file.size) : 'PDF, JPG or PNG'}</span>
-          <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only"
-            onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setError(null); if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, '')) }} />
-        </label>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="up-cat" className="text-[13.5px] font-semibold">Type</label>
-            <select id="up-cat" value={category} onChange={(e) => setCategory(e.target.value as DocumentCategory)} className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
-              {(Object.entries(DOCUMENT_CATEGORIES) as [DocumentCategory, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          </div>
-          <TextField label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. PAN card" />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="req-type" className="text-[13.5px] font-semibold">Document</label>
+          <select id="req-type" value={typeId} onChange={(e) => { setTypeId(e.target.value); setError(null) }}
+            className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+            <option value="">{types.isPending ? 'Loading…' : 'Choose a document'}</option>
+            {choices.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
         </div>
+        <TextField label={`Reason (${first} will see this)`} value={reason} onChange={(e) => { setReason(e.target.value); setError(null) }} maxLength={500}
+          placeholder="e.g. We need it for payroll" />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={close}>Cancel</Button>
-          <Button type="submit" busy={upload.isPending}>Upload</Button>
+          <Button type="submit" busy={ask.isPending}>Send request</Button>
         </div>
       </form>
     </Dialog>
+  )
+}
+
+/** The employee's side of a request: HR's reason and an Upload button (15 Dec 2026). */
+export function MyRequestRow({ req, onDone }: { req: DocumentRequest; onDone: () => Promise<void> }) {
+  const toast = useToast()
+  const input = useRef<HTMLInputElement>(null)
+  const upload = useMutation({
+    mutationFn: (file: File) => empApi.uploadRequested(req.id, file),
+    onSuccess: async () => { await onDone(); toast('good', 'Uploaded. HR will check it.') },
+    onError: (e) => toast('bad', e instanceof ApiError ? (e.details.file ?? e.message) : 'Upload failed. Try again.'),
+  })
+  return (
+    <li className="flex flex-wrap items-center gap-3 px-6 py-3.5">
+      <Upload aria-hidden className="size-5 text-attention" />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{req.status === 'open' ? `HR asked you to upload your ${req.title}` : `${req.title} uploaded, waiting for HR to check`}</p>
+        {req.status === 'open' && <p className="text-[13px] text-ink-3">HR’s reason: {req.reason}. PDF, JPG or PNG, up to 10 MB.</p>}
+      </div>
+      {req.status === 'open' && (
+        <>
+          <input ref={input} type="file" className="sr-only" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+            aria-label={`Upload ${req.title}`}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = '' }} />
+          <Button size="sm" busy={upload.isPending} onClick={() => input.current?.click()}><Upload aria-hidden className="size-3.5" /> Upload</Button>
+        </>
+      )}
+    </li>
   )
 }
 
@@ -665,41 +779,6 @@ function HistoryTab({ emp }: { emp: EmployeeDetail }) {
 }
 
 /* ---------------------------------------------------------------- onboarding (HR) */
-
-/** HR's "Ask to complete onboarding" for the profile's Actions menu. */
-function useOnboardingAction(emp: EmployeeDetail): { items: MenuItem[]; dialogs: ReactNode } {
-  const qc = useQueryClient()
-  const toast = useToast()
-  const [asking, setAsking] = useState(false)
-  const [note, setNote] = useState('')
-  const flag = useMutation({
-    mutationFn: () => onbApi.flag(emp.id, note.trim()),
-    onSuccess: async (v) => {
-      qc.setQueryData(['employee', emp.id], v.employee)
-      await qc.invalidateQueries({ queryKey: ['onboarding'] })
-      setAsking(false)
-      setNote('')
-      toast('good', `${emp.full_name} has been asked to complete onboarding. They’ll get an email.`)
-    },
-    onError: (e) => toast('bad', e instanceof ApiError ? e.message : 'That didn’t work.'),
-  })
-  const show = emp.viewer.relation === 'hr' && emp.onboarding_status === 'active' && emp.viewer.can_manage_onboarding
-    && emp.employment_status === 'active' && emp.has_login
-  const items: MenuItem[] = show ? [{ label: 'Ask to complete onboarding', icon: ClipboardCheck, onSelect: () => setAsking(true) }] : []
-  const dialogs = (
-    <Dialog open={asking} onClose={() => setAsking(false)} title="Ask to complete onboarding?"
-      description={`${emp.full_name} gets an email, and until HR verifies their details again they can only use the onboarding screens.`}>
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); flag.mutate() }}>
-        <TextField label="Note for them (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please add your bank details" />
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>
-          <Button type="submit" busy={flag.isPending}>Send request</Button>
-        </div>
-      </form>
-    </Dialog>
-  )
-  return { items, dialogs }
-}
 
 /** Invite actions for someone who hasn't signed in yet, including staff added with "Already works here" (HR only, 5 Dec 2026). */
 function InviteStrip({ emp }: { emp: EmployeeDetail }) {

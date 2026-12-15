@@ -11,7 +11,7 @@ import type { AttendanceDay, TsDay } from '@/api/types'
 import { CardHead, EmptyLine } from '@/components/brand'
 import { Card, Skeleton, StatusPill } from '@/components/ui'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
+import { DocumentRequestsCard, LatestPayslipCard, UnsentTimesheetsCard } from '@/features/dashboard/MyCards'
 import { LeaveCard } from '@/features/leave/LeaveCard'
 import { HomeTrainingCard } from '@/features/training/TrainingCard'
 import { dueText } from '@/features/training/shared'
@@ -195,6 +195,7 @@ export function MyHome() {
   }
   return (
     <>
+      <DocumentRequestsCard />
       <ThisWeekCard />
       <UnsentTimesheetsCard />
       <div className={grid}>

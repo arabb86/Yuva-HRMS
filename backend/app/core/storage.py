@@ -7,7 +7,7 @@ through the API, which checks permission first.
 Letters (offer letter, signed offer, relieving and experience letter) can instead go to
 SharePoint (3 Dec 2026, SHAREPOINT_ENABLED). Their key starts with "sharepoint:" followed by
 the path in the library; any other key is a file on this server, so files saved before
-SharePoint was switched on keep working. Nothing here deletes a SharePoint file.
+SharePoint was switched on keep working. Only delete_permanently() deletes a SharePoint file (15 Dec 2026).
 """
 
 import uuid
@@ -76,4 +76,18 @@ def read_template(filename: str) -> bytes:
 def delete(key: str) -> None:
     if key.startswith(SHAREPOINT_PREFIX):
         return  # letters kept in SharePoint are never deleted by the HRMS
+    _path(key).unlink(missing_ok=True)
+
+
+def delete_permanently(key: str) -> None:
+    """Deletes an employee document wherever it is kept, SharePoint included (15 Dec 2026: HR deletes a document and the
+    employee is asked for a new one). StorageUnavailable if SharePoint can't be reached or refuses: nothing was deleted."""
+    if key.startswith(SHAREPOINT_PREFIX):
+        if not get_settings().sharepoint_enabled:
+            raise StorageUnavailable("SharePoint is switched off, so a file kept there can't be deleted")
+        try:
+            sharepoint.delete(key[len(SHAREPOINT_PREFIX):])
+        except sharepoint.SharePointError as exc:
+            raise StorageUnavailable(str(exc)) from exc
+        return
     _path(key).unlink(missing_ok=True)

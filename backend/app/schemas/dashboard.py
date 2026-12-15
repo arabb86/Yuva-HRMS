@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
+from app.schemas.employees import DocumentRequestOut
 from app.schemas.offboarding import AbscondingFlagOut, ExitSummary, SettlementDueOut
 from app.schemas.onboarding import OnboardingSummary
 
@@ -94,6 +95,7 @@ class HrDashboard(BaseModel):
     failed_invites: list[FailedInvite] | None = None  # HR with onboarding.manage only
     absconding_flags: list[AbscondingFlagOut] | None = None  # HR with offboarding.manage only
     settlements_due: list[SettlementDueOut] | None = None  # HR with offboarding.manage only
+    document_requests: list[DocumentRequestOut] | None = None  # HR with employees.write only (15 Dec 2026)
 
 
 class UnsentTimesheets(BaseModel):

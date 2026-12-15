@@ -97,17 +97,20 @@ Sources are written as: a decision ID (`D1`, `PA3`); `DEC: <row title> (<date>)`
 | BR-AT-06 | HR can create other shifts and assign one to any employee. Everyone else follows the default. | APPROVED | DEC: Other shifts |
 | BR-AT-07 | HR adds and removes holidays. None are preset. | APPROVED | DEC: Holidays |
 | BR-AT-08 | Before an employee's joining date check-in is switched off; it opens on the joining date. | APPROVED | DEC: Check-in before joining (20 Nov) |
-| BR-AT-09 | Late means checking in more than the shift's grace period after the start (15 minutes by default). | PROPOSED | DEC: Late |
-| BR-AT-10 | Full day and half day follow the time between check-in and check-out, breaks included: weekdays 8 h and 4 h, Saturday 4 h and 2 h. Less is absent. | PROPOSED | DEC: Full day / half day |
+| BR-AT-09 | Late means checking in more than the shift's grace period after the start (30 minutes by default on General shift; updated 12 Dec 2026). If the day still reaches full-day hours, the late mark is cancelled ("Late, covered"). | APPROVED | DEC: Late |
+| BR-AT-09a | Overtime is time worked beyond the day's full-day hours, recorded per day and as a monthly total in the attendance report (12 Dec 2026). | APPROVED | DEC: Overtime |
+| BR-AT-09b | Every 3 counted late marks in a month add half an unpaid day in the monthly payroll run (covered late marks do not count). Applies only on calculate/recalculate; finalised runs do not change (12 Dec 2026). | APPROVED | DEC: Late-mark penalty |
+| BR-AT-09c | Absent days with no leave are unpaid by default (`absent_as_unpaid = True`). Before finalising, HR (with pay access, not on their own pay) can remove auto-counted unpaid days for one person with a reason; recorded in the audit log (12 Dec 2026). | APPROVED | DEC: Absent days unpaid |
+| BR-AT-10 | Full day and half day follow the time between check-in and check-out, breaks included: weekdays 9 h (updated 12 Dec 2026) and 4 h, Saturday 4 h and 2 h. Less is absent. | APPROVED | DEC: Full day / half day |
 | BR-AT-11a | Leaving early is always recorded. It is flagged only when HR switches that on (allowance 15 minutes). | PROPOSED | DEC: Left early |
 | BR-AT-11b | Whether leaving early should be flagged. | PENDING | DEC Open (OD-12) |
 | BR-AT-12 | A past day with a check-in and no check-out shows "No check-out" until corrected. There is no automatic check-out. | PROPOSED | DEC: Missing check-out |
 | BR-AT-13 | One check-in a day. Check-out may be repeated and the latest counts. Nothing is recorded before the joining date. | PROPOSED | DEC: Check-in rules |
 | BR-AT-14 | A day's status (present, late, half day, absent and so on) is worked out when read and never stored, so a rule change applies to past days too. A day keeps the shift times it had when first recorded. | PROPOSED | DEC: Statuses |
-| BR-AT-15 | A correction request is for today or up to 60 days back, one waiting request per day. Approved times replace the recorded ones. | PROPOSED | DEC: Corrections (attendance requests) |
-| BR-AT-16 | Work from home and on duty: a request for up to 31 days, from 30 days back to 90 ahead. Once approved the days count as present without a check-in, and check-in works from any network. | PROPOSED | DEC: Work from home / on duty |
-| BR-AT-17 | HR can set or clear any day's times with a note, but not their own days. | PROPOSED | DEC: HR corrections |
-| BR-AT-18 | Who decides attendance requests: section 4. Correcting or reversing approved records: section 8. | APPROVED | D1–D3, D9 |
+| BR-AT-15 | A correction request is allowed for the current or previous calendar month only, with no monthly limit (replaces the 60-day rule, 12 Dec 2026); refused if that day's timesheet is approved. Approving a correction for a month with finalised payroll is refused. Approved times replace the recorded ones. | APPROVED | DEC: Corrections (attendance requests) |
+| BR-AT-16 | Work from home is one day per request and off by default until HR switches on "Allow work from home requests" (12 Dec 2026); waiting or approved WFH requests stay valid and excused if switched off. Client site (formerly "On duty", `on_duty`) is one day per request and always available (12 Dec 2026). Approved days count as present without a check-in; check-in outside the office network is allowed only for Work from home. Any attendance request may include one optional PDF/JPG/PNG file up to 10 MB (12 Dec 2026), readable only by the requester, reporting manager (for direct reports), and HR. | APPROVED | DEC: Work from home / Client site |
+| BR-AT-17 | HR can set or clear any day's times with a note (not their own days) until that month's payroll is finalised; after that, payroll must be reopened first (12 Dec 2026). | APPROVED | DEC: HR corrections |
+| BR-AT-18 | Who decides attendance requests: section 4 (parallel approvers, first action wins; implemented 12 Dec 2026). Manager and HR are emailed on submission; employee is emailed on approval or rejection with reason (12 Dec 2026, D7). Correcting or reversing approved records: section 8. | APPROVED | D1–D3, D7, D9 |
 | BR-AT-19 | Attendance feeds payroll only when HR has switched on "absence counts as unpaid" (BR-PY-11). | PROPOSED | DEC: Unpaid days in a run |
 
 ---

@@ -215,6 +215,11 @@ class LineOut(BaseModel):
     period_days: Decimal
     employed_days: Decimal
     leave_unpaid_days: Decimal
+    late_count: int = 0
+    late_penalty_days: Decimal = Decimal(0)
+    auto_unpaid_days: Decimal = Decimal(0)
+    auto_unpaid_removed_days: Decimal = Decimal(0)
+    auto_unpaid_remove_reason: str | None = None
     paid_days: Decimal
     gross: Decimal
     employer_costs: Decimal
@@ -265,6 +270,13 @@ class LineIn(BaseModel):
             if amount < 0:
                 raise ValueError("Amounts can’t be negative.")
         return v
+
+
+class RemoveAutoUnpaidIn(BaseModel):
+    days: Decimal | None = Field(default=None, gt=0, le=31)
+    reason: str = Field(min_length=3, max_length=300)
+
+    clean_reason = field_validator("reason")(classmethod(_strip))
 
 
 class ReasonIn(BaseModel):

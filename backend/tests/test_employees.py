@@ -3,10 +3,13 @@
 import pytest
 from sqlalchemy import select, text
 
+from app.core import storage
 from app.core.db import SessionLocal, engine
-from app.models import AuditLog, Employee
+from app.models import AuditLog, DocumentCategory, DocumentType, Employee, EmployeeDocument, OnboardingStatus, User
 from app.schemas.employees import _mobile
 from app.services import email as email_service
+from app.services import employees as emp_service
+from app.services.audit import RequestMeta
 from tests.conftest import auth, login, make_user
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
@@ -225,40 +228,154 @@ def test_hr_cannot_change_their_own_employment_details(client):
 
 # ---------------------------------------------------------------- documents
 
-def test_documents_are_checked_stored_and_permissioned(client):
+def _types():
+    from app.seed import ensure_document_types
+    with SessionLocal() as db:
+        ensure_document_types(db)
+        return {t.name: str(t.id) for t in db.scalars(select(DocumentType))}
+
+
+def _audit(emp_id):
+    with SessionLocal() as db:
+        return set(db.scalars(select(AuditLog.action).where(AuditLog.entity_id == emp_id)).all())
+
+
+def test_hr_requests_a_document_employee_uploads_hr_verifies(client):
+    """15 Dec 2026: HR no longer uploads for an employee; they ask, the employee uploads, HR verifies."""
     h, _ = _hr(client)
     emp, eh = _employee_session(client, h, "Divya Menon")
     other, oh = _employee_session(client, h, "Farhan Qureshi")
-    url = f"/api/v1/employees/{emp['id']}/documents"
+    types = _types()
+    url = f"/api/v1/employees/{emp['id']}"
 
-    up = client.post(url, headers=h, data={"category": "id_proof", "title": "PAN card"},
-                     files={"file": ("../../etc/pan card.pdf", PDF, "application/pdf")})
-    assert up.status_code == 201, up.text
-    doc = up.json()[0]
-    assert doc["title"] == "PAN card" and doc["original_filename"] == "pan card.pdf" and doc["content_type"] == "application/pdf"
+    # HR can't upload on the employee's behalf any more.
+    assert client.post(f"{url}/documents", headers=h, data={"category": "id_proof"},
+                       files={"file": ("p.pdf", PDF, "application/pdf")}).status_code == 405
 
-    fake = client.post(url, headers=h, data={"category": "other"}, files={"file": ("x.pdf", b"MZ\x90\x00 not a pdf", "application/pdf")})
+    # Only HR asks; the employee is emailed.
+    body = {"document_type_id": types["PAN card"], "reason": "We need it for payroll."}
+    assert client.post(f"{url}/document-requests", headers=eh, json=body).status_code == 403
+    r = client.post(f"{url}/document-requests", headers=h, json=body)
+    assert r.status_code == 201, r.text
+    req = r.json()[0]
+    assert req["status"] == "open" and req["title"] == "PAN card" and req["reason"] == "We need it for payroll."
+    assert any(m["Subject"] == "Please upload your PAN card" and m["To"] == "divya@example.com" for m in email_service.OUTBOX)
+    assert client.post(f"{url}/document-requests", headers=h, json=body).json()["code"] == "already_requested"
+    assert client.post(f"{url}/document-requests", headers=h, json={**body, "reason": ""}).status_code == 422
+
+    # The employee sees it; nobody else can upload against it.
+    mine = client.get("/api/v1/me/document-requests", headers=eh).json()
+    assert [m["id"] for m in mine] == [req["id"]]
+    assert client.get(f"{url}/document-requests", headers=oh).status_code == 404
+    assert client.post(f"/api/v1/me/document-requests/{req['id']}/upload", headers=oh,
+                       files={"file": ("p.pdf", PDF, "application/pdf")}).status_code == 404
+    fake = client.post(f"/api/v1/me/document-requests/{req['id']}/upload", headers=eh,
+                       files={"file": ("x.pdf", b"MZ\x90 not a pdf", "application/pdf")})
     assert fake.status_code == 400 and fake.json()["code"] == "unsupported_file"
-    img = client.post(url, headers=h, data={"category": "photo"}, files={"file": ("me.png", PNG, "image/png")})
-    assert img.status_code == 201 and len(img.json()) == 2
+    up = client.post(f"/api/v1/me/document-requests/{req['id']}/upload", headers=eh,
+                     files={"file": ("../../pan card.pdf", PDF, "application/pdf")})
+    assert up.status_code == 200 and up.json()[0]["status"] == "uploaded"
+    again = client.post(f"/api/v1/me/document-requests/{req['id']}/upload", headers=eh, files={"file": ("p.pdf", PDF, "application/pdf")})
+    assert again.status_code == 409
 
-    # The employee sees and downloads their own documents but can't upload or remove.
-    mine = client.get(url, headers=eh).json()
-    assert {d["title"] for d in mine} == {"PAN card", "me"}
-    dl = client.get(f"{url}/{doc['id']}/download", headers=eh)
-    assert dl.status_code == 200 and dl.content == PDF
-    assert "attachment" in dl.headers["content-disposition"] and dl.headers["x-content-type-options"] == "nosniff"
-    assert client.post(url, headers=eh, data={"category": "other"}, files={"file": ("a.pdf", PDF, "application/pdf")}).status_code == 403
+    docs = client.get(f"{url}/documents", headers=h).json()
+    doc = docs[0]
+    assert doc["review_status"] == "pending" and doc["request_id"] == req["id"] and doc["original_filename"] == "pan card.pdf"
+    assert client.get("/api/v1/dashboard/hr", headers=h).json()["document_requests"][0]["status"] == "uploaded"
 
-    # Another employee can't see that anyone exists here.
-    assert client.get(url, headers=oh).status_code == 404
-    assert client.get(f"{url}/{doc['id']}/download", headers=oh).status_code == 404
+    # Deleting a pending upload isn't the way: verify or reject it.
+    assert client.request("DELETE", f"{url}/documents/{doc['id']}", headers=h, json={"reason": "Not needed"}).json()["code"] == "awaiting_review"
 
-    assert client.delete(f"{url}/{doc['id']}", headers=h).status_code == 204
-    assert [d["title"] for d in client.get(url, headers=h).json()] == ["me"]
+    # HR views (inline); only the employee downloads.
+    v = client.get(f"{url}/documents/{doc['id']}/view", headers=h)
+    assert v.status_code == 200 and v.content == PDF and v.headers["content-disposition"].startswith("inline")
+    assert client.get(f"{url}/documents/{doc['id']}/download", headers=h).json()["code"] == "view_only"
+    dl = client.get(f"{url}/documents/{doc['id']}/download", headers=eh)
+    assert dl.status_code == 200 and dl.headers["content-disposition"].startswith("attachment")
+    assert client.get(f"{url}/documents/{doc['id']}/view", headers=oh).status_code == 404
+
+    # Employees can't review; HR verifies.
+    assert client.post(f"{url}/document-requests/{req['id']}/review", headers=eh, json={"status": "verified"}).status_code == 403
+    assert client.post(f"{url}/document-requests/{req['id']}/review", headers=h, json={"status": "verified"}).json() == []
+    assert client.get(f"{url}/documents", headers=h).json()[0]["review_status"] == "verified"
+    assert client.get("/api/v1/dashboard/hr", headers=h).json()["document_requests"] == []
+    assert {"employee.document.requested", "employee.document.uploaded", "employee.document.viewed",
+            "employee.document.downloaded", "employee.document.verified"} <= _audit(emp["id"])
+
+
+def test_hr_delete_removes_the_file_and_asks_again_and_reject_sends_it_back(client):
+    h, _ = _hr(client)
+    emp, eh = _employee_session(client, h, "Gopal Iyer")
+    types = _types()
+    url = f"/api/v1/employees/{emp['id']}"
+    req = client.post(f"{url}/document-requests", headers=h, json={"document_type_id": types["PAN card"], "reason": "Please add it."}).json()[0]
+    client.post(f"/api/v1/me/document-requests/{req['id']}/upload", headers=eh, files={"file": ("p.pdf", PDF, "application/pdf")})
+    client.post(f"{url}/document-requests/{req['id']}/review", headers=h, json={"status": "verified"})
+    doc = client.get(f"{url}/documents", headers=h).json()[0]
     with SessionLocal() as db:
-        actions = db.scalars(select(AuditLog.action).where(AuditLog.entity_id == emp["id"])).all()
-    assert {"employee.document.uploaded", "employee.document.downloaded", "employee.document.removed"} <= set(actions)
+        key = db.get(EmployeeDocument, doc["id"]).storage_key
+    assert storage.read(key) == PDF
+
+    # A reason is required; the employee can't delete.
+    assert client.request("DELETE", f"{url}/documents/{doc['id']}", headers=h, json={}).status_code == 422
+    assert client.request("DELETE", f"{url}/documents/{doc['id']}", headers=eh, json={"reason": "mine"}).status_code == 403
+    OUTBOX_BEFORE = len(email_service.OUTBOX)
+    assert client.request("DELETE", f"{url}/documents/{doc['id']}", headers=h, json={"reason": "Scan is blurry."}).status_code == 204
+
+    # Gone for good: no row, no file. A new request with HR's reason went out.
+    assert client.get(f"{url}/documents", headers=h).json() == []
+    with SessionLocal() as db:
+        assert db.get(EmployeeDocument, doc["id"]) is None
+    with pytest.raises(FileNotFoundError):
+        storage.read(key)
+    new = client.get("/api/v1/me/document-requests", headers=eh).json()
+    assert len(new) == 1 and new[0]["reason"] == "Scan is blurry." and new[0]["status"] == "open"
+    assert len(email_service.OUTBOX) == OUTBOX_BEFORE + 1
+
+    # Reject: the upload is deleted and the request goes back with HR's note.
+    client.post(f"/api/v1/me/document-requests/{new[0]['id']}/upload", headers=eh, files={"file": ("p.png", PNG, "image/png")})
+    rid = new[0]["id"]
+    assert client.post(f"{url}/document-requests/{rid}/review", headers=h, json={"status": "rejected"}).json()["code"] == "note_required"
+    back = client.post(f"{url}/document-requests/{rid}/review", headers=h, json={"status": "rejected", "note": "Wrong card."}).json()
+    assert back[0]["status"] == "open" and back[0]["reason"] == "Wrong card." and back[0]["document_id"] is None
+    assert client.get(f"{url}/documents", headers=h).json() == []
+
+    # Cancel only while waiting on the employee.
+    assert client.post(f"{url}/document-requests/{rid}/cancel", headers=eh).status_code == 403
+    assert client.post(f"{url}/document-requests/{rid}/cancel", headers=h).json() == []
+    assert {"employee.document.deleted", "employee.document.rejected", "employee.document.request_cancelled"} <= _audit(emp["id"])
+
+
+def test_system_letters_and_people_in_onboarding_are_protected(client):
+    h, hr_user = _hr(client)
+    emp, _ = _employee_session(client, h, "Hari Das")
+    types = _types()
+    url = f"/api/v1/employees/{emp['id']}"
+    with SessionLocal() as db:
+        e = db.get(Employee, emp["id"])
+        hr = db.get(User, hr_user)
+        letter = emp_service.upload_document(db, e, data=PDF, filename="offer.pdf", category=DocumentCategory.offer_letter,
+                                             title="Offer letter", actor=hr, meta=RequestMeta(ip=None, user_agent=None))
+        letter_id = str(letter.id)
+    doc = client.get(f"{url}/documents", headers=h).json()[0]
+    assert doc["system_letter"] is True
+    assert client.request("DELETE", f"{url}/documents/{letter_id}", headers=h, json={"reason": "Test it"}).json()["code"] == "system_letter"
+
+    # Someone still in onboarding: HR reviews on the onboarding page instead.
+    with SessionLocal() as db:
+        db.get(Employee, emp["id"]).onboarding_status = OnboardingStatus.in_progress
+        db.commit()
+    r = client.post(f"{url}/document-requests", headers=h, json={"document_type_id": types["PAN card"], "reason": "Please add it."})
+    assert r.json()["code"] == "in_onboarding"
+
+
+def test_hr_cannot_request_or_delete_their_own_documents(client):
+    h, _ = _hr(client)
+    types = _types()
+    me = client.get("/api/v1/me/profile", headers=h).json()
+    r = client.post(f"/api/v1/employees/{me['id']}/document-requests", headers=h,
+                    json={"document_type_id": types["PAN card"], "reason": "For myself"})
+    assert r.status_code == 403
 
 
 def test_history_is_hr_only(client):

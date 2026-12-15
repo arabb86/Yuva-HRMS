@@ -258,6 +258,38 @@ class EmployeeDocument(UUIDPk, Base):
     document_type: Mapped[DocumentType | None] = relationship(lazy="joined")
 
 
+
+class DocumentRequestStatus(str, enum.Enum):
+    open = "open"          # waiting for the employee to upload
+    uploaded = "uploaded"  # the employee uploaded; waiting for HR to verify or reject
+    done = "done"          # HR verified the new file
+    cancelled = "cancelled"
+
+
+class DocumentRequest(UUIDPk, Timestamps, Base):
+    """HR asks a current employee for a document: after deleting one, or for one never uploaded (15 Dec 2026)."""
+
+    __tablename__ = "document_requests"
+    __table_args__ = (
+        Index("uq_document_requests_one_open", "employee_id", text("lower(title)"), unique=True,
+              postgresql_where=text("status IN ('open', 'uploaded')")),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    document_type_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("document_types.id", ondelete="RESTRICT"))
+    category: Mapped[DocumentCategory] = mapped_column(Enum(DocumentCategory, name="document_category"), nullable=False)
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)  # HR's latest reason (the rejection note after a reject)
+    status: Mapped[DocumentRequestStatus] = mapped_column(
+        Enum(DocumentRequestStatus, name="document_request_status"), nullable=False, default=DocumentRequestStatus.open)
+    document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("employee_documents.id", ondelete="SET NULL"))
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    employee: Mapped["Employee"] = relationship(lazy="joined")
+
 def format_employee_code(number: int, prefix: str, digits: int) -> str:
     """YIS + zero-padded number. Past 9999 the number simply grows (YIS10000)."""
     return f"{prefix}{number:0{digits}d}"

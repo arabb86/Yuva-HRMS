@@ -53,9 +53,11 @@ class DayOut(BaseModel):
     remote: str | None  # "work_from_home" / "on_duty" when an approved request covers the day
     late: bool
     late_minutes: int
+    late_covered: bool = False
     left_early: bool
     early_minutes: int
     worked_minutes: int | None
+    overtime_minutes: int = 0
     shift: ShiftTimes | None
     is_corrected: bool
     note: str | None
@@ -72,11 +74,14 @@ class Summary(BaseModel):
     absent: int
     missing_checkout: int
     late: int
+    late_covered: int = 0
+    late_penalty_days: float = 0.0
     left_early: int
     remote: int
     holidays: int
     weekly_offs: int
     worked_minutes: int
+    overtime_minutes: int = 0
 
 
 class MonthOut(BaseModel):
@@ -130,6 +135,8 @@ class RequestIn(BaseModel):
     def check(self):
         if self.end_date is None or self.kind == RequestKind.correction:
             self.end_date = self.start_date
+        if self.kind in (RequestKind.work_from_home, RequestKind.on_duty) and self.end_date != self.start_date:
+            raise ValueError("Ask for one date at a time.")
         if self.end_date < self.start_date:
             raise ValueError("The end date can’t be before the start date.")
         if (self.end_date - self.start_date).days > 30:
@@ -170,6 +177,8 @@ class RequestOut(BaseModel):
     employee: EmployeeListItem
     can_review: bool
     can_cancel: bool
+    document_name: str | None = None
+    document_size: int | None = None
 
 
 class DayEditIn(BaseModel):
@@ -268,7 +277,7 @@ def _unique_days(v):
 
 class ShiftIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
-    grace_minutes: int = Field(default=15, ge=0, le=240)
+    grace_minutes: int = Field(default=30, ge=0, le=240)
     early_leave_minutes: int = Field(default=15, ge=0, le=240)
     days: list[ShiftDayIn] = Field(min_length=1, max_length=7)
 
@@ -322,8 +331,10 @@ class HolidayOut(BaseModel):
 
 
 class RulesIn(BaseModel):
-    left_early_enabled: bool
+    left_early_enabled: bool | None = None
+    allow_wfh_requests: bool | None = None
 
 
 class RulesOut(BaseModel):
     left_early_enabled: bool
+    allow_wfh_requests: bool = False

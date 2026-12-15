@@ -764,7 +764,8 @@ export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, onV
   editable: boolean
   onUpload?: (file: File) => void
   onRemove?: (docId: string) => void
-  onDownload: (docId: string) => void
+  /** Left out for HR, who views but never downloads (15 Dec 2026). */
+  onDownload?: (docId: string) => void
   /** HR's review: open the file inside the page (19 Nov 2026). */
   onView?: (docId: string) => void
   busy?: boolean
@@ -805,7 +806,7 @@ export function DocumentRow({ req, editable, onUpload, onRemove, onDownload, onV
               <span className={cx('min-w-0 flex-1 truncate', d.review_status === 'rejected' && 'text-ink-3 line-through')}>{d.original_filename}</span>
               <span className="text-ink-3">{formatBytes(d.size_bytes)}</span>
               {onView && <Button variant="ghost" size="sm" onClick={() => onView(d.id)}><Eye aria-hidden className="size-3.5" /> View</Button>}
-              <Button variant="ghost" size="sm" onClick={() => onDownload(d.id)} aria-label={`Download ${d.original_filename}`}><Download aria-hidden className="size-3.5" /></Button>
+              {onDownload && <Button variant="ghost" size="sm" onClick={() => onDownload(d.id)} aria-label={`Download ${d.original_filename}`}><Download aria-hidden className="size-3.5" /></Button>}
               {editable && onRemove && d.review_status !== 'verified' && (
                 <Button variant="danger-ghost" size="sm" onClick={() => onRemove(d.id)} aria-label={`Remove ${d.original_filename}`}><Trash2 aria-hidden className="size-3.5" /></Button>
               )}

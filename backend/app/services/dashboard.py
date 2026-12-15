@@ -34,6 +34,7 @@ from app.schemas.dashboard import (
     Waiting,
 )
 from app.services import attendance as att
+from app.services import document_requests as doc_requests
 from app.services import leave as leave_service
 from app.services import offboarding as off_service
 from app.services import onboarding as onb_service
@@ -160,6 +161,7 @@ def hr(db: Session, viewer: User) -> HrDashboard:
         ] if "onboarding.manage" in perms else None,
         absconding_flags=off_service.absconding_flags(db) if "offboarding.manage" in perms else None,
         settlements_due=off_service.settlements_due(db) if "offboarding.manage" in perms else None,
+        document_requests=doc_requests.all_open(db) if "employees.write" in perms else None,
     )
 
 

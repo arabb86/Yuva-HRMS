@@ -24,7 +24,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import csv_safe
+from app.core import csv_safe, storage
 from app.core.client_ip import IPAddress
 from app.core.config import get_settings
 from app.core.errors import bad_request, conflict, forbidden, not_found
@@ -38,10 +38,14 @@ from app.models import (
     EmploymentStatus,
     Holiday,
     OfficeNetwork,
+    PayrollRun,
     RequestKind,
     RequestStatus,
+    RunStatus,
     Shift,
     ShiftDay,
+    Timesheet,
+    TimesheetStatus,
     User,
 )
 from app.schemas.attendance import (
@@ -73,13 +77,24 @@ from app.services import employees as emp_service
 from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
+from app.services.email import OutgoingEmail, queue_email
 from app.services.staff import staff
 
 REMOTE = (RequestKind.work_from_home, RequestKind.on_duty)
-KIND_LABELS = {RequestKind.correction: "Correction", RequestKind.work_from_home: "Work from home", RequestKind.on_duty: "On duty"}
-CORRECTION_DAYS_BACK = 60
+KIND_LABELS = {RequestKind.correction: "Correction", RequestKind.work_from_home: "Work from home", RequestKind.on_duty: "Client site"}
 REMOTE_DAYS_BACK = 30
 REMOTE_DAYS_AHEAD = 90
+
+
+def _prev_month_start(today: date) -> date:
+    return (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+def _payroll_finalized(db: Session, d: date) -> bool:
+    return db.scalar(select(PayrollRun.id).where(
+        PayrollRun.month == d.replace(day=1),
+        PayrollRun.status == RunStatus.finalized,
+    ).limit(1)) is not None
 
 
 # ---------------------------------------------------------------- time helpers
@@ -519,13 +534,22 @@ def build_day(emp: Employee, d: date, ctx: Context) -> DayOut:
     else:
         status = "absent"
 
+    overtime_min = 0
+    late_covered = False
+    if rules and day_type == "working" and ci and co and worked is not None:
+        overtime_min = max(0, worked - rules.full)
+        if late_min > 0 and worked >= rules.full:
+            late_covered = True
+
     return DayOut(
         date=d, day_type=day_type, holiday_name=holiday, status=status,
         check_in=_hhmm(ci), check_out=_hhmm(co), check_in_at=ci, check_out_at=co,
         check_in_network=row.check_in_network if row else None, check_out_network=row.check_out_network if row else None,
         remote=remote.value if remote else None,
-        late=late_min > 0, late_minutes=late_min, left_early=early_min > 0, early_minutes=early_min,
-        worked_minutes=worked, shift=rules.out() if rules and day_type == "working" else None,
+        late=(late_min > 0) and not late_covered, late_minutes=late_min, late_covered=late_covered,
+        left_early=early_min > 0, early_minutes=early_min,
+        worked_minutes=worked, overtime_minutes=overtime_min,
+        shift=rules.out() if rules and day_type == "working" else None,
         is_corrected=bool(row and row.is_corrected), note=row.note if row else None,
         has_pending_request=(emp.id, d) in ctx.pending,
         leave=leave_name, leave_half=leave_half,
@@ -536,15 +560,19 @@ def summarise(days: list[DayOut]) -> Summary:
     today = org_today()
     counted = [d for d in days if d.status not in ("not_employed", "upcoming") and d.date <= today]  # planned leave isn't counted yet
     c = lambda s: sum(1 for d in counted if d.status == s)  # noqa: E731
+    late_count = sum(1 for d in counted if d.late)
     return Summary(
         working_days=sum(1 for d in counted if d.day_type == "working"),
         on_leave=sum((0.5 if d.leave_half else 1.0) for d in counted if d.leave and d.day_type == "working"),
         present=c("present"), half_day=c("half_day"), absent=c("absent"), missing_checkout=c("missing_checkout"),
-        late=sum(1 for d in counted if d.late), left_early=sum(1 for d in counted if d.left_early),
+        late=late_count, late_covered=sum(1 for d in counted if d.late_covered),
+        late_penalty_days=(late_count // 3) * 0.5,
+        left_early=sum(1 for d in counted if d.left_early),
         remote=sum(1 for d in counted if d.remote and d.day_type == "working"),
         holidays=sum(1 for d in counted if d.day_type == "holiday"),
         weekly_offs=sum(1 for d in counted if d.day_type == "weekly_off"),
         worked_minutes=sum(d.worked_minutes or 0 for d in counted if d.status != "working"),
+        overtime_minutes=sum(d.overtime_minutes for d in counted if d.status != "working"),
     )
 
 
@@ -611,12 +639,12 @@ def report_csv(month: str, rows: list[ReportRow]) -> str:
     out = io.StringIO()
     w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Department", "Working days", "Present", "Half days", "On leave", "Absent", "Missing check-out",
-                "Late", "Left early", "Remote days", "Holidays", "Hours in office"])
+                "Late", "Late penalty (days)", "Left early", "Remote days", "Holidays", "Hours in office", "Overtime (h)"])
     for r in rows:
         s, e = r.summary, r.employee
         w.writerow([e.employee_id, e.full_name, e.department.name if e.department else "", s.working_days, s.present,
-                    s.half_day, s.on_leave, s.absent, s.missing_checkout, s.late, s.left_early, s.remote, s.holidays,
-                    f"{s.worked_minutes / 60:.1f}"])
+                    s.half_day, s.on_leave, s.absent, s.missing_checkout, s.late, s.late_penalty_days, s.left_early, s.remote, s.holidays,
+                    f"{s.worked_minutes / 60:.1f}", f"{s.overtime_minutes / 60:.1f}"])
     return out.getvalue()
 
 
@@ -625,7 +653,7 @@ def report_csv(month: str, rows: list[ReportRow]) -> str:
 def _approved_remote(db: Session, emp_id: uuid.UUID, d: date) -> RequestKind | None:
     return db.scalar(select(AttendanceRequest.kind).where(
         AttendanceRequest.employee_id == emp_id, AttendanceRequest.status == RequestStatus.approved,
-        AttendanceRequest.kind.in_(REMOTE), AttendanceRequest.start_date <= d, AttendanceRequest.end_date >= d).limit(1))
+        AttendanceRequest.kind == RequestKind.work_from_home, AttendanceRequest.start_date <= d, AttendanceRequest.end_date >= d).limit(1))
 
 
 def today_view(db: Session, user: User, ip: IPAddress | None) -> TodayOut:
@@ -634,7 +662,7 @@ def today_view(db: Session, user: User, ip: IPAddress | None) -> TodayOut:
     ctx = load_context(db, [emp.id], today, today)
     day = build_day(emp, today, ctx)
     net = match_network(db, ip)
-    allowed = net is not None or day.remote is not None
+    allowed = net is not None or day.remote == RequestKind.work_from_home.value
     starts_on = emp.date_of_joining if emp.date_of_joining and emp.date_of_joining > today else None
     first_day = build_day(emp, starts_on, load_context(db, [emp.id], starts_on, starts_on)) if starts_on else None
     return TodayOut(
@@ -742,6 +770,8 @@ def request_out(db: Session, req: AttendanceRequest, viewer: User) -> RequestOut
         employee=emp_service.to_list_item(req.employee),
         can_review=can_review(db, viewer, req),
         can_cancel=req.status in (RequestStatus.pending, RequestStatus.manager_approved) and req.employee_id == viewer.employee_id,
+        document_name=req.document_name,
+        document_size=req.document_size,
     )
 
 
@@ -751,7 +781,27 @@ def my_requests(db: Session, user: User) -> list[RequestOut]:
     return [request_out(db, r, user) for r in rows]
 
 
-def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> AttendanceRequest:
+def _parallel_deciders(db: Session, emp: Employee) -> list[User]:
+    """Both the reporting manager (if active with team.approve) and HR deciders; HR's own goes to named approver."""
+    if approvals.goes_to_named(db, emp, MANAGE):
+        return approvals.hr_deciders(db, emp, MANAGE)
+    seen: dict[uuid.UUID, User] = {}
+    if emp.reporting_manager_id:
+        mgr = db.scalar(select(User).where(User.employee_id == emp.reporting_manager_id, User.is_active.is_(True)))
+        if mgr and "team.approve" in mgr.permission_codes and mgr.employee_id != emp.id:
+            seen[mgr.id] = mgr
+    for u in approvals.hr_deciders(db, emp, MANAGE):
+        seen.setdefault(u.id, u)
+    return list(seen.values())
+
+
+def _contact(emp: Employee | None) -> str | None:
+    if emp is None:
+        return None
+    return emp.work_email or emp.personal_email
+
+
+def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> tuple[AttendanceRequest, list[OutgoingEmail]]:
     emp = user.employee
     today = org_today()
     if emp.date_of_joining and data.start_date < emp.date_of_joining:
@@ -759,9 +809,15 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     if data.kind == RequestKind.correction:
         if data.start_date > today:
             raise bad_request("invalid_date", "You can correct only today or earlier.", {"start_date": "Choose today or earlier."})
-        if data.start_date < today - timedelta(days=CORRECTION_DAYS_BACK):
-            raise bad_request("invalid_date", f"Corrections can go back {CORRECTION_DAYS_BACK} days. Ask HR for older days.",
-                              {"start_date": "Too far back."})
+        if data.start_date < _prev_month_start(today):
+            raise bad_request("invalid_date", "Corrections are allowed for the current or previous month only. Ask HR for older days.",
+                              {"start_date": "Current or previous month only."})
+        ts_approved = db.scalar(select(Timesheet.id).where(
+            Timesheet.employee_id == emp.id, Timesheet.work_date == data.start_date,
+            Timesheet.status == TimesheetStatus.approved).limit(1))
+        if ts_approved is not None:
+            raise conflict("timesheet_approved", "This day's timesheet is approved. Ask HR to correct it.",
+                           {"start_date": "Timesheet is approved."})
         row = db.scalar(select(AttendanceDay).where(AttendanceDay.employee_id == emp.id, AttendanceDay.work_date == data.start_date))
         if data.check_in_time is None and (row is None or row.check_in_at is None):
             raise bad_request("check_in_needed", "There’s no check-in that day, so give the check-in time too.",
@@ -770,6 +826,13 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
             AttendanceRequest.employee_id == emp.id, AttendanceRequest.kind == RequestKind.correction,
             AttendanceRequest.status == RequestStatus.pending, AttendanceRequest.start_date == data.start_date))
     else:
+        if data.kind == RequestKind.work_from_home:
+            if not settings_service.get(db, "attendance").get("allow_wfh_requests", False):
+                raise forbidden("wfh_disabled", "Work from home requests are currently switched off.")
+            if data.end_date != data.start_date:
+                raise bad_request("invalid_date", "Work from home requests cover one date only.", {"end_date": "One date only."})
+        elif data.kind == RequestKind.on_duty and data.end_date != data.start_date:
+            raise bad_request("invalid_date", "Client site requests cover one date only.", {"end_date": "One date only."})
         if data.start_date < today - timedelta(days=REMOTE_DAYS_BACK) or data.end_date > today + timedelta(days=REMOTE_DAYS_AHEAD):
             raise bad_request("invalid_date", f"Choose dates from {REMOTE_DAYS_BACK} days ago to {REMOTE_DAYS_AHEAD} days ahead.",
                               {"start_date": "Outside the allowed dates."})
@@ -789,7 +852,9 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     kind_label = KIND_LABELS[data.kind].lower()
     when = notif.short_date_range(data.start_date, data.end_date)
     named = approvals.goes_to_named(db, emp, MANAGE)
-    for approver_user in approvals.deciders(db, emp, MANAGE):
+    emails: list[OutgoingEmail] = []
+    seen_addrs: set[str] = set()
+    for approver_user in _parallel_deciders(db, emp):
         if named:
             link = "/approvals"
         elif approver_user.employee_id == emp.reporting_manager_id and MANAGE not in approver_user.permission_codes:
@@ -806,9 +871,18 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
             entity=("attendance_request", req.id),
             actor_id=user.id,
         )
+        addr = _contact(approver_user.employee)
+        if addr and addr.lower() not in seen_addrs:
+            seen_addrs.add(addr.lower())
+            emails.append(queue_email(
+                db, to=addr, template="attendance_request_created", related_user_id=approver_user.id,
+                context={"full_name": approver_user.employee.full_name if approver_user.employee else "Approver",
+                         "employee_name": emp.full_name, "employee_code": emp.employee_code,
+                         "kind_label": kind_label, "when": when, "reason": data.reason},
+            ))
     db.commit()
     db.refresh(req)
-    return req
+    return req, emails
 
 
 def get_request(db: Session, viewer: User, req_id: uuid.UUID) -> AttendanceRequest:
@@ -867,7 +941,9 @@ def _set_times(row: AttendanceDay, d: date, ci: time | None, co: time | None, *,
     row.is_corrected = True
 
 
-def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> None:
+def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, note: str | None, meta: RequestMeta) -> list[OutgoingEmail]:
+    db.scalar(select(AttendanceRequest.id).where(AttendanceRequest.id == req.id).with_for_update())
+    db.refresh(req)
     if not can_review(db, viewer, req):
         if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
             raise conflict("already_reviewed", "This request has already been dealt with.")
@@ -875,73 +951,12 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
     if not approve and not note:
         raise bad_request("note_required", "Say why you’re rejecting it.", {"note": "Add a short reason."})
 
-    is_manager_step = (
-        req.employee.reporting_manager_id
-        and viewer.employee_id == req.employee.reporting_manager_id
-        and req.status == RequestStatus.pending
-    )
-
     kind_label = KIND_LABELS[req.kind].lower()
     when = notif.short_date_range(req.start_date, req.end_date)
 
-    if is_manager_step:
-        req.manager_id = viewer.id
-        req.manager_action_at = _now_utc()
-        req.manager_note = note
-        if approve:
-            req.status = RequestStatus.manager_approved
-            audit.record(db, "attendance.request.manager_approved", actor_id=viewer.id, meta=meta,
-                         entity_type="attendance", entity_id=req.employee_id,
-                         details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
-                                  "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
-            notif.notify(
-                db,
-                notif.active_user_id(req.employee),
-                "attendance_request_manager_approved",
-                "attendance",
-                f"Your {kind_label} request for {when} was approved by your manager and sent to HR",
-                link="/me/attendance",
-                entity=("attendance_request", req.id),
-                actor_id=viewer.id,
-            )
-            named = approvals.goes_to_named(db, req.employee, MANAGE)
-            hr_link = "/approvals" if named else "/hr/attendance"
-            for hr_u in approvals.hr_deciders(db, req.employee, MANAGE):
-                notif.notify(
-                    db,
-                    hr_u.id,
-                    "attendance_request_waiting_hr",
-                    "attendance",
-                    f"{req.employee.full_name}'s {kind_label} request for {when} is waiting for your final approval",
-                    link=hr_link,
-                    entity=("attendance_request", req.id),
-                    actor_id=viewer.id,
-                )
-        else:
-            req.status = RequestStatus.rejected
-            audit.record(db, "attendance.request.manager_rejected", actor_id=viewer.id, meta=meta,
-                         entity_type="attendance", entity_id=req.employee_id,
-                         details={"employee_id": req.employee.employee_code, "kind": req.kind.value,
-                                  "from": req.start_date.isoformat(), "to": req.end_date.isoformat(), "note": note})
-            notif.notify(
-                db,
-                notif.active_user_id(req.employee),
-                "attendance_request_rejected",
-                "attendance",
-                f"Your {kind_label} request for {when} was not approved",
-                link="/me/attendance",
-                entity=("attendance_request", req.id),
-                actor_id=viewer.id,
-            )
-        db.commit()
-        return
-
-    # HR step (or HR stepping in at Step 1)
-    if req.status == RequestStatus.pending and req.employee.reporting_manager_id:
-        if not req.manager_note:
-            req.manager_note = "Skipped by HR"
-
     if approve and req.kind == RequestKind.correction:
+        if _payroll_finalized(db, req.start_date):
+            raise conflict("payroll_finalized", "Payroll for this month is finalised. Reopen it first.")
         row = _upsert_row(db, req.employee, req.start_date)
         _set_times(row, req.start_date, req.check_in_time, req.check_out_time, clear_missing=False, label="Correction")
         row.note = f"Correction approved: {req.reason}"[:500]
@@ -963,7 +978,69 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
         entity=("attendance_request", req.id),
         actor_id=viewer.id,
     )
+    named = approvals.goes_to_named(db, req.employee, MANAGE)
+    verb = "approved" if approve else "rejected"
+    for other in _parallel_deciders(db, req.employee):
+        if other.id == viewer.id:
+            continue
+        link = "/approvals" if named else (
+            "/team/approvals" if other.employee_id == req.employee.reporting_manager_id and MANAGE not in other.permission_codes else "/hr/attendance"
+        )
+        notif.notify(
+            db,
+            other.id,
+            f"attendance_request_{verb}",
+            "attendance",
+            f"{req.employee.full_name}'s {kind_label} request for {when} was {verb}",
+            link=link,
+            entity=("attendance_request", req.id),
+            actor_id=viewer.id,
+        )
+    emails: list[OutgoingEmail] = []
+    emp_addr = _contact(req.employee)
+    if emp_addr and req.employee_id != viewer.employee_id:
+        emails.append(queue_email(
+            db, to=emp_addr,
+            template="attendance_request_approved" if approve else "attendance_request_rejected",
+            related_user_id=notif.active_user_id(req.employee),
+            context={"full_name": req.employee.full_name, "kind_label": kind_label, "when": when, "note": note or ""},
+        ))
     db.commit()
+    return emails
+
+
+def attach_document(db: Session, user: User, req: AttendanceRequest, data: bytes, filename: str, meta: RequestMeta) -> None:
+    if req.employee_id != user.employee_id:
+        raise forbidden()
+    if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
+        raise conflict("closed", "You can’t add a document to this request any more.")
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    if len(data) > limit:
+        raise bad_request("file_too_large", "The file is too large.",
+                          {"file": f"Files can be up to {get_settings().max_upload_mb} MB."})
+    sniffed = emp_service._sniff(data)
+    if sniffed is None:
+        raise bad_request("unsupported_file", "Upload a PDF, JPG or PNG.", {"file": "Upload a PDF, JPG or PNG."})
+    ctype, ext = sniffed
+    old = req.document_key
+    req.document_key = storage.save(data, f"attendance/{req.employee_id}", ext)
+    req.document_name = emp_service._safe_filename(filename or f"document.{ext}")[:255]
+    req.document_type = ctype
+    req.document_size = len(data)
+    audit.record(db, "attendance.request.document_added", actor_id=user.id, meta=meta, entity_type="attendance",
+                 entity_id=req.employee_id, details={"employee_id": req.employee.employee_code, "file": req.document_name})
+    db.commit()
+    if old:
+        storage.delete(old)
+
+
+def get_document(db: Session, viewer: User, req: AttendanceRequest) -> tuple[bytes, str, str]:
+    if not req.document_key:
+        raise not_found("No document.")
+    audit.record(db, "attendance.request.document_downloaded", actor_id=viewer.id, entity_type="attendance",
+                 entity_id=req.employee_id, details={"employee_id": req.employee.employee_code, "file": req.document_name})
+    db.commit()
+    return storage.read(req.document_key), req.document_type or "application/octet-stream", req.document_name or "document"
 
 
 def cancel_request(db: Session, user: User, req: AttendanceRequest, meta: RequestMeta) -> None:
@@ -986,6 +1063,8 @@ def edit_day(db: Session, actor: User, emp: Employee, rel: str, d: date, data: D
         raise bad_request("invalid_date", "You can only correct today or earlier.")
     if not _employed(emp, d):
         raise bad_request("invalid_date", "They weren’t employed on that day.")
+    if _payroll_finalized(db, d):
+        raise conflict("payroll_finalized", "Payroll for this month is finalised. Reopen it first.")
     row = _upsert_row(db, emp, d)
     before = f"{_hhmm(row.check_in_at) or '-'} to {_hhmm(row.check_out_at) or '-'}"
     _set_times(row, d, data.check_in_time, data.check_out_time, clear_missing=True, label="Corrected by HR")

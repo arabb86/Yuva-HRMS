@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Briefcase, CalendarClock, ChevronLeft, ChevronRight, Home, MapPin, Pencil, Plane, Wifi } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Briefcase, CalendarClock, ChevronLeft, ChevronRight, FileText, Home, MapPin, Pencil, Plane, Wifi } from 'lucide-react'
 
 import * as attApi from '@/api/attendance'
 import { ApiError } from '@/api/client'
 import type { AttendanceDay, AttendanceMonth, AttendanceRequest, AttendanceSummary, DayStatus, RequestKind } from '@/api/types'
+import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import { Banner, Button, Dialog, Drawer, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { cx } from '@/lib/cx'
@@ -29,7 +30,7 @@ export const STATUS: Record<DayStatus, { label: string; tone: Tone }> = {
   not_employed: { label: '', tone: 'neutral' },
 }
 
-export const KIND: Record<RequestKind, string> = { correction: 'Correction', work_from_home: 'Work from home', on_duty: 'On duty' }
+export const KIND: Record<RequestKind, string> = { correction: 'Correction', work_from_home: 'Work from home', on_duty: 'Client site' }
 export const REQ_STATUS: Record<AttendanceRequest['status'], { label: string; tone: Tone }> = {
   pending: { label: 'Waiting', tone: 'attention' },
   manager_approved: { label: 'Waiting for HR', tone: 'brand' },
@@ -92,6 +93,8 @@ export function Flags({ day }: { day: AttendanceDay }) {
   return (
     <>
       {day.late && <Tag>Late by {hours(day.late_minutes)}</Tag>}
+      {day.late_covered && <Tag>Late, covered</Tag>}
+      {day.overtime_minutes > 0 && <Tag>Overtime {hours(day.overtime_minutes)}</Tag>}
       {day.left_early && <Tag>Left {hours(day.early_minutes)} early</Tag>}
       {day.remote && <Tag>{KIND[day.remote]}</Tag>}
       {day.leave && day.leave_half && <Tag>{day.leave}, {day.leave_half === 'first' ? 'morning' : 'afternoon'}</Tag>}
@@ -129,6 +132,7 @@ export function SummaryStrip({ s, leftEarly }: { s: AttendanceSummary; leftEarly
     ['No check-out', s.missing_checkout, 'attention'],
     ['Remote', s.remote],
     ['Time in office', hours(s.worked_minutes)],
+    ...(s.overtime_minutes > 0 ? [['Overtime', hours(s.overtime_minutes)] as [string, string]] : []),
   ]
   return (
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(118px,1fr))]">
@@ -207,7 +211,8 @@ export function MonthCalendar({ data, onOpen }: { data: AttendanceMonth; onOpen:
                 <span className="block text-[14px] font-semibold">{dayText(d)}</span>
                 <span className="tabular block text-[12.5px] text-ink-2">
                   {d.check_in ? `${d.check_in}${d.check_out ? ` – ${d.check_out}` : ''}` : d.remote ? KIND[d.remote] : ''}
-                  {d.late && ' · Late'}
+                  {d.late_covered ? ' · Late, covered' : d.late ? ' · Late' : ''}
+                  {d.overtime_minutes > 0 ? ` · +${hours(d.overtime_minutes)} OT` : ''}
                 </span>
               </span>
               <ChevronRight aria-hidden className="size-4 text-ink-3" />
@@ -265,6 +270,7 @@ export function DayDrawer({ day, onClose, onRequest, onEdit }: {
           {day.check_out ? <>{day.check_out} <span className="text-ink-3">· {day.check_out_network ?? 'Unknown network'}</span></> : <span className="text-ink-3">None</span>}
         </Row>
         <Row icon={Briefcase} label={day.status === 'working' ? 'So far' : 'Time in office'}>{hours(day.worked_minutes)}</Row>
+        {day.overtime_minutes > 0 && <Row icon={CalendarClock} label="Overtime">{hours(day.overtime_minutes)}</Row>}
         {day.note && <Row icon={Pencil} label="Note">{day.note}</Row>}
       </div>
       {day.has_pending_request && <div className="mt-4"><Banner kind="info">A request for this day is waiting for approval.</Banner></div>}
@@ -283,18 +289,25 @@ const areaCls = 'min-h-24 w-full rounded-[10px] border border-line-2 bg-surface 
 export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKind; date?: string; day?: AttendanceDay }; onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
-  const [kind, setKind] = useState<RequestKind>(initial.kind)
+  const rulesQ = useQuery({ queryKey: ['attendance', 'my-rules'], queryFn: attApi.myRules })
+  const allowWfh = rulesQ.data?.allow_wfh_requests ?? false
+  const [pickedKind, setKind] = useState<RequestKind>(initial.kind)
+  const kind: RequestKind = pickedKind === 'work_from_home' && !allowWfh ? 'on_duty' : pickedKind
   const [start, setStart] = useState(initial.date ?? localDate())
-  const [end, setEnd] = useState(initial.date ?? localDate())
   const [ci, setCi] = useState(initial.day?.check_in ?? '')
   const [co, setCo] = useState(initial.day?.check_out ?? '')
   const [reason, setReason] = useState('')
+  const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
   const m = useMutation({
-    mutationFn: () => attApi.createRequest({
-      kind, start_date: start, end_date: kind === 'correction' ? null : end, reason: reason.trim(),
-      check_in_time: kind === 'correction' ? ci || null : null, check_out_time: kind === 'correction' ? co || null : null,
-    }),
+    mutationFn: async () => {
+      const req = await attApi.createRequest({
+        kind, start_date: start, end_date: start, reason: reason.trim(),
+        check_in_time: kind === 'correction' ? ci || null : null, check_out_time: kind === 'correction' ? co || null : null,
+      })
+      if (file) await attApi.uploadDocument(req.id, file)
+      return req
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['attendance'] })
       toast('good', 'Request sent for approval.')
@@ -317,8 +330,8 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
           <label htmlFor="req-kind" className="text-[13.5px] font-semibold">What do you need?</label>
           <select id="req-kind" value={kind} onChange={(e) => setKind(e.target.value as RequestKind)} className={selectCls}>
             <option value="correction">Fix my check-in or check-out</option>
-            <option value="work_from_home">Work from home</option>
-            <option value="on_duty">On duty (travel, client site)</option>
+            {allowWfh && <option value="work_from_home">Work from home</option>}
+            <option value="on_duty">Client site (travel, off-site)</option>
           </select>
         </div>
         {kind === 'correction' ? (
@@ -331,17 +344,25 @@ export function RequestDialog({ initial, onClose }: { initial: { kind: RequestKi
           </>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-4">
-              <TextField label="From" type="date" value={start} onChange={(e) => { setStart(e.target.value); if (end < e.target.value) setEnd(e.target.value) }} />
-              <TextField label="To" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
-            </div>
-            <p className="-mt-1 text-[13px] text-ink-3">Once approved, those days count as present, and you can check in from anywhere.</p>
+            <TextField label="Date" type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+            <p className="-mt-1 text-[13px] text-ink-3">
+              {kind === 'work_from_home'
+                ? 'One date per request. Once approved, that day counts as present.'
+                : 'One date per request. Once approved, that day counts as present (check-in still requires the office network).'}
+            </p>
           </>
         )}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="req-reason" className="text-[13.5px] font-semibold">Reason</label>
           <textarea id="req-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} className={areaCls}
             placeholder={kind === 'correction' ? 'e.g. Office internet was down when I arrived' : 'e.g. Client visit in Gachibowli'} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="req-file" className="text-[13.5px] font-semibold">Supporting document <span className="font-normal text-ink-3">(optional)</span></label>
+          <input id="req-file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-[13.5px] text-ink-2 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-surface-2 file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-ink hover:file:bg-line" />
+          <p className="text-[12.5px] text-ink-3">PDF, JPG or PNG, up to 10 MB.</p>
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -363,6 +384,7 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
   const qc = useQueryClient()
   const toast = useToast()
   const [rejecting, setRejecting] = useState<AttendanceRequest | null>(null)
+  const [viewing, setViewing] = useState<ViewedFile | null>(null)
   const [note, setNote] = useState('')
   const done = async (msg: string) => { await qc.invalidateQueries({ queryKey: ['attendance'] }); toast('good', msg) }
   const ok = useMutation({ mutationFn: (r: AttendanceRequest) => attApi.approve(r.id, null), onSuccess: () => done('Approved.'), onError: (e) => toast('bad', errText(e)) })
@@ -386,6 +408,12 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
                 </p>
                 <p className="tabular mt-0.5 text-[13.5px] font-medium text-ink-2">{requestWhen(r)}</p>
                 <p className="mt-1 text-[14px]">“{r.reason}”</p>
+                {r.document_name && (
+                  <button type="button" onClick={() => setViewing({ title: r.document_name!, path: attApi.documentPath(r.id), filename: r.document_name! })}
+                    className="mt-1.5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand hover:underline">
+                    <FileText aria-hidden className="size-3.5" /> {r.document_name}
+                  </button>
+                )}
                 <p className="mt-1 text-[12.5px] text-ink-3">
                   Asked {timeAgo(r.created_at)}
                   {r.manager_name && ` · Approved by manager ${r.manager_name}${r.manager_note ? `: “${r.manager_note}”` : ''}`}
@@ -402,6 +430,7 @@ export function ReviewList({ items, emptyText }: { items: AttendanceRequest[]; e
           </li>
         ))}
       </ul>
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
       <Dialog open={!!rejecting} onClose={() => setRejecting(null)} title="Reject this request?"
         description={rejecting ? `${rejecting.employee.full_name} will see your reason.` : undefined}>
         <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 3) no.mutate() }}>

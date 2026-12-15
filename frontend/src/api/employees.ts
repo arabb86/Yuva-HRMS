@@ -1,6 +1,6 @@
-import { api, downloadFile } from './client'
+import { api } from './client'
 import type {
-  DocumentCategory,
+  DocumentRequest,
   EmergencyContact,
   EmployeeDetail,
   EmployeeDocument,
@@ -76,13 +76,24 @@ export const getHistory = (id: string, page = 1) => api<Page<HistoryItem>>(`/emp
 
 /* Documents */
 export const listDocuments = (id: string) => api<EmployeeDocument[]>(`/employees/${id}/documents`)
-export function uploadDocument(id: string, file: File, category: DocumentCategory, title: string) {
+export const removeDocument = (id: string, docId: string, reason: string) =>
+  api<void>(`/employees/${id}/documents/${docId}`, { method: 'DELETE', body: { reason } })
+/** Path for the in-page viewer. HR only views; the employee can also download their own (15 Dec 2026). */
+export const viewDocumentPath = (id: string, docId: string) => `/employees/${id}/documents/${docId}/view`
+/** Only the employee downloads their own documents. */
+export const downloadDocumentPath = (id: string, docId: string) => `/employees/${id}/documents/${docId}/download`
+
+/* Document requests (15 Dec 2026) */
+export const listRequests = (id: string) => api<DocumentRequest[]>(`/employees/${id}/document-requests`)
+export const requestDocument = (id: string, documentTypeId: string, reason: string) =>
+  api<DocumentRequest[]>(`/employees/${id}/document-requests`, { method: 'POST', body: { document_type_id: documentTypeId, reason } })
+export const cancelRequest = (id: string, requestId: string) =>
+  api<DocumentRequest[]>(`/employees/${id}/document-requests/${requestId}/cancel`, { method: 'POST' })
+export const reviewUpload = (id: string, requestId: string, status: 'verified' | 'rejected', note?: string) =>
+  api<DocumentRequest[]>(`/employees/${id}/document-requests/${requestId}/review`, { method: 'POST', body: { status, note: note || null } })
+export const myRequests = () => api<DocumentRequest[]>('/me/document-requests')
+export function uploadRequested(requestId: string, file: File) {
   const form = new FormData()
   form.append('file', file)
-  form.append('category', category)
-  if (title.trim()) form.append('title', title.trim())
-  return api<EmployeeDocument[]>(`/employees/${id}/documents`, { method: 'POST', body: form })
+  return api<DocumentRequest[]>(`/me/document-requests/${requestId}/upload`, { method: 'POST', body: form })
 }
-export const removeDocument = (id: string, docId: string) => api<void>(`/employees/${id}/documents/${docId}`, { method: 'DELETE' })
-export const downloadDocument = (id: string, doc: EmployeeDocument) =>
-  downloadFile(`/employees/${id}/documents/${doc.id}/download`, doc.original_filename)

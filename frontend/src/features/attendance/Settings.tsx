@@ -150,25 +150,41 @@ function Rules() {
   const toast = useToast()
   const q = useQuery({ queryKey: ['attendance', 'rules'], queryFn: attApi.rules })
   const m = useMutation({
-    mutationFn: (v: boolean) => attApi.putRules({ left_early_enabled: v }),
-    onMutate: (v) => qc.setQueryData(['attendance', 'rules'], { left_early_enabled: v }),
+    mutationFn: (patch: Partial<attApi.AttendanceRules>) => attApi.putRules(patch),
+    onMutate: (patch) => qc.setQueryData(['attendance', 'rules'], (old: attApi.AttendanceRules | undefined) => ({
+      left_early_enabled: old?.left_early_enabled ?? false,
+      allow_wfh_requests: old?.allow_wfh_requests ?? false,
+      ...patch,
+    })),
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['attendance'] }); toast('good', 'Saved.') },
     onError: async (e) => { toast('bad', errText(e)); await q.refetch() },
   })
   return (
     <Section title="Rules" description="Applies to every shift.">
-      <div className="px-6 py-4">
+      <div className="flex flex-col gap-4 px-6 py-4">
         {q.isPending ? <Skeleton className="h-12" /> : (
-          <label className="flex cursor-pointer items-start gap-3">
-            <input type="checkbox" className="mt-1 size-[18px] accent-[var(--brand)]" checked={q.data?.left_early_enabled ?? false}
-              onChange={(e) => m.mutate(e.target.checked)} />
-            <span>
-              <span className="block font-semibold">Flag “left early”</span>
-              <span className="block text-[13.5px] text-ink-3">
-                Marks days where someone checked out more than the shift’s allowance before the end. Check-out times are always recorded, so switching this on also applies to past days.
+          <>
+            <label className="flex cursor-pointer items-start gap-3">
+              <input type="checkbox" className="mt-1 size-[18px] accent-[var(--brand)]" checked={q.data?.left_early_enabled ?? false}
+                onChange={(e) => m.mutate({ left_early_enabled: e.target.checked })} />
+              <span>
+                <span className="block font-semibold">Flag “left early”</span>
+                <span className="block text-[13.5px] text-ink-3">
+                  Marks days where someone checked out more than the shift’s allowance before the end. Check-out times are always recorded, so switching this on also applies to past days.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-4">
+              <input type="checkbox" className="mt-1 size-[18px] accent-[var(--brand)]" checked={q.data?.allow_wfh_requests ?? false}
+                onChange={(e) => m.mutate({ allow_wfh_requests: e.target.checked })} />
+              <span>
+                <span className="block font-semibold">Allow work from home requests</span>
+                <span className="block text-[13.5px] text-ink-3">
+                  When off, employees cannot see or send new work-from-home requests. Requests already approved or waiting stay as they are.
+                </span>
+              </span>
+            </label>
+          </>
         )}
       </div>
     </Section>
@@ -267,7 +283,7 @@ function ShiftDialog({ value, onClose }: { value: Shift | 'new'; onClose: () => 
       : { on: false, start: '10:00', end: '14:00', full: '4', half: '2' }
   })
   const [name, setName] = useState(isNew ? '' : value.name)
-  const [grace, setGrace] = useState(String(isNew ? 15 : value.grace_minutes))
+  const [grace, setGrace] = useState(String(isNew ? 30 : value.grace_minutes))
   const [early, setEarly] = useState(String(isNew ? 15 : value.early_leave_minutes))
   const [days, setDays] = useState(base)
   const [error, setError] = useState<string | null>(null)

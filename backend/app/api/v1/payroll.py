@@ -20,6 +20,7 @@ from app.schemas.payroll import (
     PreviewIn,
     PreviewOut,
     ReasonIn,
+    RemoveAutoUnpaidIn,
     RunDetail,
     RunSummary,
     SalaryDetail,
@@ -184,6 +185,14 @@ def update_line(month: str, line_id: uuid.UUID, body: LineIn, request: Request, 
                 db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
     svc.update_line(db, user, r, line_id, body, RequestMeta.from_request(request))
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/lines/{line_id}/remove-auto-unpaid", response_model=RunDetail)
+def remove_auto_unpaid(month: str, line_id: uuid.UUID, body: RemoveAutoUnpaidIn, request: Request,
+                       user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    svc.remove_auto_unpaid(db, user, r, line_id, body.days, body.reason, RequestMeta.from_request(request))
     return svc.run_detail(db, user, r)
 
 

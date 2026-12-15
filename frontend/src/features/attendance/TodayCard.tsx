@@ -100,8 +100,10 @@ export function TodayCard({ compact = false }: { compact?: boolean }) {
           <><CalendarClock aria-hidden className="size-4 text-brand" /><span><span className="font-semibold">Check-in opens on {opensOn}, your joining date.</span> Check in from the office network when you arrive.</span></>
         ) : t.network.network ? (
           <><Wifi aria-hidden className="size-4 text-good" /><span><span className="font-semibold">On the office network</span> · {t.network.network}</span></>
-        ) : d.remote ? (
+        ) : d.remote === 'work_from_home' ? (
           <><Clock aria-hidden className="size-4 text-good" /><span><span className="font-semibold">{KIND[d.remote]} approved for today</span> · you can check in from here</span></>
+        ) : d.remote ? (
+          <><Clock aria-hidden className="size-4 text-good" /><span><span className="font-semibold">{KIND[d.remote]} approved for today</span> · counts as present</span></>
         ) : (
           <>
             <WifiOff aria-hidden className="size-4 text-attention" />

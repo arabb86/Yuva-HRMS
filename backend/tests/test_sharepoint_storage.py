@@ -73,6 +73,10 @@ class FakeGraph:
                 return 409, {}, json.dumps({"error": {"code": "nameAlreadyExists"}}).encode()
             self.files[path] = data
             return 201, {}, b"{}"
+        if method == "DELETE":
+            if self.status_for_save:
+                return self.status_for_save, {}, json.dumps({"error": {"code": "accessDenied"}}).encode()
+            return (204, {}, b"") if self.files.pop(path, None) is not None else (404, {}, b"")
         if path not in self.files:
             return 404, {}, b""
         return 302, {"Location": f"https://download.example/{urllib.parse.quote(path)}"}, b""
@@ -239,7 +243,25 @@ def test_letters_saved_on_the_server_still_open_after_sharepoint_is_switched_on(
     assert (Path(get_settings().file_storage_dir) / key).exists()
 
 
-def test_nothing_ever_deletes_a_sharepoint_file(graph):
+def test_hr_delete_removes_the_sharepoint_file_or_changes_nothing(graph):
+    """15 Dec 2026: HR's Delete removes the file permanently. If SharePoint is down or refuses, nothing is deleted."""
+    key = storage.save_employee_document(b"%PDF-1", local_prefix="employees/x", extension=".pdf", folder="YIS0001",
+                                         filename="PAN card - YIS0001.pdf", content_type="application/pdf")
+    graph.down = True
+    with pytest.raises(storage.StorageUnavailable):
+        storage.delete_permanently(key)
+    graph.down = False
+    graph.status_for_save = 403
+    with pytest.raises(storage.StorageUnavailable):
+        storage.delete_permanently(key)
+    graph.status_for_save = None
+    assert storage.read(key) == b"%PDF-1"
+    storage.delete_permanently(key)
+    assert graph.letters == {}
+    storage.delete_permanently(key)  # already gone counts as deleted
+
+
+def test_nothing_else_deletes_a_sharepoint_file(graph):
     key = storage.save_employee_document(b"%PDF-1", local_prefix="employees/x", extension=".pdf", folder="YIS0001",
                               filename="Offer letter - YIS0001.pdf", content_type="application/pdf")
     storage.delete(key)

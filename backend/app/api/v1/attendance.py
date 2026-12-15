@@ -1,10 +1,11 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.client_ip import client_ip
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
 from app.core.permissions import APPROVE_HR
@@ -33,6 +34,7 @@ from app.schemas.attendance import (
 from app.services import attendance as svc
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
+from app.services.email import deliver
 
 router = APIRouter(tags=["attendance"])
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
@@ -72,9 +74,30 @@ def my_requests(user: User = Depends(me_dep), db: Session = Depends(get_db)):
 
 
 @router.post("/me/attendance/requests", response_model=RequestOut, status_code=status.HTTP_201_CREATED)
-def new_request(body: RequestIn, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
-    req = svc.create_request(db, user, body, RequestMeta.from_request(request))
+def new_request(body: RequestIn, request: Request, background: BackgroundTasks, user: User = Depends(me_dep),
+                db: Session = Depends(get_db)):
+    req, emails = svc.create_request(db, user, body, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
     return svc.request_out(db, req, user)
+
+
+@router.post("/me/attendance/requests/{req_id}/document", response_model=RequestOut)
+async def attach_document(req_id: uuid.UUID, request: Request, file: UploadFile = File(...),
+                          user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    req = svc.get_request(db, user, req_id)
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    svc.attach_document(db, user, req, await file.read(limit + 1), file.filename or "", RequestMeta.from_request(request))
+    db.refresh(req)
+    return svc.request_out(db, req, user)
+
+
+@router.get("/attendance/requests/{req_id}/document")
+def download_document(req_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    req = svc.get_request(db, user, req_id)
+    data, ctype, name = svc.get_document(db, user, req)
+    return Response(content=data, media_type=ctype,
+                    headers={"Content-Disposition": f'inline; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/me/attendance/requests/{req_id}/cancel", response_model=RequestOut)
@@ -129,17 +152,21 @@ def requests(status_filter: str = STATUS, hr_only: bool = False, user: User = De
 
 
 @router.post("/attendance/requests/{req_id}/approve", response_model=RequestOut)
-def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+def approve(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(review_dep),
+            db: Session = Depends(get_db)):
     req = svc.get_request(db, user, req_id)
-    svc.review(db, user, req, True, body.note, RequestMeta.from_request(request))
+    for e in svc.review(db, user, req, True, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     db.refresh(req)
     return svc.request_out(db, req, user)
 
 
 @router.post("/attendance/requests/{req_id}/reject", response_model=RequestOut)
-def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, user: User = Depends(review_dep), db: Session = Depends(get_db)):
+def reject(req_id: uuid.UUID, body: ReviewIn, request: Request, background: BackgroundTasks, user: User = Depends(review_dep),
+           db: Session = Depends(get_db)):
     req = svc.get_request(db, user, req_id)
-    svc.review(db, user, req, False, body.note, RequestMeta.from_request(request))
+    for e in svc.review(db, user, req, False, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     db.refresh(req)
     return svc.request_out(db, req, user)
 
@@ -198,6 +225,11 @@ def remove_holiday(holiday_id: uuid.UUID, request: Request, user: User = Depends
     svc.remove_holiday(db, holiday_id, user, RequestMeta.from_request(request))
 
 
+@router.get("/me/attendance/rules", response_model=RulesOut)
+def my_rules(_: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return settings_service.get(db, "attendance")
+
+
 @router.get("/attendance/rules", response_model=RulesOut)
 def rules(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
     return settings_service.get(db, "attendance")
@@ -205,4 +237,7 @@ def rules(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
 
 @router.put("/attendance/rules", response_model=RulesOut)
 def put_rules(body: RulesIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
-    return settings_service.put(db, "attendance", body.model_dump(), user, RequestMeta.from_request(request))
+    cur = dict(settings_service.get(db, "attendance"))
+    for k, v in body.model_dump(exclude_none=True).items():
+        cur[k] = v
+    return settings_service.put(db, "attendance", cur, user, RequestMeta.from_request(request))
