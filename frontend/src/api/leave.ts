@@ -39,7 +39,7 @@ export const reportCsvPath = () => '/leave/report.csv'
 /* Policy */
 export const types = () => api<LeaveType[]>('/leave/types')
 export type TypeBody = Omit<LeaveType, 'id' | 'in_use' | 'code' | 'annual_days' | 'carry_forward_cap' | 'document_after_days'> & {
-  annual_days: number | null; carry_forward_cap: number | null; document_after_days: number | null
+  annual_days: number | null; carry_forward_cap: number | null; document_after_days: number | null; credit_method_from_next_year?: boolean
 }
 export const addType = (body: Omit<TypeBody, 'is_active'>) => api<LeaveType>('/leave/types', { method: 'POST', body })
 export const updateType = (id: string, body: TypeBody) => api<LeaveType>(`/leave/types/${id}`, { method: 'PUT', body })
