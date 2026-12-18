@@ -711,3 +711,36 @@ def test_minimum_notice_per_leave_type(client, monkeypatch):
 
     assert _apply(client, s["emp"], cl["id"], day + timedelta(days=1)).status_code == 201
     assert _apply(client, s["emp"], sl["id"], day).status_code == 201
+
+
+def test_manager_can_cancel_approved_leave(client):
+    """B6: Direct reporting manager can cancel approved leave with a reason; another team's manager gets 403."""
+    s = _setup(client)
+    rm1_code, _, rm1_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    rm2_code, _, rm2_uid = make_user(["manager"], "Meera Nair", "meera@example.com")
+    with SessionLocal() as db:
+        for uid in (rm1_uid, rm2_uid):
+            db.get(User, uid).employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = db.get(User, rm1_uid).employee_id
+        db.commit()
+    rm1_hdr = auth(login(client, rm1_code)["access_token"])
+    rm2_hdr = auth(login(client, rm2_code)["access_token"])
+
+    cl = _type(client, s["hr"], annual_days=12)
+    day = _weekday(TODAY + timedelta(days=3), 1)
+    req = _apply(client, s["emp"], cl["id"], day).json()
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=rm1_hdr, json={}).json()["status"] == "approved"
+
+    # Another team's manager gets 403.
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/cancel", headers=rm2_hdr, json={"note": "Wrong team"}).status_code == 403
+
+    # Reason is required.
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/cancel", headers=rm1_hdr, json={}).json()["code"] == "note_required"
+
+    # Direct manager cancels with reason -> days refunded and employee notified.
+    email_service.OUTBOX.clear()
+    c_res = client.post(f"/api/v1/leave/requests/{req['id']}/cancel", headers=rm1_hdr, json={"note": "Project postponed"})
+    assert c_res.status_code == 200 and c_res.json()["status"] == "cancelled"
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == cl["id"])
+    assert bal["balance"] == "12.00"
+    assert [m["To"] for m in email_service.OUTBOX] == ["esha@example.com"]

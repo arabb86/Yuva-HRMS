@@ -741,7 +741,7 @@ def _cancel_rule(viewer: User, r: LeaveRequest, rel: str) -> tuple[bool, bool]:
         return rel == "self", False
     if r.status != LeaveStatus.approved or rel == "self":
         return False, False
-    return rel in ("hr", "approver"), r.start_date <= today <= r.end_date
+    return (rel in ("hr", "approver") or (rel == "manager" and "team.approve" in viewer.permission_codes)), r.start_date <= today <= r.end_date
 
 
 def request_out(db: Session, r: LeaveRequest, viewer: User, rel: str | None = None) -> LeaveRequestOut:
