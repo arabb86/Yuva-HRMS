@@ -801,6 +801,13 @@ def _contact(emp: Employee | None) -> str | None:
     return emp.work_email or emp.personal_email
 
 
+def timesheet_locked(db: Session, employee: Employee, day: date) -> bool:
+    """True when corrections for this day are locked by an approved timesheet (Part C swaps to monthly from Jan 2027)."""
+    return db.scalar(select(Timesheet.id).where(
+        Timesheet.employee_id == employee.id, Timesheet.work_date == day,
+        Timesheet.status == TimesheetStatus.approved).limit(1)) is not None
+
+
 def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> tuple[AttendanceRequest, list[OutgoingEmail]]:
     emp = user.employee
     today = org_today()
@@ -812,11 +819,8 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
         if data.start_date < _prev_month_start(today):
             raise bad_request("invalid_date", "Corrections are allowed for the current or previous month only. Ask HR for older days.",
                               {"start_date": "Current or previous month only."})
-        ts_approved = db.scalar(select(Timesheet.id).where(
-            Timesheet.employee_id == emp.id, Timesheet.work_date == data.start_date,
-            Timesheet.status == TimesheetStatus.approved).limit(1))
-        if ts_approved is not None:
-            raise conflict("timesheet_approved", "This day's timesheet is approved. Ask HR to correct it.",
+        if timesheet_locked(db, emp, data.start_date):
+            raise conflict("timesheet_approved", "This month’s timesheet is approved. Ask HR to correct it.",
                            {"start_date": "Timesheet is approved."})
         row = db.scalar(select(AttendanceDay).where(AttendanceDay.employee_id == emp.id, AttendanceDay.work_date == data.start_date))
         if data.check_in_time is None and (row is None or row.check_in_at is None):

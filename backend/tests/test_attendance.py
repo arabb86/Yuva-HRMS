@@ -339,7 +339,12 @@ def test_employee_corrections_window_and_finalized_payroll(client):
                        json={"kind": "correction", "start_date": d_ts.isoformat(),
                              "check_in_time": "10:00", "check_out_time": "19:00", "reason": "Late punch"})
     assert r_ts.status_code == 409
-    assert r_ts.json()["message"] == "This day's timesheet is approved. Ask HR to correct it."
+    assert r_ts.json()["message"] == "This month’s timesheet is approved. Ask HR to correct it."
+    with SessionLocal() as db:
+        from app.models import Employee
+        emp = db.get(Employee, s["ids"]["emp"])
+        assert svc.timesheet_locked(db, emp, d_ts) is True
+        assert svc.timesheet_locked(db, emp, d_free) is False
 
     # 3. Day in previous month without a timesheet is accepted.
     r_ok = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
