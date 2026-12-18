@@ -19,7 +19,7 @@ const COLORS: { hex: string; name: string }[] = [
 
 export function describeType(t: LeaveType): string[] {
   const out: string[] = []
-  out.push(t.credit_method === 'none' ? 'HR grants days when needed' : `${num(t.annual_days)} days a year, ${t.credit_method === 'monthly' ? 'credited monthly' : 'credited at the start of the year'}`)
+  out.push(t.credit_method === 'none' ? 'HR grants days when needed' : `${num(t.annual_days)} days a year, ${t.credit_method === 'monthly' ? 'credited monthly' : t.credit_method === 'quarterly' ? 'credited quarterly' : 'credited at the start of the year'}`)
   if (t.credit_method !== 'none') out.push(t.prorate_on_joining ? 'pro-rated for new joiners' : 'full amount for new joiners')
   out.push(t.carry_forward === 'none' ? 'no carry forward' : t.carry_forward === 'all' ? 'all unused days carry forward' : `up to ${num(t.carry_forward_cap)} days carry forward`)
   if (!t.allow_half_day) out.push('full days only')
@@ -211,6 +211,7 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
         <Group title="Balance">
           <Choice name="credit" value={d.credit_method} onChange={(v) => set('credit_method', v)} options={[
             ['yearly', 'A fixed number of days, all at the start of the leave year'],
+            ['quarterly', 'A fixed number of days a year, credited quarterly', 'A quarter on 1 Jan, 1 Apr, 1 Jul and 1 Oct.'],
             ['monthly', 'A fixed number of days a year, credited monthly', 'A twelfth on the first of each month.'],
             ['none', 'No fixed balance: HR grants days when needed', 'For maternity, bereavement and similar leave.'],
           ]} />

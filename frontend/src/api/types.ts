@@ -544,7 +544,7 @@ export type Holiday = { id: string; date: string; name: string }
 
 /* ---------------- Leave ---------------- */
 
-export type CreditMethod = 'yearly' | 'monthly' | 'none'
+export type CreditMethod = 'yearly' | 'quarterly' | 'monthly' | 'none'
 export type CarryForward = 'none' | 'all' | 'capped'
 export type LeaveStatus = 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'cancelled'
 export type HalfDay = 'first' | 'second'

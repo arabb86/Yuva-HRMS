@@ -357,6 +357,31 @@ def ensure_credits(db: Session, emp: Employee, today: date | None = None, types:
             if months and amount:
                 note = "Yearly credit" if first == ystart else f"Yearly credit, pro-rated for {months} months"
                 _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, amount, str(y), note)
+        elif lt.credit_method == CreditMethod.quarterly:
+            if _full_yearly_credit(db, emp, lt, y, annual):
+                continue
+            per_quarter = (annual / 4).quantize(Decimal("0.01"))
+            per_month = (annual / 12).quantize(Decimal("0.01"))
+            q_start = ystart
+            for q_idx in range(1, 5):
+                q_next = q_start
+                for _ in range(3):
+                    q_next = _next_month(q_next)
+                q_end = q_next - timedelta(days=1)
+                if q_start <= min(today, last_month):
+                    if emp.date_of_joining and emp.date_of_joining >= q_start and lt.prorate_on_joining:
+                        if emp.date_of_joining <= q_end:
+                            eff = _effective_month(emp.date_of_joining)
+                            if eff <= q_end:
+                                months_left = sum(1 for _ in _months(eff, q_end))
+                                amt = (per_month * months_left).quantize(Decimal("0.01"))
+                                if amt > 0:
+                                    _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, amt, f"{y}-Q{q_idx}",
+                                              f"Quarterly credit · Q{q_idx} {y}")
+                    else:
+                        _add_auto(db, emp.id, lt.id, y, LedgerKind.credit, per_quarter, f"{y}-Q{q_idx}",
+                                  f"Quarterly credit · Q{q_idx} {y}")
+                q_start = q_next
         else:
             # Monthly: nothing in the month someone joins; the first credit is on the 1st of the next month.
             # A full yearly credit already posted for this leave year (the type was switched to monthly part-way
@@ -439,6 +464,8 @@ def _ledger_note(r: LeaveLedger, method: CreditMethod | None) -> str | None:
     pro-rated…) stays in the audit trail, not on the employee's screen."""
     if r.kind != LedgerKind.credit:
         return r.note
+    if r.period and re.fullmatch(r"\d{4}-Q[1-4]", r.period):
+        return f"Quarterly credit · {r.period[5:]} {r.period[:4]}"
     if r.period and re.fullmatch(r"\d{4}-\d{2}", r.period):
         return "Monthly credit · " + date(int(r.period[:4]), int(r.period[5:]), 1).strftime("%b %Y")
     if method == CreditMethod.monthly and r.created_at:  # a yearly-style credit on a type that is now monthly

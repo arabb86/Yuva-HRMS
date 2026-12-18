@@ -390,7 +390,7 @@ def _outbox():
 # ---------------------------------------------------------------- 25 Nov 2026 rules
 
 def test_monthly_credit_starts_the_month_after_joining(client):
-    s = _setup(client, year_from_month=False)  # January to December
+    s = _setup(client)  # January to December
     sick = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="monthly", annual_days=18)
     with SessionLocal() as db:
         lt = db.get(LeaveType, sick["id"])
@@ -543,3 +543,42 @@ def test_half_day_leave_is_not_refunded_by_checking_in(client, monkeypatch):
         assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 200
     bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"])
     assert bal["balance"] == "11.50"
+
+
+def test_quarterly_credit_and_new_joiners(client):
+    """B1: Quarterly credit posts 1/4 on quarter starts, pro-rates new joiners by 15th, and is idempotent."""
+    s = _setup(client, year_from_month=False)
+    q_lt = _type(client, s["hr"], name="Quarterly Sick", credit_method="quarterly", annual_days=12, carry_forward="none")
+    next_y = att.org_today().year + 1
+
+    with SessionLocal() as db:
+        from app.models import Employee, LeaveType
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        lt = db.get(LeaveType, q_lt["id"])
+
+        # 1. On 1 Jan of next_y, existing employee gets 3; second run adds nothing.
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1), types=[lt])
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")
+        notes = [x.note for x in svc.ledger(db, emp, next_y)]
+        assert f"Quarterly credit · Q1 {next_y}" in notes
+
+        # 2. New joiners: 10 Feb -> 2, 20 Feb -> 1, 1 Mar -> 1, 20 Mar -> 0, then 3 on 1 Apr.
+        for j_date, expected_q1, expected_apr in [
+            (date(next_y, 2, 10), Decimal("2.00"), Decimal("5.00")),
+            (date(next_y, 2, 20), Decimal("1.00"), Decimal("4.00")),
+            (date(next_y, 3, 1), Decimal("1.00"), Decimal("4.00")),
+            (date(next_y, 3, 20), Decimal("0.00"), Decimal("3.00")),
+        ]:
+            code, _, uid = make_user(["employee"], f"Joiner {j_date}", f"j{j_date.month}{j_date.day}@example.com")
+            j_emp = db.get(User, uid).employee
+            j_emp.date_of_joining = j_date
+            db.commit()
+            svc.ensure_credits(db, j_emp, today=date(next_y, 3, 31), types=[lt])
+            db.commit()
+            assert svc.balance_for(db, j_emp, lt, next_y).balance == expected_q1
+            svc.ensure_credits(db, j_emp, today=date(next_y, 4, 1), types=[lt])
+            db.commit()
+            assert svc.balance_for(db, j_emp, lt, next_y).balance == expected_apr

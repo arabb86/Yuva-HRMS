@@ -36,6 +36,7 @@ Days = Numeric(6, 2)
 
 class CreditMethod(str, enum.Enum):
     yearly = "yearly"  # the whole year's days at the start of the leave year
+    quarterly = "quarterly"  # a quarter at the start of each quarter (Jan, Apr, Jul, Oct)
     monthly = "monthly"  # a twelfth on the first of each month
     none = "none"  # no fixed balance: HR grants days when needed (maternity, bereavement...)
 
