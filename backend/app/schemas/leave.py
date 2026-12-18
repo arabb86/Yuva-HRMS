@@ -30,6 +30,8 @@ class LeaveTypeIn(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     is_paid: bool = True
     credit_method: CreditMethod
+    next_credit_method: CreditMethod | None = None
+    next_credit_from_year: int | None = None
     annual_days: Decimal | None = Field(default=None, ge=0, le=365)
     prorate_on_joining: bool = True
     carry_forward: CarryForward = CarryForward.none
@@ -82,6 +84,7 @@ class LeaveTypePatch(LeaveTypeIn):
     """The full set of settings, as in the form, plus switching the type on or off."""
 
     is_active: bool = True
+    credit_method_from_next_year: bool = False
 
 
 class LeaveTypeOut(BaseModel):
@@ -92,6 +95,8 @@ class LeaveTypeOut(BaseModel):
     description: str | None
     is_paid: bool
     credit_method: CreditMethod
+    next_credit_method: CreditMethod | None = None
+    next_credit_from_year: int | None = None
     annual_days: Decimal | None
     prorate_on_joining: bool
     carry_forward: CarryForward

@@ -20,6 +20,7 @@ const COLORS: { hex: string; name: string }[] = [
 export function describeType(t: LeaveType): string[] {
   const out: string[] = []
   out.push(t.credit_method === 'none' ? 'HR grants days when needed' : `${num(t.annual_days)} days a year, ${t.credit_method === 'monthly' ? 'credited monthly' : t.credit_method === 'quarterly' ? 'credited quarterly' : 'credited at the start of the year'}`)
+  if (t.next_credit_method && t.next_credit_from_year) out.push(`switching to ${t.next_credit_method} from ${t.next_credit_from_year}`)
   if (t.credit_method !== 'none') out.push(t.prorate_on_joining ? 'pro-rated for new joiners' : 'full amount for new joiners')
   out.push(t.carry_forward === 'none' ? 'no carry forward' : t.carry_forward === 'all' ? 'all unused days carry forward' : `up to ${num(t.carry_forward_cap)} days carry forward`)
   if (!t.allow_half_day) out.push('full days only')
@@ -107,7 +108,7 @@ function LeaveYear() {
 
 type Draft = {
   name: string; color: string; description: string; is_paid: boolean
-  credit_method: CreditMethod; annual_days: string; prorate_on_joining: boolean
+  credit_method: CreditMethod; credit_from_next_year: boolean; annual_days: string; prorate_on_joining: boolean
   carry_forward: CarryForward; carry_forward_cap: string
   allow_half_day: boolean; count_non_working_days: boolean; allow_negative: boolean
   backdate_days: string; document: boolean; document_after_days: string
@@ -117,7 +118,7 @@ type Draft = {
 function toDraft(t: LeaveType | null, used: string[] = []): Draft {
   return {
     name: t?.name ?? '', color: t?.color ?? (COLORS.find((c) => !used.includes(c.hex)) ?? COLORS[used.length % COLORS.length]).hex, description: t?.description ?? '', is_paid: t?.is_paid ?? true,
-    credit_method: t?.credit_method ?? 'yearly', annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
+    credit_method: t?.credit_method ?? 'yearly', credit_from_next_year: false, annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
     carry_forward: t?.carry_forward ?? 'none', carry_forward_cap: t?.carry_forward_cap ? num(t.carry_forward_cap) : '',
     allow_half_day: t?.allow_half_day ?? true, count_non_working_days: t?.count_non_working_days ?? false, allow_negative: t?.allow_negative ?? false,
     backdate_days: String(t?.backdate_days ?? 0), document: t ? t.document_after_days !== null : false,
@@ -175,7 +176,7 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
         backdate_days: Number(d.backdate_days) || 0, document_after_days: d.document ? Number(d.document_after_days) : null,
         employment_types: d.limit_types && d.employment_types.length ? d.employment_types : null,
       }
-      return isNew ? leaveApi.addType(body) : leaveApi.updateType(value.id, { ...body, is_active: d.is_active })
+      return isNew ? leaveApi.addType(body) : leaveApi.updateType(value.id, { ...body, is_active: d.is_active, credit_method_from_next_year: d.credit_from_next_year })
     },
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['leave'] }); toast('good', isNew ? 'Leave type added. Balances are credited now.' : 'Leave type saved.'); onClose() },
     onError: (e) => setError(errText(e, 'Couldn’t save.')),
@@ -215,6 +216,12 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
             ['monthly', 'A fixed number of days a year, credited monthly', 'A twelfth on the first of each month.'],
             ['none', 'No fixed balance: HR grants days when needed', 'For maternity, bereavement and similar leave.'],
           ]} />
+          {!isNew && d.credit_method !== value.credit_method && (
+            <Choice name="credit_when" value={d.credit_from_next_year ? 'next' : 'now'} onChange={(v) => set('credit_from_next_year', v === 'next')} options={[
+              ['now', 'Apply now', 'New credits from today use the new method.'],
+              ['next', 'Apply from the next leave year', 'This year’s credits stay; the new method starts on the first day of the next leave year.'],
+            ]} />
+          )}
           {d.credit_method !== 'none' && (
             <>
               <TextField label="Days per year" type="number" min={0} step={0.5} value={d.annual_days} onChange={(e) => set('annual_days', e.target.value)} />

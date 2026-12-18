@@ -582,3 +582,42 @@ def test_quarterly_credit_and_new_joiners(client):
             svc.ensure_credits(db, j_emp, today=date(next_y, 4, 1), types=[lt])
             db.commit()
             assert svc.balance_for(db, j_emp, lt, next_y).balance == expected_apr
+
+
+def test_switch_credit_method_from_next_year(client):
+    """B2: Switching credit method from next leave year keeps current year credits, lapses, and starts quarterly in new year."""
+    s = _setup(client, year_from_month=False)
+    cur_y = att.org_today().year
+    next_y = cur_y + 1
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="monthly", annual_days=12, carry_forward="none")
+
+    # Switch to quarterly from next leave year.
+    r = client.put(f"/api/v1/leave/types/{sl['id']}", headers=s["hr"], json={
+        "name": "Sick Leave", "code": "SL", "credit_method": "quarterly", "annual_days": 12,
+        "carry_forward": "none", "is_active": True, "credit_method_from_next_year": True,
+    })
+    assert r.status_code == 200
+    body = r.json()
+    assert body["credit_method"] == "monthly"
+    assert body["next_credit_method"] == "quarterly"
+    assert body["next_credit_from_year"] == next_y
+
+    with SessionLocal() as db:
+        from app.models import Employee, LeaveType
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        lt = db.get(LeaveType, sl["id"])
+        # Current year still gets monthly credits (e.g., Dec).
+        svc.ensure_credits(db, emp, today=date(cur_y, 12, 15), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, cur_y).balance == Decimal("12.00")
+
+        # On 1 Jan of next year: current year balance lapses, 3 days credited for Q1, no monthly credit on 1 Feb.
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, cur_y).balance == Decimal("0.00")
+        assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")
+
+        svc.ensure_credits(db, emp, today=date(next_y, 2, 1), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")

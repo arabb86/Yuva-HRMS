@@ -557,6 +557,8 @@ export type LeaveType = {
   description: string | null
   is_paid: boolean
   credit_method: CreditMethod
+  next_credit_method?: CreditMethod | null
+  next_credit_from_year?: number | null
   annual_days: string | null
   prorate_on_joining: boolean
   carry_forward: CarryForward

@@ -64,6 +64,8 @@ class LeaveType(UUIDPk, Timestamps, Base):
     is_paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     credit_method: Mapped[CreditMethod] = mapped_column(Enum(CreditMethod, name="leave_credit_method"), nullable=False)
+    next_credit_method: Mapped[CreditMethod | None] = mapped_column(Enum(CreditMethod, name="leave_credit_method"))
+    next_credit_from_year: Mapped[int | None] = mapped_column(Integer)
     annual_days: Mapped[Decimal | None] = mapped_column(Days)  # empty when credit_method is "none"
     prorate_on_joining: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     carry_forward: Mapped[CarryForward] = mapped_column(Enum(CarryForward, name="leave_carry_forward"), nullable=False,

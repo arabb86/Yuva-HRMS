@@ -147,7 +147,8 @@ def put_settings(db: Session, year_start_month: int, actor: User, meta: RequestM
 def type_out(lt: LeaveType, in_use: bool = False) -> LeaveTypeOut:
     return LeaveTypeOut(
         id=lt.id, name=lt.name, code=lt.code, color=lt.color, description=lt.description, is_paid=lt.is_paid,
-        credit_method=lt.credit_method, annual_days=_opt(lt.annual_days), prorate_on_joining=lt.prorate_on_joining,
+        credit_method=lt.credit_method, next_credit_method=lt.next_credit_method,
+        next_credit_from_year=lt.next_credit_from_year, annual_days=_opt(lt.annual_days), prorate_on_joining=lt.prorate_on_joining,
         carry_forward=lt.carry_forward, carry_forward_cap=_opt(lt.carry_forward_cap), allow_half_day=lt.allow_half_day,
         count_non_working_days=lt.count_non_working_days, allow_negative=lt.allow_negative, backdate_days=lt.backdate_days,
         document_after_days=_opt(lt.document_after_days), employment_types=lt.employment_types, is_active=lt.is_active, in_use=in_use,
@@ -235,6 +236,14 @@ def update_type(db: Session, type_id: uuid.UUID, data: LeaveTypePatch, actor: Us
     _check_unique(db, data, exclude=lt.id)
     changes = {}
     for f in (*_POLICY_FIELDS, "is_active"):
+        if f == "credit_method" and data.credit_method_from_next_year and data.credit_method != lt.credit_method:
+            target_year = year_of(att.org_today(), start_month(db)) + 1
+            if lt.next_credit_method != data.credit_method or lt.next_credit_from_year != target_year:
+                changes["next_credit_method"] = [_plain(lt.next_credit_method), _plain(data.credit_method)]
+                changes["next_credit_from_year"] = [lt.next_credit_from_year, target_year]
+                lt.next_credit_method = data.credit_method
+                lt.next_credit_from_year = target_year
+            continue
         new = getattr(data, f)
         if f in ("color", "code") and new is None:
             continue
@@ -242,6 +251,9 @@ def update_type(db: Session, type_id: uuid.UUID, data: LeaveTypePatch, actor: Us
         if _plain(getattr(lt, f)) != _plain(new):
             changes[f] = [_plain(getattr(lt, f)), _plain(new)]
             setattr(lt, f, new)
+        if f == "credit_method" and not data.credit_method_from_next_year and lt.next_credit_method is not None:
+            lt.next_credit_method = None
+            lt.next_credit_from_year = None
     if changes:
         audit.record(db, "leave.type.updated", actor_id=actor.id, meta=meta, entity_type="leave_type", entity_id=lt.id,
                      details={"name": lt.name, "changes": changes})
@@ -344,6 +356,10 @@ def ensure_credits(db: Session, emp: Employee, today: date | None = None, types:
     for lt in types:
         if not lt.is_active or not eligible(lt, emp):
             continue
+        if lt.next_credit_method is not None and lt.next_credit_from_year is not None and y >= lt.next_credit_from_year:
+            lt.credit_method = lt.next_credit_method
+            lt.next_credit_method = None
+            lt.next_credit_from_year = None
         _carry(db, emp, lt, y)
         if lt.credit_method == CreditMethod.none or lt.annual_days is None:
             continue
