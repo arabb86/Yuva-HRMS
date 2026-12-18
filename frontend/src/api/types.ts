@@ -710,6 +710,7 @@ export type MonthlyTimesheet = {
   status: MonthlyTimesheetStatus
   deadline: string
   can_submit: boolean
+  can_hr_submit?: boolean
   can_edit: boolean
   can_review: boolean
   can_reopen: boolean

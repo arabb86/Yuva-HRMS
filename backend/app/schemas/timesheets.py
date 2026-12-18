@@ -231,6 +231,7 @@ class MonthlyTimesheetOut(BaseModel):
     status: MonthlyTimesheetStatus
     deadline: date
     can_submit: bool
+    can_hr_submit: bool = False
     can_edit: bool
     can_review: bool
     can_reopen: bool

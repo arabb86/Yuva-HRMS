@@ -27,7 +27,7 @@ export function MonthlySheetBody({
   const qc = useQueryClient()
   const toast = useToast()
   const [note, setNote] = useState('')
-  const [action, setAction] = useState<'approve' | 'return' | 'reopen' | null>(null)
+  const [action, setAction] = useState<'approve' | 'return' | 'reopen' | 'hr_submit' | null>(null)
 
   const submitM = useMutation({
     mutationFn: () => tsApi.submitMonthly(data.month),
@@ -40,6 +40,7 @@ export function MonthlySheetBody({
 
   const decideM = useMutation({
     mutationFn: () => {
+      if (action === 'hr_submit') return tsApi.hrSubmitMonthly(data.employee.id, data.month, note.trim())
       if (!data.id) throw new Error('Missing monthly timesheet')
       if (action === 'approve') return tsApi.approveMonthly(data.id, note.trim() || null)
       if (action === 'return') return tsApi.returnMonthly(data.id, note.trim())
@@ -47,7 +48,7 @@ export function MonthlySheetBody({
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['timesheets'] })
-      toast('good', action === 'approve' ? 'Approved.' : action === 'return' ? 'Returned to employee.' : 'Reopened.')
+      toast('good', action === 'approve' ? 'Approved.' : action === 'return' ? 'Returned to employee.' : action === 'hr_submit' ? 'Submitted for leaver.' : 'Reopened.')
       setAction(null)
       setNote('')
     },
@@ -67,6 +68,11 @@ export function MonthlySheetBody({
           {data.can_submit && (
             <Button busy={submitM.isPending} onClick={() => submitM.mutate()}>
               <Send aria-hidden className="size-4" /> Submit month
+            </Button>
+          )}
+          {data.can_hr_submit && (
+            <Button onClick={() => { setAction('hr_submit'); setNote('') }}>
+              <Send aria-hidden className="size-4" /> Submit for leaver
             </Button>
           )}
           {data.can_review && (
@@ -178,24 +184,24 @@ export function MonthlySheetBody({
       <Dialog
         open={action !== null}
         onClose={() => setAction(null)}
-        title={action === 'approve' ? 'Approve monthly timesheet' : action === 'return' ? 'Return monthly timesheet' : 'Reopen monthly timesheet'}
+        title={action === 'approve' ? 'Approve monthly timesheet' : action === 'return' ? 'Return monthly timesheet' : action === 'hr_submit' ? 'Submit leaver’s final month' : 'Reopen monthly timesheet'}
       >
         <div className="flex flex-col gap-4">
           <TextField
             label={action === 'approve' ? 'Comment (optional)' : 'Comment / reason (required)'}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={action === 'approve' ? 'Looks good' : 'Explain what needs fixing'}
+            placeholder={action === 'approve' ? 'Looks good' : 'Explain what needs fixing or why HR is submitting'}
             autoFocus
           />
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setAction(null)}>Cancel</Button>
             <Button
               busy={decideM.isPending}
-              disabled={(action === 'return' || action === 'reopen') && note.trim().length < 2}
+              disabled={(action === 'return' || action === 'reopen' || action === 'hr_submit') && note.trim().length < 2}
               onClick={() => decideM.mutate()}
             >
-              {action === 'approve' ? 'Approve' : action === 'return' ? 'Return' : 'Reopen'}
+              {action === 'approve' ? 'Approve' : action === 'return' ? 'Return' : action === 'hr_submit' ? 'Submit' : 'Reopen'}
             </Button>
           </div>
         </div>

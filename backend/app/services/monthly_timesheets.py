@@ -64,6 +64,18 @@ def monthly_deadline(db: Session, month_start: date) -> date:
     return third_working_day(nm, holidays)
 
 
+def _effective_deadline(db: Session, emp: Employee, month_start: date, mt: MonthlyTimesheet | None = None) -> date:
+    if mt is not None and mt.due_date is not None:
+        return mt.due_date
+    if emp.date_of_exit and month_start <= emp.date_of_exit <= _month_end(month_start):
+        return emp.date_of_exit
+    return monthly_deadline(db, month_start)
+
+
+def _is_leaver_final_month(emp: Employee, month_start: date) -> bool:
+    return bool(emp.date_of_exit and month_start <= emp.date_of_exit <= _month_end(month_start))
+
+
 def is_month_approved(db: Session, employee_id: uuid.UUID, month_start: date) -> bool:
     return db.scalar(select(MonthlyTimesheet.id).where(
         MonthlyTimesheet.employee_id == employee_id,
@@ -175,10 +187,18 @@ def _to_out(db: Session, viewer: User, emp: Employee, start: date, mt: MonthlyTi
 
     end = _month_end(start)
     today = att.org_today()
-    deadline = (mt.due_date if mt and mt.due_date else monthly_deadline(db, start))
+    deadline = _effective_deadline(db, emp, start, mt)
     rows, warnings = _build_rows(db, emp, start, end, mt, threshold(db), today)
     status = mt.status if mt else MonthlyTimesheetStatus.draft
     editable = status in EDITABLE_MONTHLY
+    is_leaver_final = _is_leaver_final_month(emp, start)
+    can_hr_submit = (
+        MANAGE in viewer.permission_codes
+        and viewer.employee_id != emp.id
+        and editable
+        and is_leaver_final
+        and today > emp.date_of_exit  # type: ignore[operator]
+    )
     names = _names(db, {
         mt.manager_id if mt else None,
         mt.reviewed_by_id if mt else None,
@@ -195,7 +215,8 @@ def _to_out(db: Session, viewer: User, emp: Employee, start: date, mt: MonthlyTi
         employee=emp_service.to_list_item(emp),
         status=status,
         deadline=deadline,
-        can_submit=(rel == "self" and editable and today >= _next_month(start)),
+        can_submit=(rel == "self" and editable and (today >= _next_month(start) or is_leaver_final)),
+        can_hr_submit=can_hr_submit,
         can_edit=(rel == "self" and editable),
         can_review=(mt is not None and _can_review(db, viewer, mt)),
         can_reopen=(mt is not None and MANAGE in viewer.permission_codes and status == MonthlyTimesheetStatus.approved
@@ -287,12 +308,13 @@ def submit_month(db: Session, user: User, month: str, meta: RequestMeta) -> tupl
     start, _ = att.parse_month(month)
     if start < SWITCHOVER_DATE:
         raise bad_request("before_switchover", "Monthly timesheets start from January 2027.")
-    if att.org_today() < _next_month(start):
+    if att.org_today() < _next_month(start) and not _is_leaver_final_month(emp, start):
         raise bad_request("month_not_ended", "You can submit a month once it has ended.")
 
     mt = _get_mt(db, emp.id, start)
     if mt is None:
-        mt = MonthlyTimesheet(employee_id=emp.id, month=start, status=MonthlyTimesheetStatus.draft)
+        mt = MonthlyTimesheet(employee_id=emp.id, month=start, status=MonthlyTimesheetStatus.draft,
+                              due_date=emp.date_of_exit if _is_leaver_final_month(emp, start) else None)
         db.add(mt)
         db.flush()
     elif mt.status not in EDITABLE_MONTHLY:
@@ -324,6 +346,54 @@ def submit_month(db: Session, user: User, month: str, meta: RequestMeta) -> tupl
     db.commit()
     db.refresh(mt)
     return _to_out(db, user, emp, start, mt, "self"), emails
+
+
+def hr_submit_leaver_month(
+    db: Session, actor: User, employee_id: uuid.UUID, month: str, note: str | None, meta: RequestMeta
+) -> tuple[MonthlyTimesheetOut, list[OutgoingEmail]]:
+    """HR submits a leaver's missed final month with a required note."""
+    if MANAGE not in actor.permission_codes or actor.employee_id == employee_id:
+        raise forbidden("cannot_submit", "Only HR can submit a leaver’s missed final month.")
+    emp = db.get(Employee, employee_id)
+    if emp is None:
+        raise not_found("Employee not found.")
+    start, _ = att.parse_month(month)
+    if start < SWITCHOVER_DATE:
+        raise bad_request("before_switchover", "Monthly timesheets start from January 2027.")
+    if not _is_leaver_final_month(emp, start) or att.org_today() <= emp.date_of_exit:  # type: ignore[operator]
+        raise bad_request("not_missed_leaver", "HR can submit only after a leaver misses their last working day.")
+    if not note:
+        raise bad_request("note_required", "Add a note explaining why HR is submitting this month.", {"note": "Note is required."})
+
+    mt = _get_mt(db, emp.id, start)
+    if mt is None:
+        mt = MonthlyTimesheet(employee_id=emp.id, month=start, status=MonthlyTimesheetStatus.draft, due_date=emp.date_of_exit)
+        db.add(mt)
+        db.flush()
+    elif mt.status not in EDITABLE_MONTHLY:
+        raise conflict("already_submitted", "This month’s timesheet has already been submitted.")
+
+    mt.status = MonthlyTimesheetStatus.submitted
+    mt.submitted_at = _now()
+    mt.submitted_by_id = actor.id
+    mt.events.append(MonthlyTimesheetEvent(action="submitted", actor_id=actor.id, note=f"Submitted by HR: {note}"))
+    audit.record(db, "monthly_timesheet.hr_submitted", actor_id=actor.id, meta=meta, entity_type="monthly_timesheet",
+                 entity_id=mt.id, details={"employee_id": emp.employee_code, "month": start.strftime("%Y-%m"), "note": note})
+
+    emails: list[OutgoingEmail] = []
+    m_label = start.strftime("%B %Y")
+    for decider in approvals.deciders(db, emp, MANAGE):
+        notif.notify(db, decider.id, "monthly_timesheet_submitted", "timesheets",
+                     f"HR submitted {emp.full_name}’s final {m_label} timesheet", link="/hr/timesheets",
+                     entity=("monthly_timesheet", mt.id), actor_id=actor.id)
+        em = _notify_email(db, decider, f"HR submitted {emp.full_name}’s {m_label} timesheet",
+                           f"HR submitted {emp.full_name}’s final {m_label} timesheet: {note}",
+                           "monthly_timesheet_submitted", employee_name=emp.full_name, month=m_label)
+        if em:
+            emails.append(em)
+    db.commit()
+    db.refresh(mt)
+    return _to_out(db, actor, emp, start, mt, "hr"), emails
 
 
 def _get_mt_by_id(db: Session, mt_id: uuid.UUID) -> MonthlyTimesheet:

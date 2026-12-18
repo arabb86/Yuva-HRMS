@@ -209,3 +209,36 @@ def test_c5_c7_c8_reminders_counters_payroll_and_reports(client, monkeypatch):
     assert emp_rep_after["approved_minutes"] == 480
     csv_res = client.get(f"/api/v1/timesheets/entries.csv?month={jan_str}", headers=s["hr"])
     assert csv_res.status_code == 200 and "Esha Nair" in csv_res.text
+
+
+def test_leaver_final_month_deadline_and_hr_submit(client, monkeypatch):
+    """Leaver final month is due by date_of_exit; if missed, HR can submit with a note."""
+    s = _setup(client)
+    next_y = max(2027, att_svc.org_today().year + 1)
+    jan = date(next_y, 1, 1)
+    jan_str = jan.strftime("%Y-%m")
+    lwd = date(next_y, 1, 20)
+
+    with SessionLocal() as db:
+        db.get(Employee, s["ids"]["emp"]).date_of_exit = lwd
+        db.get(Employee, s["ids"]["other"]).date_of_exit = lwd
+        db.commit()
+
+    # 1. On last working day: leaver can submit their own final month early; deadline == lwd.
+    monkeypatch.setattr(att_svc, "org_today", lambda: lwd)
+    m = client.get(f"/api/v1/me/timesheets/monthly?month={jan_str}", headers=s["emp"]).json()
+    assert m["deadline"] == lwd.isoformat() and m["can_submit"] is True
+    assert client.post(f"/api/v1/me/timesheets/monthly/{jan_str}/submit", headers=s["emp"]).json()["status"] == "submitted"
+
+    # 2. After last working day: other leaver missed it -> HR submits with required note.
+    monkeypatch.setattr(att_svc, "org_today", lambda: lwd + timedelta(days=1))
+    assert client.post(
+        f"/api/v1/timesheets/monthly/employees/{s['ids']['other']}/{jan_str}/submit",
+        headers=s["hr"], json={},
+    ).json()["code"] == "note_required"
+    hr_sub = client.post(
+        f"/api/v1/timesheets/monthly/employees/{s['ids']['other']}/{jan_str}/submit",
+        headers=s["hr"], json={"note": "Employee left before submitting"},
+    )
+    assert hr_sub.status_code == 200 and hr_sub.json()["status"] == "submitted"
+    assert any("Submitted by HR" in (h["note"] or "") for h in hr_sub.json()["history"])

@@ -141,6 +141,15 @@ def employee_monthly(employee_id: uuid.UUID, month: str | None = MONTH,
     return mts.get_monthly(db, user, emp, rel, month)
 
 
+@router.post("/timesheets/monthly/employees/{employee_id}/{month}/submit", response_model=MonthlyTimesheetOut)
+def hr_submit_monthly(employee_id: uuid.UUID, month: str, body: NoteIn, request: Request,
+                      background: BackgroundTasks, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    out, emails = mts.hr_submit_leaver_month(db, user, employee_id, month, body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
 @router.post("/timesheets/monthly/{mt_id}/approve", response_model=MonthlyTimesheetOut)
 def approve_monthly(mt_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
                     user: User = Depends(review_dep), db: Session = Depends(get_db)):

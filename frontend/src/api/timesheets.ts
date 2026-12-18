@@ -34,6 +34,8 @@ export const employeeMonthly = (id: string, month: string) => api<MonthlyTimeshe
 export const approveMonthly = (id: string, note: string | null) => api<MonthlyTimesheet>(`/timesheets/monthly/${id}/approve`, { method: 'POST', body: { note } })
 export const returnMonthly = (id: string, note: string) => api<MonthlyTimesheet>(`/timesheets/monthly/${id}/return`, { method: 'POST', body: { note } })
 export const reopenMonthly = (id: string, note: string) => api<MonthlyTimesheet>(`/timesheets/monthly/${id}/reopen`, { method: 'POST', body: { note } })
+export const hrSubmitMonthly = (employeeId: string, month: string, note: string) =>
+  api<MonthlyTimesheet>(`/timesheets/monthly/employees/${employeeId}/${month}/submit`, { method: 'POST', body: { note } })
 
 /* Setup */
 export const projects = () => api<Project[]>('/timesheets/setup/projects')
