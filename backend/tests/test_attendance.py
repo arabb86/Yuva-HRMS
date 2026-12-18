@@ -143,7 +143,7 @@ def test_day_statuses_follow_the_shift(client):
     _put_day(emp, d(2), "10:00", "15:00")  # 5 hours: half day
     _put_day(emp, d(3), "10:00", "12:00")  # 2 hours: absent
     # d(4) Friday: nothing recorded -> absent
-    _put_day(emp, d(5), "10:00", "14:00")  # Saturday half-day shift, 4 hours: present
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h (<9h full day): half day
     # d(6) Sunday -> weekly off
     _put_day(emp, d(8), "09:55", None)  # Tuesday, forgot to check out
     _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, 8h (<9h full day): half day, left an hour early
@@ -151,11 +151,11 @@ def test_day_statuses_follow_the_shift(client):
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     st = lambda n: days[d(n).isoformat()]["status"]  # noqa: E731
-    assert [st(n) for n in range(10)] == ["present", "half_day", "half_day", "absent", "absent", "present", "weekly_off",
+    assert [st(n) for n in range(10)] == ["present", "half_day", "half_day", "absent", "absent", "half_day", "weekly_off",
                                           "holiday", "missing_checkout", "half_day"]
     assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 35
     assert not days[d(0).isoformat()]["late"]
-    assert days[d(5).isoformat()]["shift"]["end"] == "14:00"
+    assert days[d(5).isoformat()]["shift"]["end"] == "19:00"
     assert days[d(7).isoformat()]["holiday_name"] == "Dussehra"
     assert days[d(9).isoformat()]["left_early"] is False  # off until HR switches it on
 
@@ -163,7 +163,7 @@ def test_day_statuses_follow_the_shift(client):
     m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
     w = next(x for x in m["days"] if x["date"] == d(9).isoformat())
     assert w["left_early"] and w["early_minutes"] == 60
-    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 3
+    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 4 and m["summary"]["half_day"] == 4
     assert m["summary"]["holidays"] == 1 and m["summary"]["missing_checkout"] == 1
     before = next(x for x in client.get("/api/v1/me/attendance?month=2023-12", headers=s["emp"]).json()["days"])
     assert before["status"] == "not_employed"
@@ -178,14 +178,14 @@ def test_general_shift_new_defaults(client):
     _put_day(emp, d(1), "10:31", "19:00")  # 31 min after start, <9h -> counted late mark
     _put_day(emp, d(2), "10:00", "18:50")  # 8h 50m -> half_day
     _put_day(emp, d(3), "10:00", "19:00")  # 9h -> present
-    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> present
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> half_day
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     assert days[d(0).isoformat()]["late"] is False and days[d(0).isoformat()]["status"] == "present"
     assert days[d(1).isoformat()]["late"] is True and days[d(1).isoformat()]["late_minutes"] == 31
     assert days[d(2).isoformat()]["status"] == "half_day"
     assert days[d(3).isoformat()]["status"] == "present"
-    assert days[d(5).isoformat()]["status"] == "present"
+    assert days[d(5).isoformat()]["status"] == "half_day"
 
 
 def test_overtime_covers_late_mark(client):
@@ -604,8 +604,8 @@ def test_shifts_holidays_networks_and_report(client):
     shifts = client.get("/api/v1/attendance/shifts", headers=s["hr"]).json()
     general = shifts[0]
     assert general["is_default"] and [d["weekday"] for d in general["days"]] == [0, 1, 2, 3, 4, 5]
-    assert general["days"][5] == {"weekday": 5, "start_time": "10:00", "end_time": "14:00", "full_day_minutes": 240,
-                                  "half_day_minutes": 120}
+    assert general["days"][5] == {"weekday": 5, "start_time": "10:00", "end_time": "19:00", "full_day_minutes": 540,
+                                  "half_day_minutes": 240}
     early = {"name": "Early", "grace_minutes": 10, "days": [
         {"weekday": wd, "start_time": "08:00", "end_time": "17:00", "full_day_minutes": 480, "half_day_minutes": 240}
         for wd in range(5)]}
@@ -681,3 +681,31 @@ def test_before_joining_the_card_shows_when_check_in_opens(client, at):
     # Someone who has already joined gets neither.
     t = office.get("/api/v1/me/attendance/today", headers=s["solo"]).json()
     assert t["starts_on"] is None and t["first_day"] is None
+
+
+def test_saturday_is_full_day(client):
+    """A1: General shift Saturday is 10:00-19:00 (540m full, 240m half, 30m grace)."""
+    s = _setup(client)
+    today = svc.org_today()
+    # Find the most recent Saturday strictly before today, and two Saturdays before that.
+    days_since_sat = (today.weekday() - 5) % 7 or 7
+    sat1 = today - timedelta(days=days_since_sat)
+    sat2 = sat1 - timedelta(days=7)
+    sat3 = sat1 - timedelta(days=14)
+
+    _put_day(s["ids"]["emp"], sat1, "10:00", "14:00")
+    _put_day(s["ids"]["emp"], sat2, "10:00", "19:00")
+    _put_day(s["ids"]["emp"], sat3, "10:31", "19:00")
+
+    with SessionLocal() as db:
+        from app.models import Employee
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        ctx = svc.load_context(db, [emp.id], sat3, sat1)
+        d1 = svc.build_day(emp, sat1, ctx)
+        d2 = svc.build_day(emp, sat2, ctx)
+        d3 = svc.build_day(emp, sat3, ctx)
+
+    assert d1.status == "half_day" and d1.late is False
+    assert d2.status == "present" and d2.late is False
+    assert d3.late is True and d3.late_minutes == 31
