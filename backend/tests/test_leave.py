@@ -621,3 +621,25 @@ def test_switch_credit_method_from_next_year(client):
         svc.ensure_credits(db, emp, today=date(next_y, 2, 1), types=[lt])
         db.commit()
         assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")
+
+
+def test_manager_approves_ordinary_leave_alone(client):
+    """B3: Manager's approval of ordinary leave is final and deducts days immediately."""
+    s = _setup(client)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    cl = _type(client, s["hr"], annual_days=12)
+    day = _weekday(TODAY + timedelta(days=3), 1)
+    req = _apply(client, s["emp"], cl["id"], day).json()
+
+    res = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=rm_hdr, json={})
+    assert res.status_code == 200
+    assert res.json()["status"] == "approved"
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == cl["id"])
+    assert bal["balance"] == "11.00"

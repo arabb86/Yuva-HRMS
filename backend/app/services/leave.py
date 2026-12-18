@@ -796,39 +796,7 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
         r.manager_action_at = _now()
         r.manager_note = note
         when = notif.short_date_range(r.start_date, r.end_date)
-        if approve:
-            r.status = LeaveStatus.manager_approved
-            audit.record(db, "leave.manager_approved", actor_id=viewer.id, meta=meta, entity_type="employee",
-                         entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
-                                                           "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
-                                                           "days": str(_d(r.days)), "note": note})
-            emails = [_mail(db, r.employee, "leave_manager_approved", r, reviewer=reviewer, note=note or "")]
-            notif.notify(
-                db,
-                notif.active_user_id(r.employee),
-                "leave_manager_approved",
-                "leave",
-                f"Your {lt.name} for {when} was approved by your manager and sent to HR",
-                link=f"/me/leave?request={r.id}",
-                entity=("leave_request", r.id),
-                actor_id=viewer.id,
-            )
-            named = approvals.goes_to_named(db, r.employee, MANAGE)
-            hr_link = "/approvals" if named else f"/hr/leave?request={r.id}"
-            for hr_u in approvals.hr_deciders(db, r.employee, MANAGE):
-                if hr_u.employee and hr_u.employee.personal_email:
-                    emails.append(_mail(db, hr_u.employee, "leave_waiting_hr", r, reviewer=reviewer, note=note or ""))
-                notif.notify(
-                    db,
-                    hr_u.id,
-                    "leave_waiting_hr",
-                    "leave",
-                    f"{r.employee.full_name}'s {lt.name} for {when} is waiting for your final approval",
-                    link=hr_link,
-                    entity=("leave_request", r.id),
-                    actor_id=viewer.id,
-                )
-        else:
+        if not approve:
             r.status = LeaveStatus.rejected
             audit.record(db, "leave.manager_rejected", actor_id=viewer.id, meta=meta, entity_type="employee",
                          entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
@@ -845,11 +813,12 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
                 entity=("leave_request", r.id),
                 actor_id=viewer.id,
             )
-        db.commit()
-        return emails
+            db.commit()
+            return emails
+        # Ordinary leave: manager's approval is final (falls through to deduct days & mark approved).
 
     # HR step (or HR stepping in at Step 1)
-    if r.status == LeaveStatus.pending and r.employee.reporting_manager_id:
+    if not is_manager_step and r.status == LeaveStatus.pending and r.employee.reporting_manager_id:
         if not r.manager_note:
             r.manager_note = "Skipped by HR"
 
