@@ -714,3 +714,71 @@ def test_saturday_is_full_day(client):
     assert d1.status == "half_day" and d1.late is False
     assert d2.status == "present" and d2.late is False
     assert d3.late is True and d3.late_minutes == 31
+
+
+def test_who_approves_attendance_requests(client):
+    """A3: HR chooses who approves attendance requests (either, manager_only, hr_only)."""
+    s = _setup(client)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        from app.models import Employee
+
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    today = svc.org_today()
+    mon = today - timedelta(days=today.weekday())
+    if mon > today:
+        mon -= timedelta(days=7)
+    d1 = mon.isoformat()
+    d2 = (mon + timedelta(days=1)).isoformat()
+
+    assert client.get("/api/v1/attendance/rules", headers=s["hr"]).json()["request_approver"] == "either"
+
+    # 1. Request created while setting is "either" keeps both approvers even after switching to "manager_only".
+    r_either = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                           json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "Either"})
+    assert r_either.status_code == 201
+    either_id = r_either.json()["id"]
+
+    # Switch to manager_only.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"request_approver": "manager_only"}).status_code == 200
+
+    # Waiting request from earlier ("either") can still be approved by HR.
+    assert client.post(f"/api/v1/attendance/requests/{either_id}/approve", headers=s["hr"], json={}).status_code == 200
+
+    # New request from someone with a manager: HR gets 403, manager can approve.
+    r_mgr = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                        json={"kind": "correction", "start_date": d2, "check_in_time": "10:00", "reason": "Mgr only"})
+    assert r_mgr.status_code == 201
+    mgr_req_id = r_mgr.json()["id"]
+    assert client.post(f"/api/v1/attendance/requests/{mgr_req_id}/approve", headers=s["hr"], json={}).status_code == 403
+    assert client.post(f"/api/v1/attendance/requests/{mgr_req_id}/approve", headers=rm_hdr, json={}).status_code == 200
+
+    # New request from someone without a manager (solo): HR can act.
+    r_solo = client.post("/api/v1/me/attendance/requests", headers=s["solo"],
+                         json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "No mgr"})
+    assert r_solo.status_code == 201
+    assert client.post(f"/api/v1/attendance/requests/{r_solo.json()['id']}/approve", headers=s["hr"], json={}).status_code == 200
+
+    # 2. Switch to hr_only: manager has no buttons (can_review=False) and gets 403; HR can approve.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"request_approver": "hr_only"}).status_code == 200
+    r_hr = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "HR only"})
+    assert r_hr.status_code == 201
+    hr_req_id = r_hr.json()["id"]
+    rm_q = [x for x in client.get("/api/v1/team/approvals", headers=rm_hdr).json()["attendance"] if x["id"] == hr_req_id]
+    assert rm_q and rm_q[0]["can_review"] is False
+    assert client.post(f"/api/v1/attendance/requests/{hr_req_id}/approve", headers=rm_hdr, json={}).status_code == 403
+    hr_q = [x for x in client.get("/api/v1/attendance/requests", headers=s["hr"]).json() if x["id"] == hr_req_id]
+    assert hr_q and hr_q[0]["can_review"] is True
+    assert client.post(f"/api/v1/attendance/requests/{hr_req_id}/approve", headers=s["hr"], json={}).status_code == 200
+
+    # 3. HR's own request still goes to the chosen person (System Admin).
+    r_own = client.post("/api/v1/me/attendance/requests", headers=s["hr"],
+                        json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "HR own"})
+    assert r_own.status_code == 201
+    assert client.post(f"/api/v1/attendance/requests/{r_own.json()['id']}/approve", headers=s["admin"], json={}).status_code == 200

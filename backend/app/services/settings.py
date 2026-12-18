@@ -17,7 +17,7 @@ DEFAULTS: dict[str, dict] = {
         "signature_content_type": None,
     },
     # "Left early" is recorded but not flagged until HR switches it on (each shift sets the minutes).
-    "attendance": {"left_early_enabled": False, "allow_wfh_requests": False},
+    "attendance": {"left_early_enabled": False, "allow_wfh_requests": False, "request_approver": "either"},
     # Leave year: 1 = January to December, 4 = April to March.
     "leave": {"year_start_month": 1},
     # A day is flagged when the hours on its timesheet and the time in the office differ by more than this.
