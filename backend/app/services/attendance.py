@@ -772,8 +772,9 @@ def can_review(db: Session, viewer: User, req: AttendanceRequest) -> bool:
         return approvals.is_hr_request_approver(db, viewer)
     mode = getattr(req, "approver_mode", "either") or "either"
     if mode == "manager_only":
-        if req.employee.reporting_manager_id:
-            return viewer.employee_id == req.employee.reporting_manager_id and "team.approve" in viewer.permission_codes
+        mgr = _active_manager(db, req.employee)
+        if mgr is not None:
+            return viewer.id == mgr.id
         return MANAGE in viewer.permission_codes
     if mode == "hr_only":
         return MANAGE in viewer.permission_codes
@@ -825,10 +826,8 @@ def _request_deciders(db: Session, emp: Employee, mode: str) -> list[User]:
     if approvals.goes_to_named(db, emp, MANAGE):
         return approvals.hr_deciders(db, emp, MANAGE)
     if mode == "manager_only":
-        if emp.reporting_manager_id:
-            mgr = _active_manager(db, emp)
-            return [mgr] if mgr else []
-        return approvals.hr_deciders(db, emp, MANAGE)
+        mgr = _active_manager(db, emp)
+        return [mgr] if mgr else approvals.hr_deciders(db, emp, MANAGE)
     if mode == "hr_only":
         return approvals.hr_deciders(db, emp, MANAGE)
     return _parallel_deciders(db, emp)

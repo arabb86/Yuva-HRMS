@@ -782,3 +782,18 @@ def test_who_approves_attendance_requests(client):
                         json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "HR own"})
     assert r_own.status_code == 201
     assert client.post(f"/api/v1/attendance/requests/{r_own.json()['id']}/approve", headers=s["admin"], json={}).status_code == 200
+
+    # 4. Manager only + manager's account switched off -> HR is notified and can approve (200).
+    from app.services import email as email_service
+
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"request_approver": "manager_only"}).status_code == 200
+    with SessionLocal() as db:
+        db.get(User, rm_uid).is_active = False
+        db.commit()
+    email_service.OUTBOX.clear()
+    r_inact = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                          json={"kind": "correction", "start_date": (mon + timedelta(days=2)).isoformat(),
+                                "check_in_time": "10:00", "reason": "Mgr inactive"})
+    assert r_inact.status_code == 201
+    assert sorted(m["To"] for m in email_service.OUTBOX) == ["harsh@example.com", "hema@example.com"]
+    assert client.post(f"/api/v1/attendance/requests/{r_inact.json()['id']}/approve", headers=s["hr"], json={}).status_code == 200
