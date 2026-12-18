@@ -151,7 +151,8 @@ def type_out(lt: LeaveType, in_use: bool = False) -> LeaveTypeOut:
         next_credit_from_year=lt.next_credit_from_year, annual_days=_opt(lt.annual_days), prorate_on_joining=lt.prorate_on_joining,
         carry_forward=lt.carry_forward, carry_forward_cap=_opt(lt.carry_forward_cap), allow_half_day=lt.allow_half_day,
         count_non_working_days=lt.count_non_working_days, allow_negative=lt.allow_negative, backdate_days=lt.backdate_days,
-        document_after_days=_opt(lt.document_after_days), employment_types=lt.employment_types, is_active=lt.is_active, in_use=in_use,
+        min_notice_days=lt.min_notice_days, document_after_days=_opt(lt.document_after_days),
+        employment_types=lt.employment_types, is_active=lt.is_active, in_use=in_use,
     )
 
 
@@ -174,7 +175,7 @@ def _check_unique(db: Session, data: LeaveTypeIn, exclude: uuid.UUID | None = No
 
 _POLICY_FIELDS = ("name", "code", "color", "description", "is_paid", "credit_method", "annual_days", "prorate_on_joining",
                   "carry_forward", "carry_forward_cap", "allow_half_day", "count_non_working_days", "allow_negative",
-                  "backdate_days", "document_after_days", "employment_types")
+                  "backdate_days", "min_notice_days", "document_after_days", "employment_types")
 
 
 def _code_for(db: Session, name: str, exclude: uuid.UUID | None = None) -> str:
@@ -541,6 +542,10 @@ def _validate(db: Session, emp: Employee, lt: LeaveType | None, data: ApplyIn, e
         msg = "You can apply only for today or later." if lt.backdate_days == 0 else \
             f"You can apply for {lt.name} up to {lt.backdate_days} days back."
         raise bad_request("too_late", msg, {"start_date": msg})
+    if lt.min_notice_days > 0 and data.start_date < today + timedelta(days=lt.min_notice_days):
+        unit = "day" if lt.min_notice_days == 1 else "days"
+        msg = f"{lt.name} must be applied at least {lt.min_notice_days} {unit} before."
+        raise bad_request("insufficient_notice", msg, {"start_date": f"Apply at least {lt.min_notice_days} {unit} before."})
     if emp.date_of_joining and data.start_date < emp.date_of_joining:
         raise bad_request("invalid_date", "That’s before your joining date.", {"start_date": "Before your joining date."})
     if emp.date_of_exit and data.end_date > emp.date_of_exit:

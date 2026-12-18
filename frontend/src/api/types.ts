@@ -567,6 +567,7 @@ export type LeaveType = {
   count_non_working_days: boolean
   allow_negative: boolean
   backdate_days: number
+  min_notice_days?: number
   document_after_days: string | null
   employment_types: string[] | null
   is_active: boolean

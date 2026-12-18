@@ -27,6 +27,7 @@ export function describeType(t: LeaveType): string[] {
   if (t.count_non_working_days) out.push('weekly offs and holidays count')
   if (t.allow_negative) out.push('can go below zero')
   if (t.backdate_days) out.push(`can be applied up to ${t.backdate_days} days later`)
+  if (t.min_notice_days) out.push(`apply at least ${t.min_notice_days} ${t.min_notice_days === 1 ? 'day' : 'days'} before`)
   if (t.document_after_days !== null) out.push(`document needed over ${num(t.document_after_days)} days`)
   if (t.employment_types?.length) out.push(`only ${t.employment_types.map((e) => EMPLOYMENT_TYPES[e as keyof typeof EMPLOYMENT_TYPES] ?? e).join(', ')}`)
   if (!t.is_paid) out.push('unpaid')
@@ -111,7 +112,7 @@ type Draft = {
   credit_method: CreditMethod; credit_from_next_year: boolean; annual_days: string; prorate_on_joining: boolean
   carry_forward: CarryForward; carry_forward_cap: string
   allow_half_day: boolean; count_non_working_days: boolean; allow_negative: boolean
-  backdate_days: string; document: boolean; document_after_days: string
+  backdate_days: string; min_notice_days: string; document: boolean; document_after_days: string
   limit_types: boolean; employment_types: string[]; is_active: boolean
 }
 
@@ -121,7 +122,7 @@ function toDraft(t: LeaveType | null, used: string[] = []): Draft {
     credit_method: t?.credit_method ?? 'yearly', credit_from_next_year: false, annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
     carry_forward: t?.carry_forward ?? 'none', carry_forward_cap: t?.carry_forward_cap ? num(t.carry_forward_cap) : '',
     allow_half_day: t?.allow_half_day ?? true, count_non_working_days: t?.count_non_working_days ?? false, allow_negative: t?.allow_negative ?? false,
-    backdate_days: String(t?.backdate_days ?? 0), document: t ? t.document_after_days !== null : false,
+    backdate_days: String(t?.backdate_days ?? 0), min_notice_days: String(t?.min_notice_days ?? 0), document: t ? t.document_after_days !== null : false,
     document_after_days: t?.document_after_days ? num(t.document_after_days) : '2',
     limit_types: !!t?.employment_types?.length, employment_types: t?.employment_types ?? [], is_active: t?.is_active ?? true,
   }
@@ -173,7 +174,7 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
         prorate_on_joining: d.prorate_on_joining, carry_forward: d.carry_forward,
         carry_forward_cap: d.carry_forward === 'capped' ? Number(d.carry_forward_cap) : null,
         allow_half_day: d.allow_half_day, count_non_working_days: d.count_non_working_days, allow_negative: d.allow_negative,
-        backdate_days: Number(d.backdate_days) || 0, document_after_days: d.document ? Number(d.document_after_days) : null,
+        backdate_days: Number(d.backdate_days) || 0, min_notice_days: Number(d.min_notice_days) || 0, document_after_days: d.document ? Number(d.document_after_days) : null,
         employment_types: d.limit_types && d.employment_types.length ? d.employment_types : null,
       }
       return isNew ? leaveApi.addType(body) : leaveApi.updateType(value.id, { ...body, is_active: d.is_active, credit_method_from_next_year: d.credit_from_next_year })
@@ -245,6 +246,8 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
           <Check checked={d.allow_negative} onChange={(v) => set('allow_negative', v)} label="Allow going below zero" hint="Otherwise people can’t apply for more than they have." />
           <TextField label="Can apply up to this many days after the date" type="number" min={0} max={365} value={d.backdate_days}
             onChange={(e) => set('backdate_days', e.target.value)} hint="0 means today or later only. Sick leave is often 7." />
+          <TextField label="Apply at least this many days before" type="number" min={0} max={365} value={d.min_notice_days}
+            onChange={(e) => set('min_notice_days', e.target.value)} hint="0 means same day is allowed (Sick leave is 0; Casual leave is 1)." />
           <Check checked={d.document} onChange={(v) => set('document', v)} label="Require a supporting document for longer leave" />
           {d.document && <TextField label="Needed when the leave is longer than (days)" type="number" min={0} step={0.5} value={d.document_after_days} onChange={(e) => set('document_after_days', e.target.value)} />}
         </Group>

@@ -696,3 +696,18 @@ def test_leave_exception_beyond_balance_and_lwp_in_payroll(client):
         db.commit()
         inputs = pay_svc._inputs(db, emp, last_start, last_end, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
         assert inputs["unpaid"] == Decimal("2.00")
+
+
+def test_minimum_notice_per_leave_type(client, monkeypatch):
+    """B5: min_notice_days enforces advance notice per leave type."""
+    s = _setup(client)
+    day = _on_a_weekday(monkeypatch)  # sets att.org_today() to a Monday
+    cl = _type(client, s["hr"], name="Casual Leave", code="CL", min_notice_days=1)
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", min_notice_days=0)
+
+    r_today_cl = _apply(client, s["emp"], cl["id"], day)
+    assert r_today_cl.status_code == 400
+    assert r_today_cl.json()["message"] == "Casual Leave must be applied at least 1 day before."
+
+    assert _apply(client, s["emp"], cl["id"], day + timedelta(days=1)).status_code == 201
+    assert _apply(client, s["emp"], sl["id"], day).status_code == 201

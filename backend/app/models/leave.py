@@ -55,6 +55,7 @@ class LeaveType(UUIDPk, Timestamps, Base):
         CheckConstraint("annual_days IS NULL OR annual_days >= 0", name="annual_days_positive"),
         CheckConstraint("carry_forward_cap IS NULL OR carry_forward_cap >= 0", name="cap_positive"),
         CheckConstraint("backdate_days BETWEEN 0 AND 365", name="backdate_range"),
+        CheckConstraint("min_notice_days BETWEEN 0 AND 365", name="min_notice_range"),
     )
 
     name: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -76,6 +77,7 @@ class LeaveType(UUIDPk, Timestamps, Base):
     count_non_working_days: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # weekly offs, holidays
     allow_negative: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     backdate_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_notice_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     document_after_days: Mapped[Decimal | None] = mapped_column(Days)  # a document is required above this many days
     employment_types: Mapped[list[str] | None] = mapped_column(ARRAY(String(20)))  # empty = everyone
 

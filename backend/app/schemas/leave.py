@@ -40,6 +40,7 @@ class LeaveTypeIn(BaseModel):
     count_non_working_days: bool = False
     allow_negative: bool = False
     backdate_days: int = Field(default=0, ge=0, le=365)
+    min_notice_days: int = Field(default=0, ge=0, le=365)
     document_after_days: Decimal | None = Field(default=None, ge=0, le=365)
     employment_types: list[EmploymentType] | None = None
 
@@ -105,6 +106,7 @@ class LeaveTypeOut(BaseModel):
     count_non_working_days: bool
     allow_negative: bool
     backdate_days: int
+    min_notice_days: int = 0
     document_after_days: Decimal | None
     employment_types: list[str] | None
     is_active: bool
