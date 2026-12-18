@@ -350,6 +350,26 @@ def _days(a: date, b: date):
         d += timedelta(days=1)
 
 
+def third_working_day(next_month_start: date, holidays: set[date]) -> date:
+    """3rd working day (Mon-Sat, not holidays) of the given month."""
+    count = 0
+    d = next_month_start
+    while True:
+        if d.weekday() < 6 and d not in holidays:
+            count += 1
+            if count == 3:
+                return d
+        d += timedelta(days=1)
+
+
+def absences_deductible(db: Session, emp: Employee, month_start: date, holidays: set[date] | None = None) -> bool:
+    """True when month_start's absences can be deducted (after 3rd working day of next month; Part C swaps from Jan 2027)."""
+    next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    if holidays is None:
+        holidays = set(att.load_context(db, [], next_month, next_month + timedelta(days=15)).holidays)
+    return att.org_today() > third_working_day(next_month, holidays)
+
+
 def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, extra: Decimal,
             removed_auto: Decimal = ZERO) -> dict:
     from app.services import leave as leave_service  # leave imports attendance; keep payroll importable on its own
@@ -368,6 +388,7 @@ def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, 
         employed = Decimal((last - first).days + 1) if first <= last else ZERO
     leave_unpaid = ZERO
     absent_unpaid = ZERO
+    correctable_absent = ZERO
     late_count = 0
     late_penalty = ZERO
     if first <= last:
@@ -381,12 +402,17 @@ def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, 
         past_end = min(last, att.org_today() - timedelta(days=1))
         if first <= past_end:
             ctx = att.load_context(db, [emp.id], first, min(last, att.org_today()))
+            deduct_absences = absences_deductible(db, emp, start)
             for d in _days(first, past_end):
                 day_out = att.build_day(emp, d, ctx)
                 if day_out.late:
                     late_count += 1
                 if settings.get("absent_as_unpaid"):
-                    absent_unpaid += Decimal(1) if day_out.status == "absent" else (Decimal("0.5") if day_out.status == "half_day" else ZERO)
+                    day_absent = Decimal(1) if day_out.status == "absent" else (Decimal("0.5") if day_out.status == "half_day" else ZERO)
+                    if deduct_absences:
+                        absent_unpaid += day_absent
+                    else:
+                        correctable_absent += day_absent
             late_penalty = Decimal(late_count // 3) * Decimal("0.5")
     auto_unpaid = absent_unpaid + late_penalty
     removed = min(auto_unpaid, max(ZERO, removed_auto))
@@ -395,6 +421,7 @@ def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, 
     return {"period": period, "employed": employed, "unpaid": unpaid, "paid": paid,
             "late_count": late_count, "late_penalty_days": late_penalty,
             "auto_unpaid_days": auto_unpaid, "auto_unpaid_removed_days": removed,
+            "correctable_absent_days": correctable_absent,
             "factor": (paid / period) if period else ZERO}
 
 
@@ -427,6 +454,8 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
     if changed:
         issues.append({"level": "warn", "message": f"Salary changed on {changed.strftime('%d %b')}; the whole month uses the new "
                                                    "salary. Add a manual amount if part of the month should differ."})
+    if inputs["correctable_absent_days"] > 0:
+        issues.append({"level": "warn", "message": f"Absent, still correctable ({inputs['correctable_absent_days']} d)"})
     if inputs["paid"] == 0 and inputs["employed"] > 0:
         issues.append({"level": "warn", "message": "No paid days this month."})
     line.salary_id = sal.id if sal else None

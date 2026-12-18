@@ -154,6 +154,7 @@ function Rules() {
     onMutate: (patch) => qc.setQueryData(['attendance', 'rules'], (old: attApi.AttendanceRules | undefined) => ({
       left_early_enabled: old?.left_early_enabled ?? false,
       allow_wfh_requests: old?.allow_wfh_requests ?? false,
+      request_approver: old?.request_approver ?? 'either',
       ...patch,
     })),
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['attendance'] }); toast('good', 'Saved.') },
@@ -184,6 +185,30 @@ function Rules() {
                 </span>
               </span>
             </label>
+            <div className="border-t border-line pt-4">
+              <div className="font-semibold">Who approves attendance requests</div>
+              <div className="mt-0.5 text-[13.5px] text-ink-3">
+                Applies to new requests; waiting requests keep their approvers. HR’s own requests still go to the chosen person.
+              </div>
+              <div className="mt-2.5 flex flex-col gap-2">
+                {([
+                  ['either', 'Manager or HR, whoever acts first'],
+                  ['manager_only', 'Manager only (HR for people without a manager)'],
+                  ['hr_only', 'HR only'],
+                ] as const).map(([val, label]) => (
+                  <label key={val} className="flex cursor-pointer items-center gap-2.5 text-[14px]">
+                    <input
+                      type="radio"
+                      name="request_approver"
+                      className="size-4 accent-[var(--brand)]"
+                      checked={(q.data?.request_approver ?? 'either') === val}
+                      onChange={() => m.mutate({ request_approver: val })}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
           </>
         )}
       </div>
