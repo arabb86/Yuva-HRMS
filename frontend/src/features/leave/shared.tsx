@@ -123,8 +123,12 @@ export function RequestList({ items, showPerson, emptyText, mine = false }: { it
                     {showPerson && <>{r.employee.full_name} <span className="tabular text-[13px] font-normal text-ink-3">{r.employee.employee_id}</span></>}
                     <span className="inline-flex items-center gap-1.5"><TypeDot color={r.leave_type.color} />{r.leave_type.name}</span>
                     <StatusPill tone={st.tone}>{st.label}</StatusPill>
+                    {r.exception_reason && <Tag>{r.exception_reason}</Tag>}
                   </p>
-                  <p className="tabular mt-0.5 text-[14px] font-medium text-ink-2">{when(r)} · {days(r.days)}</p>
+                  <p className="tabular mt-0.5 text-[14px] font-medium text-ink-2">
+                    {when(r)} · {days(r.days)}
+                    {Number(r.unpaid_days) > 0 && ` (${num(r.unpaid_days)} d Leave Without Pay)`}
+                  </p>
                   <p className="mt-1 text-[14px]">“{r.reason}”</p>
                   <p className="mt-1 text-[12.5px] text-ink-3">
                     Applied {timeAgo(r.created_at)}
@@ -316,7 +320,7 @@ export function ApplyDrawer({ open, onClose, balances }: { open: boolean; onClos
   return (
     <Drawer open={open} onClose={() => { reset(); onClose() }} title="Apply for leave" description="HR approves it."
       footer={<><Button variant="secondary" onClick={() => { reset(); onClose() }}>Cancel</Button>
-        <Button busy={m.isPending} disabled={!!p && !p.enough} onClick={() => { if (reason.trim().length < 3) setError('Add a short reason.'); else m.mutate() }}>Apply</Button></>}>
+        <Button busy={m.isPending} onClick={() => { if (reason.trim().length < 3) setError('Add a short reason.'); else m.mutate() }}>Apply</Button></>}>
       <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
         {error && <Banner kind="bad">{error}</Banner>}
         <div className="flex flex-col gap-1.5">
@@ -347,8 +351,8 @@ export function ApplyDrawer({ open, onClose, balances }: { open: boolean; onClos
             <>
               <p><span className="font-bold">{days(p.days)}</span> of leave{type && !type.count_non_working_days ? ', not counting weekly offs and holidays' : ''}.</p>
               {p.available !== null && (
-                <p className={cx('text-[13.5px]', p.enough ? 'text-ink-2' : 'font-semibold text-bad')}>
-                  {p.enough ? `${num(Number(p.available) - Number(p.days))} left after this.` : `Only ${num(p.available)} available.`}
+                <p className={cx('text-[13.5px]', p.enough ? 'text-ink-2' : 'font-semibold text-attention')}>
+                  {p.enough ? `${num(Number(p.available) - Number(p.days))} left after this.` : `Only ${num(p.available)} available — extra days go to HR as Leave Without Pay.`}
                 </p>
               )}
               {p.document_required && <p className="text-[13.5px] font-semibold text-attention">Needs a supporting document; add it after applying.</p>}

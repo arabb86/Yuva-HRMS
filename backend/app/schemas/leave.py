@@ -248,6 +248,8 @@ class LeaveRequestOut(BaseModel):
     end_date: date
     half_day: HalfDay | None
     days: Decimal
+    unpaid_days: Decimal = Decimal("0")
+    exception_reason: str | None = None
     reason: str
     status: LeaveStatus
     created_at: datetime

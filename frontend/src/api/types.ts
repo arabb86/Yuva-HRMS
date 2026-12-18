@@ -590,6 +590,8 @@ export type LeaveRequest = {
   end_date: string
   half_day: HalfDay | null
   days: string
+  unpaid_days?: string
+  exception_reason?: string | null
   reason: string
   status: LeaveStatus
   created_at: string

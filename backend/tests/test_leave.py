@@ -156,7 +156,6 @@ def test_apply_count_approve_and_attendance(client):
 
     assert _apply(client, s["emp"], cl["id"], sun + timedelta(days=7)).json()["code"] == "no_working_days"
     assert _apply(client, s["emp"], cl["id"], mon + timedelta(days=1)).json()["code"] == "overlaps"
-    assert _apply(client, s["emp"], cl["id"], mon + timedelta(days=7), mon + timedelta(days=13)).json()["code"] == "insufficient_balance"
     assert _apply(client, s["emp"], no_half["id"], mon + timedelta(days=8), half="first").json()["code"] == "no_half_days"
     assert _apply(client, s["emp"], cl["id"], TODAY - timedelta(days=1)).json()["code"] == "too_late"
 
@@ -643,3 +642,57 @@ def test_manager_approves_ordinary_leave_alone(client):
     assert res.json()["status"] == "approved"
     bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == cl["id"])
     assert bal["balance"] == "11.00"
+
+
+def test_leave_exception_beyond_balance_and_lwp_in_payroll(client):
+    """B4: Exceptions go to manager then HR; extra days become Leave Without Pay and count as unpaid in payroll."""
+    s = _setup(client, year_from_month=False)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="yearly", annual_days=1, backdate_days=5)
+    # 3 working days in last month (Mon-Wed) so payroll for last month can be tested cleanly.
+    last_end = TODAY.replace(day=1) - timedelta(days=1)
+    last_start = last_end.replace(day=1)
+    mon = _weekday(last_start, 0)
+    wed = mon + timedelta(days=2)
+
+    # Backdated beyond limit (backdate_days=5) is still refused.
+    too_old = TODAY - timedelta(days=10)
+    assert _apply(client, s["emp"], sl["id"], too_old).status_code == 400
+
+    # Ask for 3 days in future week with only 1 day available -> Needs HR approval: beyond balance.
+    fut_mon = _weekday(TODAY + timedelta(days=3), 0)
+    fut_wed = fut_mon + timedelta(days=2)
+    req = _apply(client, s["emp"], sl["id"], fut_mon, fut_wed).json()
+    assert req["exception_reason"] == "Needs HR approval: beyond balance"
+
+    # Manager approves -> waits for HR (manager_approved).
+    m_res = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=rm_hdr, json={}).json()
+    assert m_res["status"] == "manager_approved"
+
+    # HR approves -> 1 day Sick Leave deducted (balance 0), 2 days Leave Without Pay recorded.
+    h_res = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["hr"], json={}).json()
+    assert h_res["status"] == "approved" and Decimal(h_res["unpaid_days"]) == Decimal("2.00")
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl["id"])
+    assert bal["balance"] == "0.00"
+
+    # Verify payroll counts unpaid_days from an approved exception leave in last month.
+    with SessionLocal() as db:
+        from app.models import LeaveRequest, LeaveStatus
+        from app.services import payroll as pay_svc
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        db.add(LeaveRequest(
+            employee_id=emp.id, leave_type_id=sl["id"], leave_year=last_start.year,
+            start_date=mon, end_date=wed, days=Decimal("3.00"), unpaid_days=Decimal("2.00"),
+            reason="Test LWP", status=LeaveStatus.approved,
+        ))
+        db.commit()
+        inputs = pay_svc._inputs(db, emp, last_start, last_end, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
+        assert inputs["unpaid"] == Decimal("2.00")

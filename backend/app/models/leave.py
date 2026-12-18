@@ -143,6 +143,8 @@ class LeaveRequest(UUIDPk, Timestamps, Base):
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     half_day: Mapped[HalfDay | None] = mapped_column(Enum(HalfDay, name="leave_half_day"))
     days: Mapped[Decimal] = mapped_column(Days, nullable=False)  # counted per the type's rules when applied
+    unpaid_days: Mapped[Decimal] = mapped_column(Days, nullable=False, default=Decimal("0"))  # extra days recorded as Leave Without Pay
+    exception_reason: Mapped[str | None] = mapped_column(String(120))  # e.g. "Needs HR approval: beyond balance"
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[LeaveStatus] = mapped_column(Enum(LeaveStatus, name="leave_status"), nullable=False, default=LeaveStatus.pending)
 
