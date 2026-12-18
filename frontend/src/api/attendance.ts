@@ -47,7 +47,8 @@ export const patchShift = (id: string, body: Partial<ShiftBody> & { is_active?: 
 export const holidays = (year: number) => api<Holiday[]>('/attendance/holidays', { query: { year } })
 export const addHoliday = (body: { date: string; name: string }) => api<Holiday>('/attendance/holidays', { method: 'POST', body })
 export const removeHoliday = (id: string) => api<void>(`/attendance/holidays/${id}`, { method: 'DELETE' })
-export type AttendanceRules = { left_early_enabled: boolean; allow_wfh_requests: boolean }
+export type RequestApprover = 'either' | 'manager_only' | 'hr_only'
+export type AttendanceRules = { left_early_enabled: boolean; allow_wfh_requests: boolean; request_approver: RequestApprover }
 export const myRules = () => api<AttendanceRules>('/me/attendance/rules')
 export const rules = () => api<AttendanceRules>('/attendance/rules')
 export const putRules = (body: Partial<AttendanceRules>) => api<AttendanceRules>('/attendance/rules', { method: 'PUT', body })
