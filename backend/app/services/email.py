@@ -81,9 +81,16 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
         or template in PAYROLL_EMAILS
         or template in TRAINING_EMAILS
         or template in ATTENDANCE_EMAILS
+        or template in TIMESHEET_EMAILS
     ):
-        subject, paragraphs = (ONBOARDING_EMAILS.get(template) or LEAVE_EMAILS.get(template) or PAYROLL_EMAILS.get(template)
-                               or TRAINING_EMAILS.get(template) or ATTENDANCE_EMAILS[template])(ctx, s)
+        subject, paragraphs = (
+            ONBOARDING_EMAILS.get(template)
+            or LEAVE_EMAILS.get(template)
+            or PAYROLL_EMAILS.get(template)
+            or TRAINING_EMAILS.get(template)
+            or ATTENDANCE_EMAILS.get(template)
+            or TIMESHEET_EMAILS[template]
+        )(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
         html = f"<p>Hello {escape(ctx['full_name'])},</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs) + _button(
@@ -256,6 +263,14 @@ TRAINING_EMAILS = {
          f"Please finish it by {c['due']}." if c.get("due") else "There is no due date.",
          "Sign in and open My training to start."],
     ),
+}
+
+TIMESHEET_EMAILS = {
+    "monthly_timesheet_submitted": lambda c, s: (c["subject"], [c["body"]]),
+    "monthly_timesheet_waiting_hr": lambda c, s: (c["subject"], [c["body"]]),
+    "monthly_timesheet_returned": lambda c, s: (c["subject"], [c["body"]]),
+    "monthly_timesheet_approved": lambda c, s: (c["subject"], [c["body"]]),
+    "monthly_timesheet_deadline": lambda c, s: (c["subject"], [c["body"]]),
 }
 
 ATTENDANCE_EMAILS = {

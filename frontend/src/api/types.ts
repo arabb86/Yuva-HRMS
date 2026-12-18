@@ -676,6 +676,80 @@ export type TsReport = {
   by_person: { employee: EmployeeListItem; logged_minutes: number; approved_minutes: number; office_minutes: number; submitted_days: number; missing_days: number; flagged_days: number }[]
 }
 
+export type MonthlyTimesheetStatus = 'draft' | 'submitted' | 'manager_approved' | 'returned' | 'approved'
+
+export type MonthlyDayRow = {
+  date: string
+  day_type: string
+  status: string
+  late: boolean
+  remote: string | null
+  check_in: string | null
+  check_out: string | null
+  office_minutes: number | null
+  is_corrected: boolean
+  has_pending_request: boolean
+  leave_name: string | null
+  holiday_name: string | null
+  activity_minutes: number
+  entries: { id: string; project: Project | null; category: TaskCategory; minutes: number; description: string }[]
+  flag: { kind: string; message: string } | null
+  no_activities: boolean
+}
+
+export type MonthlyWarning = {
+  kind: 'missed_checkout' | 'pending_correction' | 'no_activities' | 'discrepancy'
+  date: string
+  message: string
+}
+
+export type MonthlyTimesheet = {
+  id: string | null
+  month: string
+  employee: EmployeeListItem
+  status: MonthlyTimesheetStatus
+  deadline: string
+  can_submit: boolean
+  can_edit: boolean
+  can_review: boolean
+  can_reopen: boolean
+  submitted_at: string | null
+  manager_name: string | null
+  manager_action_at: string | null
+  manager_note: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  reopened_by: string | null
+  reopened_at: string | null
+  reopen_reason: string | null
+  office_minutes_total: number
+  activity_minutes_total: number
+  days: MonthlyDayRow[]
+  warnings: MonthlyWarning[]
+  history: { action: string; by: string | null; note: string | null; at: string }[]
+}
+
+export type MonthlyQueueItem = {
+  id: string
+  month: string
+  employee: EmployeeListItem
+  status: MonthlyTimesheetStatus
+  deadline: string
+  submitted_at: string | null
+  office_minutes_total: number
+  activity_minutes_total: number
+  warning_count: number
+  can_review: boolean
+}
+
+export type LateTimesheetItem = {
+  month: string
+  deadline: string
+  employee: EmployeeListItem
+  status: MonthlyTimesheetStatus
+}
+
 /* ---------------- Payroll ---------------- */
 
 export type ComponentKind = 'earning' | 'employer' | 'deduction'

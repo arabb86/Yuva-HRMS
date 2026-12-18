@@ -20,9 +20,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, Timestamps, UUIDPk
@@ -99,3 +100,66 @@ class TimesheetEntry(UUIDPk, Base):
     timesheet: Mapped[Timesheet] = relationship(back_populates="entries")
     project: Mapped[Project | None] = relationship(lazy="joined")
     category: Mapped[TaskCategory] = relationship(lazy="joined")
+
+
+class MonthlyTimesheetStatus(str, enum.Enum):
+    draft = "draft"
+    submitted = "submitted"
+    manager_approved = "manager_approved"
+    returned = "returned"
+    approved = "approved"
+
+
+class MonthlyTimesheet(UUIDPk, Timestamps, Base):
+    """One person's monthly timesheet from Jan 2027 onwards."""
+
+    __tablename__ = "monthly_timesheets"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "month", name="uq_monthly_timesheets_employee_month"),
+        Index("ix_monthly_timesheets_status_month", "status", "month"),
+    )
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), nullable=False)
+    month: Mapped[date] = mapped_column(Date, nullable=False)  # always 1st of month
+    status: Mapped[MonthlyTimesheetStatus] = mapped_column(
+        Enum(MonthlyTimesheetStatus, name="monthly_timesheet_status"), nullable=False, default=MonthlyTimesheetStatus.draft
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    submitted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    due_date: Mapped[date | None] = mapped_column(Date)  # optional custom deadline (e.g. leaver final month)
+
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    manager_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    manager_note: Mapped[str | None] = mapped_column(String(500))
+
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(String(500))
+
+    reopened_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reopen_reason: Mapped[str | None] = mapped_column(String(500))
+
+    # Frozen day rows saved when HR gives final approval so later attendance corrections don't silently alter it.
+    day_rows_snapshot: Mapped[list | None] = mapped_column(JSONB)
+    deadline_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821
+    events: Mapped[list["MonthlyTimesheetEvent"]] = relationship(
+        back_populates="monthly_timesheet", cascade="all, delete-orphan",
+        order_by="MonthlyTimesheetEvent.created_at", lazy="selectin",
+    )
+
+
+class MonthlyTimesheetEvent(UUIDPk, Base):
+    __tablename__ = "monthly_timesheet_events"
+
+    monthly_timesheet_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("monthly_timesheets.id", ondelete="CASCADE"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    monthly_timesheet: Mapped[MonthlyTimesheet] = relationship(back_populates="events")

@@ -166,8 +166,13 @@ def hr(db: Session, viewer: User) -> HrDashboard:
 
 
 def unsent_timesheets(db: Session, emp: Employee) -> UnsentTimesheets:
-    """Past days at work in the fill-in window with nothing sent."""
+    """Past days at work in the fill-in window with nothing sent (or unsubmitted months from Jan 2027)."""
+    from app.services import monthly_timesheets as mts
+
     today = att.org_today()
+    if today >= mts.SWITCHOVER_DATE:
+        months = mts.unsubmitted_months_for(db, emp, today)
+        return UnsentTimesheets(count=len(months), oldest=min(months, default=None))
     start = today - timedelta(days=ts_service.EDIT_DAYS_BACK)
     ctx = att.load_context(db, [emp.id], start, today)
     from app.models import Timesheet

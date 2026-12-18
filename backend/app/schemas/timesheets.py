@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models import TimesheetStatus
+from app.models import MonthlyTimesheetStatus, TimesheetStatus
 from app.schemas.employees import EmployeeListItem, _clean
 
 
@@ -195,3 +195,77 @@ class ReportOut(BaseModel):
     by_project: list[ProjectHours]
     by_category: list[ProjectHours]
     by_person: list[PersonHours]
+
+
+# ---------------------------------------------------------------- monthly timesheets (from Jan 2027)
+
+class MonthlyDayRow(BaseModel):
+    date: date
+    day_type: str
+    status: str
+    late: bool = False
+    remote: str | None = None
+    check_in: str | None = None
+    check_out: str | None = None
+    office_minutes: int | None = None
+    is_corrected: bool = False
+    has_pending_request: bool = False
+    leave_name: str | None = None
+    holiday_name: str | None = None
+    activity_minutes: int = 0
+    entries: list[EntryOut] = []
+    flag: Flag | None = None
+    no_activities: bool = False
+
+
+class MonthlyWarning(BaseModel):
+    kind: Literal["missed_checkout", "pending_correction", "no_activities", "discrepancy"]
+    date: date
+    message: str
+
+
+class MonthlyTimesheetOut(BaseModel):
+    id: uuid.UUID | None = None
+    month: str
+    employee: EmployeeListItem
+    status: MonthlyTimesheetStatus
+    deadline: date
+    can_submit: bool
+    can_edit: bool
+    can_review: bool
+    can_reopen: bool
+    submitted_at: datetime | None = None
+    manager_name: str | None = None
+    manager_action_at: datetime | None = None
+    manager_note: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
+    reopened_by: str | None = None
+    reopened_at: datetime | None = None
+    reopen_reason: str | None = None
+    office_minutes_total: int
+    activity_minutes_total: int
+    days: list[MonthlyDayRow]
+    warnings: list[MonthlyWarning]
+    history: list[HistoryItem]
+
+
+class MonthlyQueueItem(BaseModel):
+    id: uuid.UUID
+    month: str
+    employee: EmployeeListItem
+    status: MonthlyTimesheetStatus
+    deadline: date
+    submitted_at: datetime | None = None
+    office_minutes_total: int
+    activity_minutes_total: int
+    warning_count: int
+    can_review: bool
+
+
+class LateTimesheetItem(BaseModel):
+    month: str
+    deadline: date
+    employee: EmployeeListItem
+    status: MonthlyTimesheetStatus

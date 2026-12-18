@@ -81,12 +81,24 @@ def get_summary(db: Session, manager_user: User) -> TeamSummaryOut:
         )
     ) or 0
 
-    pending_ts = db.scalar(
-        select(func.count(Timesheet.id)).where(
-            Timesheet.employee_id.in_(team_ids),
-            Timesheet.status == TimesheetStatus.submitted,
-        )
-    ) or 0
+    from app.models import MonthlyTimesheet, MonthlyTimesheetStatus
+    from app.services import attendance as att
+    from app.services import monthly_timesheets as mts
+
+    if att.org_today() >= mts.SWITCHOVER_DATE:
+        pending_ts = db.scalar(
+            select(func.count(MonthlyTimesheet.id)).where(
+                MonthlyTimesheet.employee_id.in_(team_ids),
+                MonthlyTimesheet.status == MonthlyTimesheetStatus.submitted,
+            )
+        ) or 0
+    else:
+        pending_ts = db.scalar(
+            select(func.count(Timesheet.id)).where(
+                Timesheet.employee_id.in_(team_ids),
+                Timesheet.status == TimesheetStatus.submitted,
+            )
+        ) or 0
 
     pending_att = db.scalar(
         select(func.count(AttendanceRequest.id)).where(
@@ -316,13 +328,20 @@ def get_team_approvals(db: Session, manager_user: User) -> TeamApprovalsOut:
         ).order_by(LeaveRequest.created_at.asc())
     ).unique().all()
 
-    # Submitted timesheets
-    ts_rows = db.scalars(
-        select(Timesheet).where(
-            Timesheet.employee_id.in_(team_ids),
-            Timesheet.status == TimesheetStatus.submitted,
-        ).order_by(Timesheet.work_date.asc())
-    ).unique().all()
+    from app.services import attendance as att
+    from app.services import monthly_timesheets as mts
+
+    if att.org_today() >= mts.SWITCHOVER_DATE:
+        ts_rows = []
+        monthly_ts = [x for x in mts.monthly_queue(db, manager_user, "submitted", None) if x.can_review]
+    else:
+        ts_rows = db.scalars(
+            select(Timesheet).where(
+                Timesheet.employee_id.in_(team_ids),
+                Timesheet.status == TimesheetStatus.submitted,
+            ).order_by(Timesheet.work_date.asc())
+        ).unique().all()
+        monthly_ts = []
 
     # Pending attendance requests
     atts = db.scalars(
@@ -335,5 +354,6 @@ def get_team_approvals(db: Session, manager_user: User) -> TeamApprovalsOut:
     return TeamApprovalsOut(
         leave=[leave_svc.request_out(db, r, manager_user, "manager") for r in leaves],
         timesheets=ts_svc.outs(db, manager_user, ts_rows),
+        monthly_timesheets=monthly_ts,
         attendance=[att_svc.request_out(db, r, manager_user) for r in atts],
     )
