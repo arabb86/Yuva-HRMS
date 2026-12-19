@@ -709,7 +709,10 @@ def test_minimum_notice_per_leave_type(client, monkeypatch):
     assert r_today_cl.status_code == 400
     assert r_today_cl.json()["message"] == "Casual Leave must be applied at least 1 day before."
 
-    assert _apply(client, s["emp"], cl["id"], day + timedelta(days=1)).status_code == 201
+    next_wd = day + timedelta(days=1)
+    if next_wd.weekday() == 6:
+        next_wd += timedelta(days=1)
+    assert _apply(client, s["emp"], cl["id"], next_wd).status_code == 201
     assert _apply(client, s["emp"], sl["id"], day).status_code == 201
 
 
