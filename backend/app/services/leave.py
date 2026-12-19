@@ -1124,12 +1124,26 @@ def report_csv(rows: list[ReportRow]) -> str:
     return out.getvalue()
 
 
+def _needs_hr_decision(db: Session, viewer: User, r: LeaveRequest) -> bool:
+    if approvals.goes_to_named(db, r.employee, MANAGE):
+        return approvals.is_hr_request_approver(db, viewer)
+    if r.status == LeaveStatus.manager_approved:
+        return True
+    return att._active_manager(db, r.employee) is None
+
+
 def summary(db: Session, viewer: User) -> LeaveSummary:
     today = att.org_today()
-    # The same two statuses the Waiting list shows, so the number and the list always agree.
-    pending = len(queue(db, viewer, "pending", None)) if MANAGE not in viewer.permission_codes else db.scalar(
-        select(func.count(LeaveRequest.id)).where(LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.manager_approved)),
-                                                  LeaveRequest.employee_id != viewer.employee_id)) or 0
+    if MANAGE not in viewer.permission_codes:
+        pending = len(queue(db, viewer, "pending", None))
+    else:
+        rows = db.scalars(
+            select(LeaveRequest).where(
+                LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.manager_approved)),
+                LeaveRequest.employee_id != viewer.employee_id,
+            )
+        ).unique().all()
+        pending = sum(1 for r in rows if _needs_hr_decision(db, viewer, r))
     away = db.scalar(select(func.count(func.distinct(LeaveRequest.employee_id))).where(
         LeaveRequest.status == LeaveStatus.approved, LeaveRequest.start_date <= today, LeaveRequest.end_date >= today)) or 0
     return LeaveSummary(pending=pending, on_leave_today=away)

@@ -813,3 +813,33 @@ def test_cross_month_lwp_and_partial_cancel(client, monkeypatch):
     assert Decimal(c_res["unpaid_days"]) == Decimal("0.00")
     bal_after = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl_small["id"])
     assert bal_after["balance"] == "0.00"
+
+
+def test_hr_leave_summary_excludes_manager_only_ordinary_leave(client):
+    """B3 should-fix: /leave/summary for HR excludes ordinary leave waiting on an active manager."""
+    s = _setup(client)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    cl = _type(client, s["hr"], annual_days=12)
+    day = _weekday(TODAY + timedelta(days=3), 1)
+
+    # 1. Ordinary leave from emp (has active manager): NOT counted in HR's summary.
+    _apply(client, s["emp"], cl["id"], day)
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 0
+
+    # 2. Ordinary leave from solo (no manager): counted in HR's summary (1).
+    _apply(client, s["solo"], cl["id"], day)
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 1
+
+    # 3. Exception leave from emp after manager approves (manager_approved): counted in HR's summary (2).
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", annual_days=1)
+    exc = _apply(client, s["emp"], sl["id"], day + timedelta(days=1), day + timedelta(days=3)).json()
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 1
+    client.post(f"/api/v1/leave/requests/{exc['id']}/approve", headers=rm_hdr, json={})
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 2
