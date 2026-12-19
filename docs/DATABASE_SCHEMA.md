@@ -1,9 +1,9 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0020** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.15), so it matches the code exactly. Branch `main`, migration **0040** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
-**44 tables, 23 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
+**49 tables, 25 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
 
 Key: **PK** primary key · **FK** foreign key (with what happens when the referenced row is deleted) · **UQ** unique · **NN** not null.
 
@@ -23,6 +23,7 @@ Regenerate after any migration: `cd backend && PYTHONPATH=. python scripts/schem
 - **Training:** [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
 - **Notifications:** [`notifications`](#notifications)
 - **Settings, email and audit:** [`app_settings`](#app_settings), [`audit_logs`](#audit_logs), [`email_logs`](#email_logs)
+- **Other:** [`document_requests`](#document_requests), [`letter_texts`](#letter_texts), [`monthly_timesheet_events`](#monthly_timesheet_events), [`monthly_timesheets`](#monthly_timesheets), [`offer_letter_drafts`](#offer_letter_drafts)
 
 ## Accounts and access
 
@@ -203,6 +204,7 @@ Opaque refresh tokens, stored only as SHA-256 hashes.
 | `address_differs_from_aadhaar` | boolean | yes | `false` |  |
 | `onboarding_docs_warned_at` | timestamp with time zone |  |  |  |
 | `onboarding_docs_purged_at` | timestamp with time zone |  |  |  |
+| `previous_employee_id` | uuid |  |  | FK → `employees(id)`, on delete set null |
 
 - Check `ck_employees_ck_employees_not_own_manager`: `CHECK (((reporting_manager_id IS NULL) OR (reporting_manager_id <> id)))`
 - Check `ck_employees_employee_code_upper`: `CHECK (((employee_code)::text = upper((employee_code)::text)))`
@@ -296,6 +298,23 @@ A kind of document collected at onboarding (e.g. PAN card). HR decides which are
 | `letter_released_at` | timestamp with time zone |  |  |  |
 | `letter_released_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `letter_emailed_at` | timestamp with time zone |  |  |  |
+| `buyout_status` | character varying(20) | yes | `'none'::character varying` |  |
+| `buyout_decided_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `buyout_decided_at` | timestamp with time zone |  |  |  |
+| `withdraw_request_status` | character varying(20) | yes | `'none'::character varying` |  |
+| `withdraw_request_reason` | character varying(500) |  |  |  |
+| `withdraw_requested_at` | timestamp with time zone |  |  |  |
+| `withdraw_decided_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `withdraw_decided_at` | timestamp with time zone |  |  |  |
+| `withdraw_decline_reason` | character varying(500) |  |  |  |
+| `relieving_letter_doc_id` | uuid |  |  | FK → `employee_documents(id)`, on delete set null |
+| `relieving_letter_released_at` | timestamp with time zone |  |  |  |
+| `relieving_letter_released_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `relieving_letter_emailed_at` | timestamp with time zone |  |  |  |
+| `experience_letter_doc_id` | uuid |  |  | FK → `employee_documents(id)`, on delete set null |
+| `experience_letter_released_at` | timestamp with time zone |  |  |  |
+| `experience_letter_released_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `experience_letter_emailed_at` | timestamp with time zone |  |  |  |
 
 - Index `ix_exit_cases_employee_id`: `btree (employee_id)`
 - Index `uq_exit_cases_one_open`: `btree (employee_id) WHERE (status = ANY (ARRAY['requested'::exit_status, 'scheduled'::exit_status]))`
@@ -312,6 +331,12 @@ A kind of document collected at onboarding (e.g. PAN card). HR decides which are
 | `done_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `note` | character varying(500) |  |  |  |
 | `id` | uuid | yes |  | **PK** |
+| `owner_role` | character varying(20) | yes | `'hr'::character varying` |  |
+| `file_required_label` | character varying(100) |  |  |  |
+| `file_storage_key` | character varying(300) |  |  |  |
+| `file_name` | character varying(255) |  |  |  |
+| `file_content_type` | character varying(100) |  |  |  |
+| `system_key` | character varying(30) |  |  |  |
 
 - Index `ix_exit_checklist_items_exit_case_id`: `btree (exit_case_id)`
 
@@ -328,6 +353,9 @@ The standard list of tasks copied onto every new exit. HR edits it.
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `owner_role` | character varying(20) | yes | `'hr'::character varying` |  |
+| `file_required_label` | character varying(100) |  |  |  |
+| `system_key` | character varying(30) |  |  |  |
 
 ## Attendance
 
@@ -384,6 +412,11 @@ One person's check-in and check-out for one date, with the shift as it was that 
 | `manager_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `manager_action_at` | timestamp with time zone |  |  |  |
 | `manager_note` | character varying(500) |  |  |  |
+| `document_key` | character varying(255) |  |  |  |
+| `document_name` | character varying(255) |  |  |  |
+| `document_type` | character varying(80) |  |  |  |
+| `document_size` | integer |  |  |  |
+| `approver_mode` | character varying(20) | yes | `'either'::character varying` |  |
 
 - Check `ck_attendance_requests_dates_in_order`: `CHECK ((end_date >= start_date))`
 - Index `ix_attendance_requests_employee_id`: `btree (employee_id)`
@@ -502,6 +535,8 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `manager_action_at` | timestamp with time zone |  |  |  |
 | `manager_note` | character varying(500) |  |  |  |
 | `worked_dates` | date[] | yes | `'{}'::date[]` |  |
+| `exception_reason` | character varying(120) |  |  |  |
+| `unpaid_days` | numeric(6,2) | yes | `'0'::numeric` |  |
 
 - Check `ck_leave_requests_dates_in_order`: `CHECK ((end_date >= start_date))`
 - Check `ck_leave_requests_half_day_single_date`: `CHECK (((half_day IS NULL) OR (start_date = end_date)))`
@@ -534,10 +569,14 @@ Working hours for one weekday of a shift. A weekday with no row is a weekly off.
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `next_credit_method` | leave_credit_method |  |  | enum [`leave_credit_method`](#enum-leave_credit_method) |
+| `next_credit_from_year` | integer |  |  |  |
+| `min_notice_days` | integer | yes | `0` |  |
 
 - Check `ck_leave_types_annual_days_positive`: `CHECK (((annual_days IS NULL) OR (annual_days >= (0)::numeric)))`
 - Check `ck_leave_types_backdate_range`: `CHECK (((backdate_days >= 0) AND (backdate_days <= 365)))`
 - Check `ck_leave_types_cap_positive`: `CHECK (((carry_forward_cap IS NULL) OR (carry_forward_cap >= (0)::numeric)))`
+- Check `ck_leave_types_ck_leave_types_min_notice_range`: `CHECK (((min_notice_days >= 0) AND (min_notice_days <= 365)))`
 
 ## Timesheets
 
@@ -654,6 +693,12 @@ One employee's pay for one run, with the whole breakdown.
 | `exceptions` | jsonb | yes |  |  |
 | `employee_snapshot` | jsonb | yes |  |  |
 | `id` | uuid | yes |  | **PK** |
+| `late_count` | integer | yes | `0` |  |
+| `late_penalty_days` | numeric(5,2) | yes | `'0'::numeric` |  |
+| `auto_unpaid_days` | numeric(5,2) | yes | `'0'::numeric` |  |
+| `auto_unpaid_removed_days` | numeric(5,2) | yes | `'0'::numeric` |  |
+| `auto_unpaid_remove_reason` | character varying(300) |  |  |  |
+| `auto_unpaid_removed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 
 - Unique `uq_payroll_lines_employee`: `UNIQUE (run_id, employee_id)`
 - Index `ix_payroll_lines_employee_id`: `btree (employee_id)`
@@ -870,6 +915,100 @@ Every email the system tries to send. The body is never stored.
 
 - Index `ix_email_logs_related_user_id`: `btree (related_user_id)`
 
+## Other
+
+### document_requests
+
+HR asks a current employee for a document: after deleting one, or for one never uploaded (15 Dec 2026).
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
+| `document_type_id` | uuid |  |  | FK → `document_types(id)`, on delete restrict |
+| `category` | document_category | yes |  | enum [`document_category`](#enum-document_category) |
+| `title` | character varying(150) | yes |  |  |
+| `reason` | character varying(500) | yes |  |  |
+| `status` | document_request_status | yes |  | enum [`document_request_status`](#enum-document_request_status) |
+| `document_id` | uuid |  |  | FK → `employee_documents(id)`, on delete set null |
+| `requested_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `uploaded_at` | timestamp with time zone |  |  |  |
+| `closed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `closed_at` | timestamp with time zone |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+- Index `ix_document_requests_employee_id`: `btree (employee_id)`
+- Index `uq_document_requests_one_open`: `btree (employee_id, lower((title)::text)) WHERE (status = ANY (ARRAY['open'::document_request_status, 'uploaded'::document_request_status]))`
+
+### letter_texts
+
+A saved starting text for letters HR writes (3 Dec 2026). HR picks one to start from and can change anything.
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `name` | character varying(120) | yes |  | UQ |
+| `content` | jsonb | yes |  |  |
+| `created_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+### monthly_timesheet_events
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `monthly_timesheet_id` | uuid | yes |  | FK → `monthly_timesheets(id)`, on delete cascade |
+| `action` | character varying(40) | yes |  |  |
+| `actor_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `note` | character varying(500) |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+- Index `ix_monthly_timesheet_events_monthly_timesheet_id`: `btree (monthly_timesheet_id)`
+
+### monthly_timesheets
+
+One person's monthly timesheet from Jan 2027 onwards.
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete restrict |
+| `month` | date | yes |  |  |
+| `status` | monthly_timesheet_status | yes | `'draft'::monthly_timesheet_status` | enum [`monthly_timesheet_status`](#enum-monthly_timesheet_status) |
+| `submitted_at` | timestamp with time zone |  |  |  |
+| `submitted_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `due_date` | date |  |  |  |
+| `manager_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `manager_action_at` | timestamp with time zone |  |  |  |
+| `manager_note` | character varying(500) |  |  |  |
+| `reviewed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `reviewed_at` | timestamp with time zone |  |  |  |
+| `review_note` | character varying(500) |  |  |  |
+| `reopened_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `reopened_at` | timestamp with time zone |  |  |  |
+| `reopen_reason` | character varying(500) |  |  |  |
+| `day_rows_snapshot` | jsonb |  |  |  |
+| `deadline_reminded_at` | timestamp with time zone |  |  |  |
+
+- Unique `uq_monthly_timesheets_employee_month`: `UNIQUE (employee_id, month)`
+- Index `ix_monthly_timesheets_status_month`: `btree (status, month)`
+
+### offer_letter_drafts
+
+The offer letter HR is writing for one new hire; saved as HR works so they can leave and come back.
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade · UQ |
+| `content` | jsonb | yes |  |  |
+| `based_on_id` | uuid |  |  | FK → `letter_texts(id)`, on delete set null |
+| `updated_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
 ## Enum types
 
 ### enum attendance_mode
@@ -894,7 +1033,13 @@ Used by: `attendance_requests.status`
 
 Values, in order: `id_proof`, `address_proof`, `education`, `experience`, `photo`, `other`, `offer_letter`, `exit_letter`
 
-Used by: `document_types.category`, `employee_documents.category`
+Used by: `document_requests.category`, `document_types.category`, `employee_documents.category`
+
+### enum document_request_status
+
+Values, in order: `open`, `uploaded`, `done`, `cancelled`
+
+Used by: `document_requests.status`
 
 ### enum employment_status
 
@@ -916,7 +1061,7 @@ Used by: `exit_cases.status`
 
 ### enum exit_type
 
-Values, in order: `resignation`, `termination`, `contract_end`, `other`
+Values, in order: `resignation`, `termination`, `contract_end`, `other`, `absconding`
 
 Used by: `exit_cases.exit_type`
 
@@ -934,9 +1079,9 @@ Used by: `leave_types.carry_forward`
 
 ### enum leave_credit_method
 
-Values, in order: `yearly`, `monthly`, `none`
+Values, in order: `yearly`, `monthly`, `none`, `quarterly`
 
-Used by: `leave_types.credit_method`
+Used by: `leave_types.credit_method`, `leave_types.next_credit_method`
 
 ### enum leave_half_day
 
@@ -955,6 +1100,12 @@ Used by: `leave_ledger.kind`
 Values, in order: `pending`, `approved`, `rejected`, `cancelled`, `manager_approved`
 
 Used by: `leave_requests.status`
+
+### enum monthly_timesheet_status
+
+Values, in order: `draft`, `submitted`, `manager_approved`, `returned`, `approved`
+
+Used by: `monthly_timesheets.status`
 
 ### enum onboarding_status
 
