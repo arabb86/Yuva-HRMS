@@ -516,18 +516,46 @@ def adjust(db: Session, actor: User, emp: Employee, data: AdjustIn, meta: Reques
 
 # ---------------------------------------------------------------- counting days
 
-def count_days(db: Session, emp: Employee, lt: LeaveType, start: date, end: date, half: HalfDay | None,
-               skip: set | list | None = None) -> Decimal:
-    """Days a leave counts for. `skip` are dates the person came to work after all (see return_on_check_in)."""
+def counted_dates(db: Session, emp: Employee, lt: LeaveType, start: date, end: date,
+                  skip: set | list | None = None) -> list[date]:
+    """Chronological list of dates counted for this leave."""
     shift = att.shift_for(emp, att.default_shift(db))
     holidays = set(db.scalars(select(Holiday.date).where(Holiday.date.between(start, end))).all())
     skip = set(skip or ())
-    n = 0
+    out: list[date] = []
     d = start
     while d <= end:
         if d not in skip and (lt.count_non_working_days or (d not in holidays and att.rules_on(shift, d) is not None)):
-            n += 1
+            out.append(d)
         d += timedelta(days=1)
+    return out
+
+
+def unpaid_days_in_period(db: Session, emp: Employee, lr: LeaveRequest, first: date, last: date) -> Decimal:
+    """Count unpaid days of `lr` that fall within [first, last]; unpaid days are the LAST days of the leave."""
+    unpaid = _d(getattr(lr, "unpaid_days", ZERO))
+    if unpaid <= 0:
+        return ZERO
+    dates = counted_dates(db, emp, lr.leave_type, lr.start_date, lr.end_date, skip=lr.worked_dates)
+    if not dates:
+        return ZERO
+    weight = Decimal("0.5") if lr.half_day else Decimal("1")
+    total = ZERO
+    rem = unpaid
+    for d in reversed(dates):
+        if rem <= 0:
+            break
+        take = min(rem, weight)
+        rem -= take
+        if first <= d <= last:
+            total += take
+    return total
+
+
+def count_days(db: Session, emp: Employee, lt: LeaveType, start: date, end: date, half: HalfDay | None,
+               skip: set | list | None = None) -> Decimal:
+    """Days a leave counts for. `skip` are dates the person came to work after all (see return_on_check_in)."""
+    n = len(counted_dates(db, emp, lt, start, end, skip=skip))
     days = Decimal(n)
     return days / 2 if half and n else days
 
@@ -933,13 +961,18 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
             raise bad_request("invalid_date", "That’s after the leave ends.", {"from_date": "After the leave ends."})
         if cut is not None and cut > r.start_date:
             new_days = count_days(db, r.employee, lt, r.start_date, cut - timedelta(days=1), None, skip=r.worked_dates)
-            refund = _d(r.days) - new_days
+            cancelled_days = _d(r.days) - new_days
+            unpaid_cur = _d(getattr(r, "unpaid_days", ZERO))
+            unpaid_removed = min(unpaid_cur, max(cancelled_days, ZERO))
+            r.unpaid_days = unpaid_cur - unpaid_removed
+            refund = max(cancelled_days - unpaid_removed, ZERO)
             r.original_end_date = r.original_end_date or r.end_date
             r.end_date = cut - timedelta(days=1)
             r.days = new_days
             partial = True
         else:
             refund = _d(r.days)
+            r.unpaid_days = ZERO
         if refund:
             deducted = -_d(db.scalar(select(func.coalesce(func.sum(LeaveLedger.days), 0)).where(
                 LeaveLedger.leave_request_id == r.id, LeaveLedger.kind.in_((LedgerKind.leave, LedgerKind.refund)))))

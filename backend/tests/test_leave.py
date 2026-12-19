@@ -744,3 +744,69 @@ def test_manager_can_cancel_approved_leave(client):
     bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == cl["id"])
     assert bal["balance"] == "12.00"
     assert [m["To"] for m in email_service.OUTBOX] == ["esha@example.com"]
+
+
+def test_cross_month_lwp_and_partial_cancel(client, monkeypatch):
+    """B4 fix: LWP counts only in months containing the last unpaid days; partial cancel removes unpaid first."""
+    s = _setup(client, year_from_month=False)
+    next_y = TODAY.year + 1
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="yearly", annual_days=5)
+
+    # Mon 25 Jan to Fri 5 Feb (Sat 30 Jan is working day -> 11 working days; mark Sat 30 Jan as holiday so 10 working days: 5 in Jan, 5 in Feb).
+    jan_25 = date(next_y, 1, 25)
+    while jan_25.weekday() != 0:
+        jan_25 += timedelta(days=1)
+    sat_in_between = jan_25 + timedelta(days=5)
+    feb_end = jan_25 + timedelta(days=11)
+    client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": sat_in_between.isoformat(), "name": "Holiday"})
+
+    with SessionLocal() as db:
+        from app.models import LeaveRequest, LeaveStatus
+        from app.services import payroll as pay_svc
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1))
+        db.commit()
+
+        # 10 working days (5 in Jan, 5 in Feb), 5 paid + 5 unpaid (the last 5 days, all in Feb).
+        lr = LeaveRequest(
+            employee_id=emp.id, leave_type_id=sl["id"], leave_year=next_y,
+            start_date=jan_25, end_date=feb_end, days=Decimal("10.00"), unpaid_days=Decimal("5.00"),
+            reason="Cross-month", status=LeaveStatus.approved,
+        )
+        db.add(lr)
+        db.commit()
+
+        jan_start = jan_25.replace(day=1)
+        jan_last = (jan_start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        feb_start = jan_last + timedelta(days=1)
+        feb_last = (feb_start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+        jan_in = pay_svc._inputs(db, emp, jan_start, jan_last, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
+        feb_in = pay_svc._inputs(db, emp, feb_start, feb_last, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
+        assert jan_in["unpaid"] == Decimal("0.00")
+        assert feb_in["unpaid"] == Decimal("5.00")
+
+    # Partial cancel test: 3 days total (1 paid + 2 unpaid) -> cancel last 2 days -> 2 unpaid removed, 0 paid refunded.
+    day = _on_a_weekday(monkeypatch)
+    # Find 3 consecutive working days starting on a Monday.
+    mon = day
+    while mon.weekday() != 0:
+        mon += timedelta(days=1)
+    sl_small = _type(client, s["hr"], name="Small Leave", code="SM", credit_method="yearly", annual_days=1)
+    monkeypatch.setattr(att, "org_today", lambda: mon)
+    req = _apply(client, s["emp"], sl_small["id"], mon, mon + timedelta(days=2)).json()
+    client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["hr"], json={})
+    bal_before = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl_small["id"])
+    assert bal_before["balance"] == "0.00"
+
+    # Cancel remaining 2 days (from mon + 1): removes 2 unpaid days first, balance stays 0.00.
+    c_res = client.post(
+        f"/api/v1/leave/requests/{req['id']}/cancel",
+        headers=s["hr"],
+        json={"from_date": (mon + timedelta(days=1)).isoformat(), "note": "Returned early"},
+    ).json()
+    assert Decimal(c_res["days"]) == Decimal("1.00")
+    assert Decimal(c_res["unpaid_days"]) == Decimal("0.00")
+    bal_after = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl_small["id"])
+    assert bal_after["balance"] == "0.00"
