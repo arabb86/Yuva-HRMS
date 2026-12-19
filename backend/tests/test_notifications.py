@@ -21,6 +21,7 @@ from app.models.leave import CreditMethod
 from app.models.payroll import ComponentKind, ComponentMethod
 from app.models.training import ProgramStatus, StepKind
 from app.services import notifications as notif_service
+from app.services.attendance import org_today
 from tests.conftest import auth, login, make_user
 
 
@@ -180,7 +181,7 @@ def test_domain_events_create_safe_notifications(client, db):
         lt_id, cat_id, prog_id, emp_id = str(lt.id), str(cat.id), str(prog.id), str(emp.id)
 
     # 1. Leave apply -> HR notified (without private leave reason!)
-    today = date.today()
+    today = org_today()
     leave_res = client.post(
         "/api/v1/me/leave/requests",
         headers=auth(emp_tok),
