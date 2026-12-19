@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -13,6 +13,9 @@ from app.schemas.timesheets import (
     CategoryIn,
     CategoryOut,
     CategoryPatch,
+    LateTimesheetItem,
+    MonthlyQueueItem,
+    MonthlyTimesheetOut,
     MonthOut,
     NoteIn,
     OptionsOut,
@@ -24,9 +27,11 @@ from app.schemas.timesheets import (
     SettingsIn,
     TimesheetOut,
 )
+from app.services import monthly_timesheets as mts
 from app.services import settings as settings_service
 from app.services import timesheets as svc
 from app.services.audit import RequestMeta
+from app.services.email import deliver
 
 router = APIRouter(tags=["timesheets"])
 MONTH = Query(default=None, pattern=r"^\d{4}-\d{2}$")
@@ -46,6 +51,20 @@ def options(_: User = Depends(me_dep), db: Session = Depends(get_db)):
 @router.get("/me/timesheets", response_model=MonthOut)
 def my_month(month: str | None = MONTH, user: User = Depends(me_dep), db: Session = Depends(get_db)):
     return svc.month_view(db, user.employee, month)
+
+
+@router.get("/me/timesheets/monthly", response_model=MonthlyTimesheetOut)
+def my_monthly(month: str | None = MONTH, user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    return mts.get_monthly(db, user, user.employee, "self", month)
+
+
+@router.post("/me/timesheets/monthly/{month}/submit", response_model=MonthlyTimesheetOut)
+def submit_monthly(month: str, request: Request, background: BackgroundTasks,
+                   user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    out, emails = mts.submit_month(db, user, month, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
 
 
 @router.get("/me/timesheets/{day}", response_model=TimesheetOut)
@@ -99,6 +118,60 @@ def report(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session 
 def entries_csv(month: str | None = MONTH, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
     label, text = svc.entries_csv(db, user, month)
     return Response(content=text, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="timesheets-{label}.csv"'})
+
+
+@router.get("/timesheets/monthly", response_model=list[MonthlyQueueItem])
+def monthly_queue(
+    status_filter: str | None = Query(default="submitted", alias="status",
+                                      pattern="^(submitted|manager_approved|returned|approved|all)$"),
+    month: str | None = MONTH, user: User = Depends(review_dep), db: Session = Depends(get_db),
+):
+    return mts.monthly_queue(db, user, status_filter, month)
+
+
+@router.get("/timesheets/monthly/late", response_model=list[LateTimesheetItem])
+def late_monthly(user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return mts.late_timesheets(db, user)
+
+
+@router.get("/timesheets/monthly/employees/{employee_id}", response_model=MonthlyTimesheetOut)
+def employee_monthly(employee_id: uuid.UUID, month: str | None = MONTH,
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    emp, rel = svc.visible_employee(db, user, employee_id)
+    return mts.get_monthly(db, user, emp, rel, month)
+
+
+@router.post("/timesheets/monthly/employees/{employee_id}/{month}/submit", response_model=MonthlyTimesheetOut)
+def hr_submit_monthly(employee_id: uuid.UUID, month: str, body: NoteIn, request: Request,
+                      background: BackgroundTasks, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    out, emails = mts.hr_submit_leaver_month(db, user, employee_id, month, body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/timesheets/monthly/{mt_id}/approve", response_model=MonthlyTimesheetOut)
+def approve_monthly(mt_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                    user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    out, emails = mts.decide_month(db, user, mt_id, True, body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/timesheets/monthly/{mt_id}/return", response_model=MonthlyTimesheetOut)
+def return_monthly(mt_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    out, emails = mts.decide_month(db, user, mt_id, False, body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/timesheets/monthly/{mt_id}/reopen", response_model=MonthlyTimesheetOut)
+def reopen_monthly(mt_id: uuid.UUID, body: NoteIn, request: Request,
+                   user: User = Depends(review_dep), db: Session = Depends(get_db)):
+    return mts.reopen_month(db, user, mt_id, body.note, RequestMeta.from_request(request))
 
 
 @router.get("/timesheets/employees/{employee_id}", response_model=MonthOut)

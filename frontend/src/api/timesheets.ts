@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { Project, TaskCategory, Timesheet, TsMonth, TsReport } from './types'
+import type { LateTimesheetItem, MonthlyQueueItem, MonthlyTimesheet, Project, TaskCategory, Timesheet, TsMonth, TsReport } from './types'
 
 export type EntryBody = { project_id: string | null; category_id: string; minutes: number; description: string }
 
@@ -23,6 +23,19 @@ export const employeeMonth = (id: string, month: string) => api<TsMonth>(`/times
 export const employeeDay = (id: string, day: string) => api<Timesheet>(`/timesheets/employees/${id}/${day}`)
 export const report = (month: string) => api<TsReport>('/timesheets/report', { query: { month } })
 export const csvPath = (month: string) => `/timesheets/entries.csv?month=${month}`
+
+/* Monthly (from Jan 2027) */
+export const myMonthly = (month: string) => api<MonthlyTimesheet>('/me/timesheets/monthly', { query: { month } })
+export const submitMonthly = (month: string) => api<MonthlyTimesheet>(`/me/timesheets/monthly/${month}/submit`, { method: 'POST' })
+export const monthlyQueue = (status: 'submitted' | 'manager_approved' | 'returned' | 'approved' | 'all', month?: string) =>
+  api<MonthlyQueueItem[]>('/timesheets/monthly', { query: { status, month } })
+export const lateMonthly = () => api<LateTimesheetItem[]>('/timesheets/monthly/late')
+export const employeeMonthly = (id: string, month: string) => api<MonthlyTimesheet>(`/timesheets/monthly/employees/${id}`, { query: { month } })
+export const approveMonthly = (id: string, note: string | null) => api<MonthlyTimesheet>(`/timesheets/monthly/${id}/approve`, { method: 'POST', body: { note } })
+export const returnMonthly = (id: string, note: string) => api<MonthlyTimesheet>(`/timesheets/monthly/${id}/return`, { method: 'POST', body: { note } })
+export const reopenMonthly = (id: string, note: string) => api<MonthlyTimesheet>(`/timesheets/monthly/${id}/reopen`, { method: 'POST', body: { note } })
+export const hrSubmitMonthly = (employeeId: string, month: string, note: string) =>
+  api<MonthlyTimesheet>(`/timesheets/monthly/employees/${employeeId}/${month}/submit`, { method: 'POST', body: { note } })
 
 /* Setup */
 export const projects = () => api<Project[]>('/timesheets/setup/projects')

@@ -363,7 +363,11 @@ def third_working_day(next_month_start: date, holidays: set[date]) -> date:
 
 
 def absences_deductible(db: Session, emp: Employee, month_start: date, holidays: set[date] | None = None) -> bool:
-    """True when month_start's absences can be deducted (after 3rd working day of next month; Part C swaps from Jan 2027)."""
+    """True when month_start's absences can be deducted (after monthly timesheet approval from Jan 2027)."""
+    from app.services import monthly_timesheets as mts
+
+    if month_start >= mts.SWITCHOVER_DATE:
+        return mts.is_month_approved(db, emp.id, month_start)
     next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
     if holidays is None:
         holidays = set(att.load_context(db, [], next_month, next_month + timedelta(days=15)).holidays)
@@ -457,6 +461,9 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
                                                    "salary. Add a manual amount if part of the month should differ."})
     if inputs["correctable_absent_days"] > 0:
         issues.append({"level": "warn", "message": f"Absent, still correctable ({inputs['correctable_absent_days']} d)"})
+    from app.services import monthly_timesheets as mts
+    if start >= mts.SWITCHOVER_DATE and not mts.is_month_approved(db, emp.id, start):
+        issues.append({"level": "warn", "message": "Monthly timesheet not approved."})
     if inputs["paid"] == 0 and inputs["employed"] > 0:
         issues.append({"level": "warn", "message": "No paid days this month."})
     line.salary_id = sal.id if sal else None

@@ -287,6 +287,11 @@ def outs(db: Session, viewer: User, rows: list[Timesheet]) -> list[TimesheetOut]
 # ---------------------------------------------------------------- the employee
 
 def save(db: Session, user: User, d: date, data: SaveIn, meta: RequestMeta) -> None:
+    from app.services import monthly_timesheets as mts
+
+    if d >= mts.SWITCHOVER_DATE:
+        mts.save_activities(db, user, d, data, meta)
+        return
     emp = user.employee
     if not _in_window(emp, d):
         raise bad_request("outside_window", f"You can fill in today and up to {EDIT_DAYS_BACK} days back, from your joining date.",
@@ -319,6 +324,10 @@ def save(db: Session, user: User, d: date, data: SaveIn, meta: RequestMeta) -> N
 
 
 def submit(db: Session, user: User, d: date, meta: RequestMeta) -> None:
+    from app.services import monthly_timesheets as mts
+
+    if d >= mts.SWITCHOVER_DATE:
+        raise bad_request("monthly_only", "From January 2027, timesheets are submitted monthly.")
     emp = user.employee
     ts = _get(db, emp.id, d)
     if ts is None or not ts.entries:
@@ -338,6 +347,10 @@ def submit(db: Session, user: User, d: date, meta: RequestMeta) -> None:
 
 
 def recall(db: Session, user: User, d: date, meta: RequestMeta) -> None:
+    from app.services import monthly_timesheets as mts
+
+    if d >= mts.SWITCHOVER_DATE:
+        raise bad_request("monthly_only", "From January 2027, timesheets are submitted monthly.")
     ts = _get(db, user.employee_id, d)
     if ts is None or ts.status != TimesheetStatus.submitted:
         raise conflict("not_submitted", "Only a day waiting for approval can be recalled.")
@@ -350,6 +363,10 @@ def recall(db: Session, user: User, d: date, meta: RequestMeta) -> None:
 # ---------------------------------------------------------------- reviewing
 
 def _decide(db: Session, viewer: User, ts: Timesheet, approve: bool, note: str | None, meta: RequestMeta) -> None:
+    from app.services import monthly_timesheets as mts
+
+    if ts.work_date >= mts.SWITCHOVER_DATE:
+        raise bad_request("monthly_only", "From January 2027, timesheets are approved monthly.")
     if not can_review(db, viewer, ts):
         if ts.status not in (TimesheetStatus.submitted, TimesheetStatus.manager_approved):
             raise conflict("already_decided", "This day has already been dealt with, or was recalled.")
@@ -481,6 +498,10 @@ def queue(db: Session, viewer: User, status: str | None, employee_id: uuid.UUID 
 
 
 def pending_count(db: Session, viewer: User) -> int:
+    from app.services import monthly_timesheets as mts
+
+    if att.org_today() >= mts.SWITCHOVER_DATE:
+        return mts.monthly_pending_count(db, viewer)
     if MANAGE not in viewer.permission_codes:
         rows = db.scalars(select(Timesheet).where(
             Timesheet.status.in_((TimesheetStatus.submitted, TimesheetStatus.manager_approved)),
@@ -540,6 +561,9 @@ def _people(db: Session, start: date) -> list[Employee]:
 
 
 def report(db: Session, viewer: User, month: str | None) -> ReportOut:
+    from app.models import MonthlyTimesheet, MonthlyTimesheetStatus
+    from app.services import monthly_timesheets as mts
+
     start, end = att.parse_month(month)
     people = _people(db, start)
     ids = [p.id for p in people]
@@ -549,43 +573,84 @@ def report(db: Session, viewer: User, month: str | None) -> ReportOut:
     limit, today = threshold(db), att.org_today()
     by_project: dict = defaultdict(lambda: [0, set(), None])
     by_category: dict = defaultdict(lambda: [0, set(), None])
-    for ts in sheets.values():
-        if ts.status not in SENT:
-            continue
-        for e in ts.entries:
-            key = e.project.name if e.project else "No project"
-            by_project[key][0] += e.minutes
-            by_project[key][1].add(ts.employee_id)
-            by_project[key][2] = e.project.client if e.project else None
-            by_category[e.category.name][0] += e.minutes
-            by_category[e.category.name][1].add(ts.employee_id)
-    persons = []
-    for p in people:
-        rows = _rows(p, start, end, ctx, sheets, limit, today)
-        persons.append(PersonHours(
-            employee=emp_service.to_list_item(p),
-            logged_minutes=sum(r.total_minutes for r in rows if r.status in SENT),
-            approved_minutes=sum(r.total_minutes for r in rows if r.status == TimesheetStatus.approved),
-            office_minutes=sum(r.attendance.minutes or 0 for r in rows),
-            submitted_days=sum(1 for r in rows if r.status in SENT), missing_days=sum(1 for r in rows if r.missing),
-            flagged_days=sum(1 for r in rows if r.flag)))
+
+    if start >= mts.SWITCHOVER_DATE:
+        approved_emp_ids = set(db.scalars(select(MonthlyTimesheet.employee_id).where(
+            MonthlyTimesheet.employee_id.in_(ids), MonthlyTimesheet.month == start,
+            MonthlyTimesheet.status == MonthlyTimesheetStatus.approved)).all()) if ids else set()
+        for ts in sheets.values():
+            if ts.employee_id not in approved_emp_ids:
+                continue
+            for e in ts.entries:
+                key = e.project.name if e.project else "No project"
+                by_project[key][0] += e.minutes
+                by_project[key][1].add(ts.employee_id)
+                by_project[key][2] = e.project.client if e.project else None
+                by_category[e.category.name][0] += e.minutes
+                by_category[e.category.name][1].add(ts.employee_id)
+        persons = []
+        for p in people:
+            p_sheets = [s for s in sheets.values() if s.employee_id == p.id]
+            logged = sum(s.total_minutes for s in p_sheets)
+            approved = logged if p.id in approved_emp_ids else 0
+            rows = _rows(p, start, end, ctx, sheets, limit, today)
+            persons.append(PersonHours(
+                employee=emp_service.to_list_item(p),
+                logged_minutes=logged,
+                approved_minutes=approved,
+                office_minutes=sum(r.attendance.minutes or 0 for r in rows),
+                submitted_days=len(p_sheets), missing_days=0,
+                flagged_days=sum(1 for r in rows if r.flag)))
+    else:
+        for ts in sheets.values():
+            if ts.status not in SENT:
+                continue
+            for e in ts.entries:
+                key = e.project.name if e.project else "No project"
+                by_project[key][0] += e.minutes
+                by_project[key][1].add(ts.employee_id)
+                by_project[key][2] = e.project.client if e.project else None
+                by_category[e.category.name][0] += e.minutes
+                by_category[e.category.name][1].add(ts.employee_id)
+        persons = []
+        for p in people:
+            rows = _rows(p, start, end, ctx, sheets, limit, today)
+            persons.append(PersonHours(
+                employee=emp_service.to_list_item(p),
+                logged_minutes=sum(r.total_minutes for r in rows if r.status in SENT),
+                approved_minutes=sum(r.total_minutes for r in rows if r.status == TimesheetStatus.approved),
+                office_minutes=sum(r.attendance.minutes or 0 for r in rows),
+                submitted_days=sum(1 for r in rows if r.status in SENT), missing_days=sum(1 for r in rows if r.missing),
+                flagged_days=sum(1 for r in rows if r.flag)))
     sort = lambda d: sorted((ProjectHours(project=k, client=v[2], minutes=v[0], people=len(v[1])) for k, v in d.items()),  # noqa: E731
                             key=lambda x: -x.minutes)
     return ReportOut(month=start.strftime("%Y-%m"), by_project=sort(by_project), by_category=sort(by_category), by_person=persons)
 
 
 def entries_csv(db: Session, viewer: User, month: str | None) -> tuple[str, str]:
+    from app.models import MonthlyTimesheet, MonthlyTimesheetStatus
+    from app.services import monthly_timesheets as mts
+
     start, end = att.parse_month(month)
     ids = [p.id for p in _people(db, start)]
-    rows = db.scalars(select(Timesheet).join(Timesheet.employee).where(
-        Timesheet.employee_id.in_(ids), Timesheet.work_date.between(start, end), Timesheet.status.in_(SENT))
-        .order_by(Employee.full_name, Timesheet.work_date)).unique().all() if ids else []
+    if start >= mts.SWITCHOVER_DATE:
+        approved_emp_ids = list(db.scalars(select(MonthlyTimesheet.employee_id).where(
+            MonthlyTimesheet.employee_id.in_(ids), MonthlyTimesheet.month == start,
+            MonthlyTimesheet.status == MonthlyTimesheetStatus.approved)).all()) if ids else []
+        rows = db.scalars(select(Timesheet).join(Timesheet.employee).where(
+            Timesheet.employee_id.in_(approved_emp_ids), Timesheet.work_date.between(start, end))
+            .order_by(Employee.full_name, Timesheet.work_date)).unique().all() if approved_emp_ids else []
+    else:
+        rows = db.scalars(select(Timesheet).join(Timesheet.employee).where(
+            Timesheet.employee_id.in_(ids), Timesheet.work_date.between(start, end), Timesheet.status.in_(SENT))
+            .order_by(Employee.full_name, Timesheet.work_date)).unique().all() if ids else []
     out = io.StringIO()
     w = csv_safe.writer(out)
     w.writerow(["Date", "Employee ID", "Name", "Project", "Client", "Category", "Hours", "Description", "Status"])
     for ts in rows:
+        st_val = "approved" if start >= mts.SWITCHOVER_DATE else ts.status.value
         for e in ts.entries:
             w.writerow([ts.work_date.isoformat(), ts.employee.employee_code, ts.employee.full_name,
                         e.project.name if e.project else "", e.project.client if e.project and e.project.client else "",
-                        e.category.name, f"{e.minutes / 60:.2f}", e.description, ts.status.value])
+                        e.category.name, f"{e.minutes / 60:.2f}", e.description, st_val])
     return start.strftime("%Y-%m"), out.getvalue()

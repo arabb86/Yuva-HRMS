@@ -55,7 +55,22 @@ from app.models.payroll import (
     SalaryComponent,
 )
 from app.models.settings import AppSetting
-from app.models.timesheet import Project, TaskCategory, Timesheet, TimesheetEntry, TimesheetStatus
+from app.models.timesheet import (
+    MonthlyTimesheet as MonthlyTimesheet,
+)
+from app.models.timesheet import (
+    MonthlyTimesheetEvent as MonthlyTimesheetEvent,
+)
+from app.models.timesheet import (
+    MonthlyTimesheetStatus as MonthlyTimesheetStatus,
+)
+from app.models.timesheet import (
+    Project,
+    TaskCategory,
+    Timesheet,
+    TimesheetEntry,
+    TimesheetStatus,
+)
 from app.models.training import (
     AssignSource,
     ProgramStatus,

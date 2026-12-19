@@ -840,7 +840,11 @@ def _contact(emp: Employee | None) -> str | None:
 
 
 def timesheet_locked(db: Session, employee: Employee, day: date) -> bool:
-    """True when corrections for this day are locked by an approved timesheet (Part C swaps to monthly from Jan 2027)."""
+    """True when corrections for this day are locked by an approved timesheet (monthly from Jan 2027)."""
+    from app.services import monthly_timesheets as mts
+
+    if day >= mts.SWITCHOVER_DATE:
+        return mts.is_month_approved(db, employee.id, day.replace(day=1))
     return db.scalar(select(Timesheet.id).where(
         Timesheet.employee_id == employee.id, Timesheet.work_date == day,
         Timesheet.status == TimesheetStatus.approved).limit(1)) is not None

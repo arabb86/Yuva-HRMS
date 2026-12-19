@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from app.schemas.attendance import RequestOut
 from app.schemas.employees import Ref
 from app.schemas.leave import LeaveRequestOut
-from app.schemas.timesheets import TimesheetOut
+from app.schemas.timesheets import MonthlyQueueItem, TimesheetOut
 
 
 class TeamMemberOut(BaseModel):
@@ -63,4 +63,5 @@ class TeamCandidateOut(BaseModel):
 class TeamApprovalsOut(BaseModel):
     leave: list[LeaveRequestOut]
     timesheets: list[TimesheetOut]
+    monthly_timesheets: list[MonthlyQueueItem] = []
     attendance: list[RequestOut]
