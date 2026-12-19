@@ -399,12 +399,11 @@ def _inputs(db: Session, emp: Employee, start: date, end: date, settings: dict, 
         for lr in db.scalars(select(LeaveRequest).where(
                 LeaveRequest.employee_id == emp.id, LeaveRequest.status == LeaveStatus.approved,
                 LeaveRequest.start_date <= last, LeaveRequest.end_date >= first)).unique().all():
-            in_period = leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last),
-                                                 lr.half_day, skip=lr.worked_dates)
             if not lr.leave_type.is_paid:
-                leave_unpaid += in_period
+                leave_unpaid += leave_service.count_days(db, emp, lr.leave_type, max(lr.start_date, first), min(lr.end_date, last),
+                                                         lr.half_day, skip=lr.worked_dates)
             elif getattr(lr, "unpaid_days", ZERO) and lr.unpaid_days > 0:
-                leave_unpaid += min(Decimal(lr.unpaid_days), in_period)
+                leave_unpaid += leave_service.unpaid_days_in_period(db, emp, lr, first, last)
         past_end = min(last, att.org_today() - timedelta(days=1))
         if first <= past_end:
             ctx = att.load_context(db, [emp.id], first, min(last, att.org_today()))
