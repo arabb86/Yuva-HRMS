@@ -170,7 +170,7 @@ def return_monthly(mt_id: uuid.UUID, body: NoteIn, request: Request, background:
 
 @router.post("/timesheets/monthly/{mt_id}/reopen", response_model=MonthlyTimesheetOut)
 def reopen_monthly(mt_id: uuid.UUID, body: NoteIn, request: Request,
-                   user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+                   user: User = Depends(review_dep), db: Session = Depends(get_db)):
     return mts.reopen_month(db, user, mt_id, body.note, RequestMeta.from_request(request))
 
 

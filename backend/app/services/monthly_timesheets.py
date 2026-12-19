@@ -411,6 +411,9 @@ def decide_month(
     from app.services.timesheets import relation
 
     mt = _get_mt_by_id(db, mt_id)
+    rel = relation(db, viewer, mt.employee)
+    if rel is None:
+        raise not_found("Monthly timesheet not found.")
     if not _can_review(db, viewer, mt):
         if mt.status not in WAITING_MONTHLY:
             raise conflict("already_decided", "This month’s timesheet has already been decided.")
@@ -512,6 +515,9 @@ def reopen_month(db: Session, viewer: User, mt_id: uuid.UUID, note: str | None, 
     from app.services.timesheets import relation
 
     mt = _get_mt_by_id(db, mt_id)
+    rel = relation(db, viewer, mt.employee)
+    if rel is None:
+        raise not_found("Monthly timesheet not found.")
     if MANAGE not in viewer.permission_codes or viewer.employee_id == mt.employee_id:
         raise forbidden("cannot_reopen", "Only HR can reopen someone else’s approved timesheet.")
     if mt.status != MonthlyTimesheetStatus.approved:

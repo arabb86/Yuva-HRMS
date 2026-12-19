@@ -251,3 +251,27 @@ def test_leaver_final_month_deadline_and_hr_submit(client, monkeypatch):
     )
     assert hr_sub.status_code == 200 and hr_sub.json()["status"] == "submitted"
     assert any("Submitted by HR" in (h["note"] or "") for h in hr_sub.json()["history"])
+
+
+def test_other_team_manager_gets_404_on_approve_return_reopen(client, monkeypatch):
+    """Access fix: a manager from another team gets 404 (not 403) on approve, return, and reopen."""
+    s = _setup(client)
+    other_rm_code, _, other_rm_uid = make_user(["manager"], "Meera Nair", "meera@example.com")
+    with SessionLocal() as db:
+        db.get(User, other_rm_uid).employee.date_of_joining = date(2024, 1, 1)
+        db.commit()
+    other_rm = auth(login(client, other_rm_code)["access_token"])
+
+    next_y = max(2027, att_svc.org_today().year + 1)
+    jan_str = f"{next_y}-01"
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(next_y, 2, 1))
+    mt_id = client.post(f"/api/v1/me/timesheets/monthly/{jan_str}/submit", headers=s["emp"]).json()["id"]
+
+    # Another team's manager gets 404 on approve and return.
+    assert client.post(f"/api/v1/timesheets/monthly/{mt_id}/approve", headers=other_rm, json={}).status_code == 404
+    assert client.post(f"/api/v1/timesheets/monthly/{mt_id}/return", headers=other_rm, json={"note": "Nope"}).status_code == 404
+
+    # After HR approves, another team's manager gets 404 on reopen too.
+    client.post(f"/api/v1/timesheets/monthly/{mt_id}/approve", headers=s["rm"], json={})
+    client.post(f"/api/v1/timesheets/monthly/{mt_id}/approve", headers=s["hr"], json={})
+    assert client.post(f"/api/v1/timesheets/monthly/{mt_id}/reopen", headers=other_rm, json={"note": "Nope"}).status_code == 404
