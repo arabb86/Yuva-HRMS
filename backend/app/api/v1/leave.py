@@ -96,6 +96,14 @@ def download(req_id: uuid.UUID, user: User = Depends(current_user), db: Session 
 @router.post("/leave/requests/{req_id}/cancel", response_model=LeaveRequestOut)
 def cancel(req_id: uuid.UUID, body: CancelIn, request: Request, background: BackgroundTasks, user: User = Depends(current_user),
            db: Session = Depends(get_db)):
+    from app.core.errors import forbidden
+    from app.models import LeaveRequest
+
+    r_raw = db.get(LeaveRequest, req_id)
+    if r_raw is not None and svc.relation(db, user, r_raw.employee) is None and (
+        "team.approve" in user.permission_codes or "team.read" in user.permission_codes
+    ):
+        raise forbidden("cannot_cancel", "You can only cancel leave for your direct reports.")
     r, rel = svc.get_request(db, user, req_id)
     _send(background, svc.cancel(db, user, r, rel, body.from_date, body.note, RequestMeta.from_request(request)))
     db.refresh(r)

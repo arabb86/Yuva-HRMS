@@ -30,6 +30,8 @@ class LeaveTypeIn(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     is_paid: bool = True
     credit_method: CreditMethod
+    next_credit_method: CreditMethod | None = None
+    next_credit_from_year: int | None = None
     annual_days: Decimal | None = Field(default=None, ge=0, le=365)
     prorate_on_joining: bool = True
     carry_forward: CarryForward = CarryForward.none
@@ -38,6 +40,7 @@ class LeaveTypeIn(BaseModel):
     count_non_working_days: bool = False
     allow_negative: bool = False
     backdate_days: int = Field(default=0, ge=0, le=365)
+    min_notice_days: int = Field(default=0, ge=0, le=365)
     document_after_days: Decimal | None = Field(default=None, ge=0, le=365)
     employment_types: list[EmploymentType] | None = None
 
@@ -82,6 +85,7 @@ class LeaveTypePatch(LeaveTypeIn):
     """The full set of settings, as in the form, plus switching the type on or off."""
 
     is_active: bool = True
+    credit_method_from_next_year: bool = False
 
 
 class LeaveTypeOut(BaseModel):
@@ -92,6 +96,8 @@ class LeaveTypeOut(BaseModel):
     description: str | None
     is_paid: bool
     credit_method: CreditMethod
+    next_credit_method: CreditMethod | None = None
+    next_credit_from_year: int | None = None
     annual_days: Decimal | None
     prorate_on_joining: bool
     carry_forward: CarryForward
@@ -100,6 +106,7 @@ class LeaveTypeOut(BaseModel):
     count_non_working_days: bool
     allow_negative: bool
     backdate_days: int
+    min_notice_days: int = 0
     document_after_days: Decimal | None
     employment_types: list[str] | None
     is_active: bool
@@ -243,6 +250,8 @@ class LeaveRequestOut(BaseModel):
     end_date: date
     half_day: HalfDay | None
     days: Decimal
+    unpaid_days: Decimal = Decimal("0")
+    exception_reason: str | None = None
     reason: str
     status: LeaveStatus
     created_at: datetime

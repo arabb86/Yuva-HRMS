@@ -544,7 +544,7 @@ export type Holiday = { id: string; date: string; name: string }
 
 /* ---------------- Leave ---------------- */
 
-export type CreditMethod = 'yearly' | 'monthly' | 'none'
+export type CreditMethod = 'yearly' | 'quarterly' | 'monthly' | 'none'
 export type CarryForward = 'none' | 'all' | 'capped'
 export type LeaveStatus = 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'cancelled'
 export type HalfDay = 'first' | 'second'
@@ -557,6 +557,8 @@ export type LeaveType = {
   description: string | null
   is_paid: boolean
   credit_method: CreditMethod
+  next_credit_method?: CreditMethod | null
+  next_credit_from_year?: number | null
   annual_days: string | null
   prorate_on_joining: boolean
   carry_forward: CarryForward
@@ -565,6 +567,7 @@ export type LeaveType = {
   count_non_working_days: boolean
   allow_negative: boolean
   backdate_days: number
+  min_notice_days?: number
   document_after_days: string | null
   employment_types: string[] | null
   is_active: boolean
@@ -588,6 +591,8 @@ export type LeaveRequest = {
   end_date: string
   half_day: HalfDay | null
   days: string
+  unpaid_days?: string
+  exception_reason?: string | null
   reason: string
   status: LeaveStatus
   created_at: string
