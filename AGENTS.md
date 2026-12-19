@@ -6,6 +6,10 @@ disagree, ask Abdul before going on.
 
 ## 1. Where the truth lives
 
+- `docs/policies/`: the Director's approved HR policies (Leave and Attendance, Timesheets, Compensation and
+  Payroll, Training). **Every business rule you build must match them.** If a brief, the code or a document
+  disagrees with a policy, stop and ask Abdul. Where a policy is silent, follow only what the brief or
+  `docs/DECISIONS.md` records as approved.
 - `docs/DECISIONS.md`: confirmed business rules and why. A rule not there or in your task brief is not confirmed.
 - `docs/BUSINESS_RULES.md`, `docs/FEATURES.md`: what the system does today.
 - `docs/PROJECT_CONTEXT.pdf`: the original requirements.
