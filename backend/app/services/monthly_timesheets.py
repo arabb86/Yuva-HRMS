@@ -257,6 +257,8 @@ def save_activities(db: Session, user: User, d: date, data: SaveIn, meta: Reques
     from app.models import Project, TaskCategory, TimesheetStatus
 
     emp = user.employee
+    if d > att.org_today():
+        raise bad_request("future_date", "You can’t log activities for future dates.", {"work_date": "Choose today or earlier."})
     if emp.date_of_joining and d < emp.date_of_joining:
         raise bad_request("invalid_date", "That’s before your joining date.")
     month_start = d.replace(day=1)

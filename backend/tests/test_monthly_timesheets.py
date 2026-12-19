@@ -64,6 +64,15 @@ def test_c1_c2_c3_c4_c6_monthly_flow_snapshot_and_reopen(client, monkeypatch):
     _put_day(s["ids"]["emp"], mon, "10:00", "19:00")  # 9h office
     _put_day(s["ids"]["emp"], tue, "10:00", None)     # missed checkout
 
+    # C2: Future dates are refused when logging activities.
+    monkeypatch.setattr(att_svc, "org_today", lambda: mon)
+    r_fut = client.put(
+        f"/api/v1/me/timesheets/{(mon + timedelta(days=10)).isoformat()}",
+        headers=s["emp"],
+        json={"entries": [{"project_id": s["proj"], "category_id": s["cat"], "minutes": 60, "description": "Future"}]},
+    )
+    assert r_fut.status_code == 400 and r_fut.json()["code"] == "future_date"
+
     # C2: 6h of activities on 9h office day -> flagged (discrepancy), still submittable.
     monkeypatch.setattr(att_svc, "org_today", lambda: wed + timedelta(days=1))
     r_act = client.put(
