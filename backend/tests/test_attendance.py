@@ -496,12 +496,16 @@ def test_wfh_switch_and_one_day_rule(client):
     assert app_r.status_code == 200 and app_r.json()["status"] == "approved"
 
 
-def test_client_site_requests(client, at):
+def test_client_site_requests(client, at, monkeypatch):
     s = _setup(client)
     from app.models import AttendanceRequest, RequestKind, RequestStatus
     from app.services import email as email_service
 
+    # Run on a working day: on a Sunday the approved day shows as weekly off, not present.
     today = svc.org_today()
+    while today.weekday() >= 5:
+        today -= timedelta(days=1)
+    monkeypatch.setattr(svc, "org_today", lambda: today)
     # Two-day Client site request is refused.
     two_days = {"kind": "on_duty", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
                 "reason": "Client visit"}
