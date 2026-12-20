@@ -30,6 +30,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     "offboarding.manage": "Run exits and exit checklists",
     "attendance.manage": "Administer attendance and approve attendance requests",
     "leave.manage": "Administer leave and approve leave requests",
+    "reimbursements.manage": "View and decide reimbursement claims (HR)",
     "timesheets.manage": "Administer and approve timesheets",
     "training.manage": "Manage training programs and assignments",
     "payroll.read": "View payroll runs and salary data",
@@ -47,6 +48,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     "me.timesheets": "Submit and view own timesheets",
     "me.payslips": "View own released payslips",
     "me.training": "View and complete assigned training",
+    "me.reimbursements": "Submit and view own reimbursement claims",
 }
 
 # Derived, not assignable: held only by the person named to approve HR's own requests.
@@ -73,6 +75,7 @@ ROLES: Final[dict[str, dict]] = {
             "offboarding.manage",
             "attendance.manage",
             "leave.manage",
+            "reimbursements.manage",
             "timesheets.manage",
             "payroll.read",
             "payroll.manage",  # HR prepares payroll; Finance verifies and pays, Director approves
