@@ -164,6 +164,13 @@ class CompleteIn(BaseModel):
     clean = field_validator("note")(classmethod(_strip))
 
 
+class DueDateIn(BaseModel):
+    due_date: date
+    note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
 State = Literal["not_started", "in_progress", "completed"]
 
 

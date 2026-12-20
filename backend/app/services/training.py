@@ -695,6 +695,102 @@ def allow_another_attempt(db: Session, a: TrainingAssignment, reason: str, actor
     db.commit()
     db.refresh(a)
 
+
+def change_due_date(db: Session, a: TrainingAssignment, due_date: date, reason: str, actor: User, meta: RequestMeta) -> None:
+    if a.completed_at is not None:
+        raise conflict("completed", "This training is already complete.")
+    a.due_date = due_date
+    a.overdue_reminded_at = None
+    a.overdue_escalated_at = None
+    a.events.append(TrainingAssignmentEvent(action="due_date_changed", note=f"{due_date.isoformat()}: {reason}", actor_id=actor.id))
+    audit.record(
+        db,
+        "training.due_date_changed",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="training_program",
+        entity_id=a.program_id,
+        details={"title": a.program.title, "employee_id": a.employee.employee_code, "due_date": due_date.isoformat(), "reason": reason},
+    )
+    db.commit()
+    db.refresh(a)
+
+
+def require_retake(db: Session, a: TrainingAssignment, reason: str, actor: User, meta: RequestMeta) -> None:
+    if a.completed_at is not None:
+        raise conflict("completed", "This training is already complete.")
+    quiz_step_ids = {s.id for s in a.program.steps if s.kind == StepKind.quiz}
+    a.quiz_attempts.clear()
+    a.extra_attempts = 0
+    for p in [x for x in a.progress if x.step_id in quiz_step_ids]:
+        a.progress.remove(p)
+    a.events.append(TrainingAssignmentEvent(action="retake_required", note=reason, actor_id=actor.id))
+    audit.record(
+        db,
+        "training.retake_required",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="training_program",
+        entity_id=a.program_id,
+        details={"title": a.program.title, "employee_id": a.employee.employee_code, "reason": reason},
+    )
+    db.commit()
+    db.refresh(a)
+
+
+def escalate_to_director(db: Session, a: TrainingAssignment, note: str, actor: User, meta: RequestMeta) -> list[OutgoingEmail]:
+    if a.completed_at is not None:
+        raise conflict("completed", "This training is already complete.")
+    holders = notif.users_with_permission(db, "training.escalations")
+    emp = a.employee
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    emails: list[OutgoingEmail] = []
+    rec_ids: list[uuid.UUID] = []
+    for u in holders:
+        addr = (u.employee.work_email or u.employee.personal_email) if u.employee else u.email
+        if addr:
+            emails.append(
+                queue_email(
+                    db,
+                    to=addr,
+                    template="training_director_escalation",
+                    related_user_id=u.id,
+                    context={
+                        "full_name": u.employee.full_name if u.employee else u.email,
+                        "employee_name": emp.full_name,
+                        "employee_code": emp.employee_code,
+                        "title": a.program.title,
+                        "by": actor_name,
+                        "note": note,
+                    },
+                )
+            )
+        rec_ids.append(u.id)
+    if rec_ids:
+        notif.notify_many(
+            db,
+            rec_ids,
+            "training_director_escalation",
+            "training",
+            f"Training escalated: {emp.full_name} — {a.program.title}",
+            link="/",
+            entity=("training_assignment", a.id),
+            actor_id=actor.id,
+        )
+    a.events.append(TrainingAssignmentEvent(action="escalated_to_director", note=note, actor_id=actor.id))
+    audit.record(
+        db,
+        "training.escalated",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="training_program",
+        entity_id=a.program_id,
+        details={"title": a.program.title, "employee_id": emp.employee_code, "note": note},
+    )
+    db.commit()
+    db.refresh(a)
+    return emails
+
 def tracker(db: Session, viewer: User, *, program_id: uuid.UUID | None, department_id: uuid.UUID | None, state: str | None,
             q: str | None) -> list[AssignmentOut]:
     stmt = select(TrainingAssignment).join(Employee, Employee.id == TrainingAssignment.employee_id)

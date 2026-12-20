@@ -362,6 +362,11 @@ TRAINING_EMAILS = {
         f"Overdue training escalated: {c['employee_name']} ({c['employee_code']}) — {c['title']}",
         [f"{c['employee_name']} ({c['employee_code']}) has not completed {c['title']} (due {c['due_date']})."],
     ),
+    "training_director_escalation": lambda c, s: (
+        f"Training non-compliance escalated: {c['employee_name']} ({c['employee_code']}) — {c['title']}",
+        [f"HR ({c['by']}) escalated overdue training for {c['employee_name']} ({c['employee_code']}): {c['title']}.",
+         f"Note: {c['note']}"],
+    ),
 }
 
 TIMESHEET_EMAILS = {

@@ -421,3 +421,54 @@ def test_f3_overdue_reminder_and_escalation_job(client, monkeypatch):
             email_service.deliver(e)
     assert all(m["To"] != "manoj.f3@example.com" for m in email_service.OUTBOX)
     assert len(email_service.OUTBOX) >= 1
+
+
+def test_f4_hr_actions_reasons_and_director_escalation(client):
+    from datetime import timedelta
+
+    from app.services import email as email_service
+    from app.services import training as tr_svc
+
+    s = _setup(client)
+    h = s["hr"]
+    emp_h = s["emp"]
+    dir_role = client.post("/api/v1/roles", headers=s["admin"], json={
+        "name": "Director Training", "permissions": ["training.escalations"],
+    }).json()
+    dir_code, dir_pw, _ = make_user([dir_role["code"]], name="Divya Dir", email="divya.f4@example.com")
+
+    prog = client.post("/api/v1/training/programs", headers=h, json={"title": "Ethics Quiz", "is_mandatory": True}).json()
+    with_step = client.post(f"/api/v1/training/programs/{prog['id']}/steps", headers=h, json={
+        "kind": "quiz", "title": "Quiz",
+        "quiz_questions": [{"question": "Q1?", "options": ["A", "B"], "correct_index": 0}],
+    }).json()
+    sid = with_step["steps"][0]["id"]
+    _publish(client, h, with_step)
+    client.post(f"/api/v1/training/programs/{prog['id']}/assign", headers=h, json={"employee_ids": [s["ids"]["emp"]]})
+    aid = client.get("/api/v1/me/training", headers=emp_h).json()[0]["id"]
+
+    # Each action requires a reason (422 when missing)
+    today = tr_svc.org_today()
+    assert client.post(
+        f"/api/v1/training/assignments/{aid}/due-date",
+        headers=h,
+        json={"due_date": (today + timedelta(days=5)).isoformat()},
+    ).status_code == 422
+    assert client.post(f"/api/v1/training/assignments/{aid}/retake", headers=h, json={}).status_code == 422
+    assert client.post(f"/api/v1/training/assignments/{aid}/escalate", headers=h, json={}).status_code == 422
+
+    # Change due date resets reminder/escalation
+    dd = client.post(f"/api/v1/training/assignments/{aid}/due-date", headers=h,
+                     json={"due_date": (today + timedelta(days=10)).isoformat(), "note": "On medical leave"})
+    assert dd.status_code == 200 and any(e["action"] == "due_date_changed" for e in dd.json()["events"])
+
+    # Fail quiz once, then require retake -> resets attempts
+    client.post(f"/api/v1/me/training/{aid}/steps/{sid}/quiz", headers=emp_h, json={"answers": [1]})
+    ret = client.post(f"/api/v1/training/assignments/{aid}/retake", headers=h, json={"note": "Updated course"})
+    assert ret.status_code == 200 and ret.json()["attempts_used"] == 0
+
+    # Escalate to Director -> reaches only training.escalations holders
+    email_service.OUTBOX.clear()
+    esc = client.post(f"/api/v1/training/assignments/{aid}/escalate", headers=h, json={"note": "Repeatedly overdue"})
+    assert esc.status_code == 200
+    assert [m["To"] for m in email_service.OUTBOX] == ["divya.f4@example.com"]

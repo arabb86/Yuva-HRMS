@@ -15,6 +15,7 @@ from app.schemas.training import (
     AssignmentOut,
     AssignResult,
     CompleteIn,
+    DueDateIn,
     ProgramIn,
     ProgramListItem,
     ProgramOut,
@@ -193,6 +194,29 @@ def complete(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = De
 def allow_attempt(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
     a = svc.get_assignment(db, aid)
     svc.allow_another_attempt(db, a, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/due-date", response_model=AssignmentDetail)
+def change_due_date(aid: uuid.UUID, body: DueDateIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.change_due_date(db, a, body.due_date, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/retake", response_model=AssignmentDetail)
+def require_retake(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.require_retake(db, a, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/escalate", response_model=AssignmentDetail)
+def escalate(aid: uuid.UUID, body: CompleteIn, request: Request, background: BackgroundTasks,
+             user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    for e in svc.escalate_to_director(db, a, body.note, user, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     return svc.detail(db, a, user)
 
 
