@@ -11,14 +11,16 @@ from sqlalchemy.orm import Session
 from app.core import storage
 from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
-from app.models import Employee, SalaryComponent, User
+from app.models import ComponentMethod, Employee, PayrollRun, SalaryComponent, User
+from app.models.payroll import LOCKED_RUN_STATUSES
 from app.models.reimbursement import (
     ReimbursementClaim,
+    ReimbursementPayoutMode,
     ReimbursementReceipt,
     ReimbursementStatus,
     ReimbursementType,
 )
-from app.schemas.reimbursement import ClaimOut, ReceiptOut
+from app.schemas.reimbursement import ClaimOut, ReceiptOut, VerifyClaimIn
 from app.services import approvals, audit
 from app.services import attendance as att
 from app.services import employees as emp_service
@@ -493,3 +495,187 @@ def manager_decide(
     )
     db.commit()
     return _to_out(db, claim, viewer), emails
+
+
+def finance_claims(db: Session, viewer: User) -> list[ClaimOut]:
+    rows = db.scalars(
+        select(ReimbursementClaim)
+        .where(
+            ReimbursementClaim.status.in_((
+                ReimbursementStatus.manager_approved,
+                ReimbursementStatus.verified,
+                ReimbursementStatus.paid,
+            ))
+        )
+        .order_by(ReimbursementClaim.created_at.desc())
+    ).all()
+    return [_to_out(db, c, viewer) for c in rows]
+
+
+def finance_verify(
+    db: Session,
+    actor: User,
+    claim_id: uuid.UUID,
+    body: VerifyClaimIn,
+    meta: RequestMeta,
+) -> tuple[ClaimOut, list[OutgoingEmail]]:
+    claim = db.get(ReimbursementClaim, claim_id)
+    if claim is None:
+        raise not_found("Reimbursement claim not found.")
+    if actor.employee_id == claim.employee_id:
+        raise forbidden("self_change_not_allowed", "Nobody can verify their own claim.")
+    if claim.status != ReimbursementStatus.manager_approved:
+        raise conflict("not_manager_approved", "Only a manager-approved claim can be verified.")
+
+    emp = claim.employee
+    label = TYPE_LABELS[claim.claim_type]
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    now = _now()
+    claim.finance_reviewer_id = actor.id
+    claim.finance_reviewed_at = now
+    claim.finance_note = body.note
+
+    if body.payout_mode == "payroll":
+        if not body.payroll_month or not body.payroll_component_id:
+            raise bad_request("payroll_fields_required", "Choose the payroll month and manual component.")
+        try:
+            month_date = date.fromisoformat(f"{body.payroll_month}-01")
+        except ValueError:
+            raise bad_request("invalid_month", "Use YYYY-MM for the payroll month.") from None
+        locked = db.scalar(
+            select(PayrollRun.id).where(PayrollRun.month == month_date, PayrollRun.status.in_(LOCKED_RUN_STATUSES)).limit(1)
+        )
+        if locked is not None:
+            raise conflict("month_locked", f"Payroll for {month_date.strftime('%B %Y')} is already locked.")
+        comp = db.get(SalaryComponent, body.payroll_component_id)
+        if comp is None or not comp.is_active or comp.method != ComponentMethod.manual:
+            raise bad_request("invalid_component", "Choose an active manual salary component.")
+        claim.payout_mode = ReimbursementPayoutMode.payroll
+        claim.payroll_month = month_date
+        claim.payroll_component_id = comp.id
+        claim.status = ReimbursementStatus.verified
+        payout_info = f"through {month_date.strftime('%B %Y')} payroll ({comp.name})"
+        tmpl = "reimbursement_verified"
+        notif_text = f"Your reimbursement claim ({label}) was verified for {month_date.strftime('%B %Y')} payroll"
+    else:
+        if body.payment_date is None or not (body.bank_reference and body.bank_reference.strip()):
+            raise bad_request("payment_fields_required", "Payment date and bank reference are required.")
+        if body.payment_date > att.org_today():
+            raise bad_request("invalid_date", "Payment date must be today or earlier.", {"payment_date": "Cannot be in the future."})
+        claim.payout_mode = ReimbursementPayoutMode.separate
+        claim.payment_date = body.payment_date
+        claim.bank_reference = body.bank_reference.strip()
+        claim.paid_at = now
+        claim.paid_by_id = actor.id
+        claim.status = ReimbursementStatus.paid
+        payout_info = f"paid separately on {body.payment_date.isoformat()}"
+        tmpl = "reimbursement_paid"
+        notif_text = f"Your reimbursement claim ({label}) has been paid"
+
+    emails: list[OutgoingEmail] = []
+    if emp.user is not None and emp.user.is_active:
+        addr = emp.work_email or emp.personal_email
+        if addr:
+            emails.append(
+                queue_email(
+                    db,
+                    to=addr,
+                    template=tmpl,
+                    related_user_id=emp.user.id,
+                    context={
+                        "full_name": emp.full_name,
+                        "by": actor_name,
+                        "claim_type": label,
+                        "expense_date": claim.expense_date.isoformat(),
+                        "payout_info": payout_info,
+                    },
+                )
+            )
+        notif.notify(
+            db,
+            emp.user.id,
+            tmpl,
+            "reimbursements",
+            notif_text,
+            link="/me/reimbursements",
+            entity=("reimbursement_claim", claim.id),
+            actor_id=actor.id,
+        )
+
+    audit.record(
+        db,
+        "reimbursement.verified" if claim.status == ReimbursementStatus.verified else "reimbursement.paid",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="reimbursement_claim",
+        entity_id=claim.id,
+        details={"employee_id": emp.employee_code, "payout_mode": body.payout_mode},
+    )
+    db.commit()
+    return _to_out(db, claim, actor), emails
+
+
+def finance_return_or_reject(
+    db: Session,
+    actor: User,
+    claim_id: uuid.UUID,
+    decision: str,
+    note: str,
+    meta: RequestMeta,
+) -> tuple[ClaimOut, list[OutgoingEmail]]:
+    claim = db.get(ReimbursementClaim, claim_id)
+    if claim is None:
+        raise not_found("Reimbursement claim not found.")
+    if actor.employee_id == claim.employee_id:
+        raise forbidden("self_change_not_allowed", "Nobody can review their own claim.")
+    if claim.status != ReimbursementStatus.manager_approved:
+        raise conflict("not_manager_approved", "Only a manager-approved claim can be returned or rejected by Finance.")
+
+    claim.finance_reviewer_id = actor.id
+    claim.finance_reviewed_at = _now()
+    claim.finance_note = note
+    claim.status = ReimbursementStatus.returned if decision == "return" else ReimbursementStatus.rejected
+    emp = claim.employee
+    label = TYPE_LABELS[claim.claim_type]
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    tmpl = "reimbursement_returned" if decision == "return" else "reimbursement_rejected"
+    emails: list[OutgoingEmail] = []
+    if emp.user is not None and emp.user.is_active:
+        addr = emp.work_email or emp.personal_email
+        if addr:
+            emails.append(
+                queue_email(
+                    db,
+                    to=addr,
+                    template=tmpl,
+                    related_user_id=emp.user.id,
+                    context={
+                        "full_name": emp.full_name,
+                        "by": actor_name,
+                        "claim_type": label,
+                        "expense_date": claim.expense_date.isoformat(),
+                        "note": note,
+                    },
+                )
+            )
+        notif.notify(
+            db,
+            emp.user.id,
+            tmpl,
+            "reimbursements",
+            f"Your reimbursement claim ({label}) was {'returned by Finance' if decision == 'return' else 'rejected by Finance'}",
+            link="/me/reimbursements",
+            entity=("reimbursement_claim", claim.id),
+            actor_id=actor.id,
+        )
+    audit.record(
+        db,
+        f"reimbursement.finance_{decision}ed",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="reimbursement_claim",
+        entity_id=claim.id,
+        details={"employee_id": emp.employee_code, "note": note},
+    )
+    db.commit()
+    return _to_out(db, claim, actor), emails

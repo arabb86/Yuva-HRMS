@@ -752,6 +752,19 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
                      Decimal(line.auto_unpaid_removed_days or 0))
     comps = comps_for(components, sal.overrides if sal else {})
     manual = {k: Decimal(str(v)) for k, v in (line.manual or {}).items()}
+    from app.models.reimbursement import ReimbursementClaim, ReimbursementPayoutMode, ReimbursementStatus
+    reimb_claims = db.scalars(
+        select(ReimbursementClaim).where(
+            ReimbursementClaim.employee_id == emp.id,
+            ReimbursementClaim.status == ReimbursementStatus.verified,
+            ReimbursementClaim.payout_mode == ReimbursementPayoutMode.payroll,
+            ReimbursementClaim.payroll_month == run.month,
+        )
+    ).all()
+    for rc in reimb_claims:
+        if rc.payroll_component_id:
+            cid = str(rc.payroll_component_id)
+            manual[cid] = manual.get(cid, ZERO) + Decimal(rc.amount)
     adjs = _waiting_adjustments_for(db, emp.id, run.month)
     adj_items = [
         {
@@ -1136,6 +1149,19 @@ def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: dat
         for adj in _waiting_adjustments_for(db, line.employee_id, run.month):
             adj.settled_run_id = run.id
             adj.settled_at = now
+        from app.models.reimbursement import ReimbursementClaim, ReimbursementPayoutMode, ReimbursementStatus
+        for rc in db.scalars(
+            select(ReimbursementClaim).where(
+                ReimbursementClaim.employee_id == line.employee_id,
+                ReimbursementClaim.status == ReimbursementStatus.verified,
+                ReimbursementClaim.payout_mode == ReimbursementPayoutMode.payroll,
+                ReimbursementClaim.payroll_month == run.month,
+            )
+        ).all():
+            rc.status = ReimbursementStatus.paid
+            rc.payroll_run_id = run.id
+            rc.paid_at = now
+            rc.paid_by_id = actor.id
         emp = line.employee
         if emp.user is not None and emp.user.is_active:
             emails.append(queue_email(db, to=emp.work_email or emp.personal_email, template="payslip_ready",

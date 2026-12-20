@@ -204,3 +204,98 @@ def test_e2_manager_approval_404_no_manager_and_own_claim(client):
         files=[("receipts", ("sim.pdf", _pdf_bytes(), "application/pdf"))],
     ).json()
     assert client.post(f"/api/v1/reimbursements/{free_claim['id']}/approve", headers=hr_h, json={}).json()["status"] == "manager_approved"
+
+
+def test_e3_finance_verify_payroll_and_separate_payment(client):
+    from decimal import Decimal as D
+
+    from tests.test_payroll import _approve_all_salaries, _complete_run, _finance_and_director
+
+    adm_code, _, _ = make_user(["super_admin"], name="Admin E3", email="adm.e3@example.com")
+    hr_code, _, _ = make_user(["hr_admin"], name="HR E3", email="hr.e3@example.com")
+    emp_code, _, emp_uid = make_user(["employee"], name="Esha E3", email="esha.e3@example.com")
+    adm_h = auth(login(client, adm_code)["access_token"])
+    hr_h = auth(login(client, hr_code)["access_token"])
+    emp_h = auth(login(client, emp_code)["access_token"])
+    fin_h, dir_h = _finance_and_director(client, adm_h)
+
+    client.post("/api/v1/payroll/components/template", headers=hr_h)
+    reimb_comp = client.post(
+        "/api/v1/payroll/components",
+        headers=hr_h,
+        json={"name": "Reimbursement", "code": "REIMB", "kind": "earning", "method": "manual", "prorate": False},
+    ).json()
+
+    from sqlalchemy import select
+
+    from app.models import Employee
+    with SessionLocal() as db:
+        emp_id = str(db.scalar(select(Employee.id).where(Employee.full_name == "Esha E3")))
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=hr_h, json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, emp_id, dir_h)
+
+    today = att.org_today()
+    last_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m")
+    two_months_ago = ((today.replace(day=1) - timedelta(days=1)).replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m")
+
+    # Submit two claims and have HR (no-manager) approve them
+    c1 = client.post(
+        "/api/v1/me/reimbursements",
+        headers=emp_h,
+        data={"claim_type": "business_travel", "expense_date": today.isoformat(), "amount": "1500", "business_purpose": "Cab", "project_client": "A"},
+        files=[("receipts", ("cab.pdf", _pdf_bytes(), "application/pdf"))],
+    ).json()
+    c2 = client.post(
+        "/api/v1/me/reimbursements",
+        headers=emp_h,
+        data={"claim_type": "mobile_internet", "expense_date": today.isoformat(), "amount": "800", "business_purpose": "Wifi", "project_client": "B"},
+        files=[("receipts", ("wifi.pdf", _pdf_bytes(), "application/pdf"))],
+    ).json()
+    client.post(f"/api/v1/reimbursements/{c1['id']}/approve", headers=hr_h, json={})
+    client.post(f"/api/v1/reimbursements/{c2['id']}/approve", headers=hr_h, json={})
+
+    # HR without payroll.verify cannot verify (403)
+    assert client.post(
+        f"/api/v1/finance/reimbursements/{c1['id']}/verify",
+        headers=hr_h,
+        json={"payout_mode": "separate", "payment_date": today.isoformat(), "bank_reference": "UTR-1"},
+    ).status_code == 403
+
+    # Separate payment requires date and reference
+    assert client.post(
+        f"/api/v1/finance/reimbursements/{c1['id']}/verify",
+        headers=fin_h,
+        json={"payout_mode": "separate"},
+    ).status_code == 400
+
+    # Lock two_months_ago run -> verifying for locked month refused (409)
+    client.post(f"/api/v1/payroll/runs/{two_months_ago}", headers=hr_h)
+    _complete_run(client, two_months_ago, hr_h, fin_h, dir_h)
+    assert client.post(
+        f"/api/v1/finance/reimbursements/{c1['id']}/verify",
+        headers=fin_h,
+        json={"payout_mode": "payroll", "payroll_month": two_months_ago, "payroll_component_id": reimb_comp["id"]},
+    ).status_code == 409
+
+    # Verify c1 through payroll (last_month) -> added to line & payslip, and becomes paid when run is paid
+    v1 = client.post(
+        f"/api/v1/finance/reimbursements/{c1['id']}/verify",
+        headers=fin_h,
+        json={"payout_mode": "payroll", "payroll_month": last_month, "payroll_component_id": reimb_comp["id"]},
+    )
+    assert v1.status_code == 200 and v1.json()["status"] == "verified"
+
+    run = client.post(f"/api/v1/payroll/runs/{last_month}", headers=hr_h).json()
+    line = next(x for x in run["lines"] if x["employee"]["id"] == emp_id)
+    assert any(b["code"] == "REIMB" and D(b["amount"]) == D("1500") for b in line["breakdown"])
+    _complete_run(client, last_month, hr_h, fin_h, dir_h)
+    my_claims = {x["id"]: x for x in client.get("/api/v1/me/reimbursements", headers=emp_h).json()}
+    assert my_claims[c1["id"]]["status"] == "paid"
+
+    # Verify c2 as separate payment -> immediately paid
+    v2 = client.post(
+        f"/api/v1/finance/reimbursements/{c2['id']}/verify",
+        headers=fin_h,
+        json={"payout_mode": "separate", "payment_date": today.isoformat(), "bank_reference": "UTR-SEP-99"},
+    )
+    assert v2.status_code == 200 and v2.json()["status"] == "paid" and v2.json()["bank_reference"] == "UTR-SEP-99"

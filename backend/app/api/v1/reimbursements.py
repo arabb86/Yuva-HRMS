@@ -11,7 +11,7 @@ from app.core.db import get_db
 from app.core.deps import current_user, require, require_any
 from app.models import User
 from app.models.reimbursement import ReimbursementType
-from app.schemas.reimbursement import ClaimOut, NoteIn, OptionalNoteIn
+from app.schemas.reimbursement import ClaimOut, NoteIn, OptionalNoteIn, VerifyClaimIn
 from app.services import reimbursements as svc
 from app.services.audit import RequestMeta
 from app.services.email import deliver
@@ -19,6 +19,7 @@ from app.services.email import deliver
 router = APIRouter(tags=["reimbursements"])
 me_dep = require("me.reimbursements")
 team_dep = require_any("team.read", "team.approve")
+verify_dep = require("payroll.verify")
 
 
 @router.get("/me/reimbursements", response_model=list[ClaimOut])
@@ -141,6 +142,38 @@ def manager_return(claim_id: uuid.UUID, body: NoteIn, request: Request, backgrou
 def manager_reject(claim_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     out, emails = svc.manager_decide(db, user, claim_id, "reject", body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.get("/finance/reimbursements", response_model=list[ClaimOut])
+def finance_claims(user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    return svc.finance_claims(db, user)
+
+
+@router.post("/finance/reimbursements/{claim_id}/verify", response_model=ClaimOut)
+def finance_verify(claim_id: uuid.UUID, body: VerifyClaimIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    out, emails = svc.finance_verify(db, user, claim_id, body, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/finance/reimbursements/{claim_id}/return", response_model=ClaimOut)
+def finance_return(claim_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    out, emails = svc.finance_return_or_reject(db, user, claim_id, "return", body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/finance/reimbursements/{claim_id}/reject", response_model=ClaimOut)
+def finance_reject(claim_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    out, emails = svc.finance_return_or_reject(db, user, claim_id, "reject", body.note, RequestMeta.from_request(request))
     for e in emails:
         background.add_task(deliver, e)
     return out
