@@ -43,6 +43,14 @@ def _finance_and_director(client, admin_h):
     return auth(login(client, fin_code, fin_pw)["access_token"]), auth(login(client, dir_code, dir_pw)["access_token"])
 
 
+def _approve_all_salaries(client, emp_id, dir_h):
+    det = client.get(f"/api/v1/payroll/salaries/{emp_id}", headers=dir_h).json()
+    for sal in det["history"]:
+        if sal["approval_status"] == "waiting":
+            r = client.post(f"/api/v1/payroll/salaries/{emp_id}/{sal['id']}/approve", headers=dir_h)
+            assert r.status_code == 200, r.text
+
+
 def _complete_run(client, month: str, hr_h, fin_h, dir_h, *, transfer_date: str | None = None, ref: str = "UTR-001"):
     td = transfer_date or att.org_today().isoformat()
     r = client.post(f"/api/v1/payroll/runs/{month}/submit", headers=hr_h)
@@ -157,6 +165,8 @@ def test_salaries_and_preview(client):
     raise_ = client.post(url, headers=s["hr"], json={**body, "annual_ctc": 720000, "effective_from": (TODAY + timedelta(days=40)).isoformat(),
                                                      "note": "Annual revision"}).json()
     assert len(raise_["history"]) == 2
+    _, dir_h = _finance_and_director(client, s["admin"])
+    _approve_all_salaries(client, s["ids"]["emp"], dir_h)
     rows = {r["employee"]["full_name"]: r for r in client.get("/api/v1/payroll/salaries", headers=s["hr"]).json()}
     assert D(rows["Esha Nair"]["current"]["annual_ctc"]) == 600000 and D(rows["Esha Nair"]["upcoming"]["annual_ctc"]) == 720000
     assert rows["Mohan Das"]["current"] is None
@@ -173,11 +183,13 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
     client.post("/api/v1/payroll/components/template", headers=s["hr"])
     ids = _comp_ids(client, s["hr"])
     pf_on = {ids["PF"]: {"enabled": True}, ids["PF_ER"]: {"enabled": True}}
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
     for who, ctc in (("emp", 600000), ("new", 360000), ("hr", 480000)):
         hr = s["hr2"] if who == "hr" else s["hr"]
         client.post(f"/api/v1/payroll/salaries/{s['ids'][who]}", headers=hr,
                     json={"annual_ctc": ctc, "effective_from": "2024-01-01" if who != "new" else LAST.replace(day=11).isoformat(),
                           "overrides": pf_on})
+        _approve_all_salaries(client, s["ids"][who], dir_h)
     # Two days of unpaid leave for Esha last month.
     with SessionLocal() as db:
         lop = LeaveType(name="Loss of Pay", code="LOP", credit_method="none", is_paid=False)
@@ -228,7 +240,6 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
     client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"])
     assert client.post(f"/api/v1/payroll/runs/{MONTH}/submit", headers=s["hr"]).json()["code"] == "has_problems"
     client.put(f"{lurl}/{sam['id']}", headers=s["hr"], json={"extra_unpaid_days": 1, "on_hold": True})
-    fin_h, dir_h = _finance_and_director(client, s["admin"])
     email_service.OUTBOX.clear()
     r = _complete_run(client, MONTH, s["hr"], fin_h, dir_h)
     assert r.status_code == 200 and r.json()["status"] == "paid" and r.json()["totals"]["on_hold"] == 1
@@ -289,6 +300,8 @@ def test_late_mark_penalty_and_finalized_freeze(client):
     client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01",
                       "overrides": {ids["PF"]: {"enabled": True}, ids["PF_ER"]: {"enabled": True}}})
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    _approve_all_salaries(client, emp_id, dir_h)
     from tests.test_attendance import _put_day
 
     with SessionLocal() as db:
@@ -312,7 +325,6 @@ def test_late_mark_penalty_and_finalized_freeze(client):
     paid_before = D(line["paid_days"])
     net_before = D(line["net"])
 
-    fin_h, dir_h = _finance_and_director(client, s["admin"])
     fin = _complete_run(client, MONTH, s["hr"], fin_h, dir_h).json()
     assert fin["status"] == "paid"
     slip_before = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
@@ -334,10 +346,13 @@ def test_absent_unpaid_by_default_and_hr_removal(client):
     pf_on = {ids["PF"]: {"enabled": True}, ids["PF_ER"]: {"enabled": True}}
     emp_id = s["ids"]["emp"]
     hr_id = s["ids"]["hr"]
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
     client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01", "overrides": pf_on})
+    _approve_all_salaries(client, emp_id, dir_h)
     client.post(f"/api/v1/payroll/salaries/{hr_id}", headers=s["hr2"],
                 json={"annual_ctc": 480000, "effective_from": "2024-01-01", "overrides": pf_on})
+    _approve_all_salaries(client, hr_id, dir_h)
 
     from app.models import AuditLog
     from tests.test_attendance import _put_day
@@ -387,8 +402,10 @@ def test_absent_days_only_after_correction_deadline(client, monkeypatch):
     s = _setup(client)
     client.post("/api/v1/payroll/components/template", headers=s["hr"])
     emp_id = s["ids"]["emp"]
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
     client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, emp_id, dir_h)
     with SessionLocal() as db:
         ensure_attendance_defaults(db)
     workdays = [LAST + timedelta(days=i) for i in range((LAST_END - LAST).days + 1) if (LAST + timedelta(days=i)).weekday() < 6]
@@ -426,8 +443,10 @@ def test_a4_absent_and_b4_lwp_together_in_payroll(client, monkeypatch):
     s = _setup(client)
     client.post("/api/v1/payroll/components/template", headers=s["hr"])
     emp_id = s["ids"]["emp"]
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
     client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, emp_id, dir_h)
 
     with SessionLocal() as db:
         ensure_attendance_defaults(db)
@@ -473,6 +492,7 @@ def test_d2_payroll_workflow_returns_separation_and_emails(client):
     client.post("/api/v1/payroll/components/template", headers=s["hr"])
     client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, s["ids"]["emp"], dir_h)
 
     # Also create a super-user with manage+verify+approve to test 3-person separation
     combo_role = client.post("/api/v1/roles", headers=s["admin"],
@@ -555,6 +575,7 @@ def test_d3_reopen_approval_refusal_and_adjustment_record(client):
     client.post("/api/v1/payroll/components/template", headers=s["hr"])
     client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, s["ids"]["emp"], dir_h)
 
     combo_role = client.post("/api/v1/roles", headers=s["admin"],
                              json={"name": "HR+Fin", "permissions": ["payroll.read", "payroll.manage", "payroll.verify"]}).json()
@@ -581,3 +602,67 @@ def test_d3_reopen_approval_refusal_and_adjustment_record(client):
     app = client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-approve", headers=dir_h, json={})
     assert app.status_code == 200 and app.json()["status"] == "returned"
     assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()["version"] == 1
+
+
+def test_d4_salary_approval_and_not_paid_through_payroll(client):
+    s = _setup(client)
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    emp_id = s["ids"]["emp"]
+
+    # HR sets initial salary -> saved as waiting, ignored by run
+    email_service.OUTBOX.clear()
+    det = client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                      json={"annual_ctc": 600000, "effective_from": "2024-01-01"}).json()
+    sal_id = det["history"][0]["id"]
+    assert det["history"][0]["approval_status"] == "waiting"
+
+    # Emails carry no amounts
+    for msg in email_service.OUTBOX:
+        body = msg.get("Text", "") + msg.get("Html", "") + msg.get("Subject", "")
+        assert "600000" not in body and "50000" not in body and "₹" not in body
+
+    # HR cannot approve (403)
+    assert client.post(f"/api/v1/payroll/salaries/{emp_id}/{sal_id}/approve", headers=s["hr"]).status_code == 403
+
+    # Waiting salary is ignored by run
+    run = client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()
+    assert not any(x["employee"]["id"] == str(emp_id) for x in run["lines"])
+
+    # Director approves -> recalculating includes it
+    assert client.post(f"/api/v1/payroll/salaries/{emp_id}/{sal_id}/approve", headers=dir_h).status_code == 200
+    recalc = client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"]).json()
+    line = next(x for x in recalc["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(line["annual_ctc"]) == 600000
+
+    # New revision waiting -> old approved salary used + "check" problem in run
+    rev = client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                      json={"annual_ctc": 720000, "effective_from": LAST.replace(day=1).isoformat()}).json()
+    rev_id = rev["history"][0]["id"]
+    recalc2 = client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"]).json()
+    line2 = next(x for x in recalc2["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(line2["annual_ctc"]) == 600000
+    assert any(e["level"] == "warn" and "waiting for Director approval" in e["message"] for e in line2["exceptions"])
+
+    # Director cannot approve their own salary
+    with SessionLocal() as db:
+        from sqlalchemy import select
+        dir_emp_id = str(db.scalar(select(Employee.id).where(Employee.full_name == "Divya Director")))
+    dir_sal = client.post(f"/api/v1/payroll/salaries/{dir_emp_id}", headers=s["hr"],
+                          json={"annual_ctc": 1200000, "effective_from": "2024-01-01"}).json()
+    assert client.post(f"/api/v1/payroll/salaries/{dir_emp_id}/{dir_sal['history'][0]['id']}/approve", headers=dir_h).status_code == 403
+
+    # Return salary with note
+    ret = client.post(f"/api/v1/payroll/salaries/{emp_id}/{rev_id}/return", headers=dir_h, json={"note": "Check effective date"})
+    assert ret.status_code == 200 and ret.json()["history"][0]["approval_status"] == "returned"
+
+    # Not paid through payroll: only HR can set it (403 for Finance/Employee), skipped by run & not_included & payslips
+    assert client.put(f"/api/v1/payroll/salaries/{dir_emp_id}/not-paid", headers=fin_h, json={"not_paid_through_payroll": True}).status_code == 403
+    assert client.put(f"/api/v1/payroll/salaries/{dir_emp_id}/not-paid", headers=s["emp"], json={"not_paid_through_payroll": True}).status_code == 403
+    np_res = client.put(f"/api/v1/payroll/salaries/{dir_emp_id}/not-paid", headers=s["hr"], json={"not_paid_through_payroll": True})
+    assert np_res.status_code == 200 and np_res.json()["not_paid_through_payroll"] is True
+    recalc3 = client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"]).json()
+    assert not any(x["employee"]["id"] == dir_emp_id for x in recalc3["lines"])
+    assert not any(x["id"] == dir_emp_id for x in recalc3["not_included"])
+    _complete_run(client, MONTH, s["hr"], fin_h, dir_h)
+    assert client.get(f"/api/v1/payroll/payslips/{dir_emp_id}/{MONTH}/pdf", headers=s["hr"]).status_code == 404

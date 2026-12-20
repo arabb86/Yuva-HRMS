@@ -284,6 +284,20 @@ PAYROLL_EMAILS = {
         [f"{c['by']} refused reopening the {c['month']} payroll run.",
          f"Note: {c['note']}"],
     ),
+    "salary_change_submitted": lambda c, s: (
+        f"Pay change waiting for approval: {c['employee_name']}",
+        [f"{c['by']} added a salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}.",
+         "Sign in to Payroll to approve or return it."],
+    ),
+    "salary_change_approved": lambda c, s: (
+        f"Pay change approved: {c['employee_name']}",
+        [f"{c['by']} approved the salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}."],
+    ),
+    "salary_change_returned": lambda c, s: (
+        f"Pay change returned: {c['employee_name']}",
+        [f"{c['by']} returned the salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}.",
+         f"Note: {c['note']}"],
+    ),
     "payslip_ready": lambda c, s: (
         f"Your payslip for {c['month']}" + (" (corrected)" if c.get("corrected") else ""),
         [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else

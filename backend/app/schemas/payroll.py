@@ -159,6 +159,11 @@ class SalaryOut(BaseModel):
     monthly_ctc: Decimal
     overrides: dict[str, Override]
     note: str | None
+    approval_status: str
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
+    can_approve: bool = False
     created_by: str | None
     created_at: datetime
     can_delete: bool
@@ -170,6 +175,8 @@ class SalaryRow(BaseModel):
     upcoming: SalaryOut | None  # a revision from a future date
     monthly_gross: Decimal | None
     monthly_net: Decimal | None
+    not_paid_through_payroll: bool = False
+    waiting_approval: bool = False
 
 
 class SalaryDetail(BaseModel):
@@ -177,6 +184,11 @@ class SalaryDetail(BaseModel):
     history: list[SalaryOut]
     preview: PreviewOut | None  # the current salary, a full month
     can_edit: bool  # not your own
+    not_paid_through_payroll: bool = False
+
+
+class NotPaidIn(BaseModel):
+    not_paid_through_payroll: bool
 
 
 # ---------------------------------------------------------------- runs

@@ -13,6 +13,7 @@ from app.schemas.payroll import (
     ComponentOut,
     ComponentPatch,
     LineIn,
+    NotPaidIn,
     OrderIn,
     PayrollSettings,
     PayRunIn,
@@ -143,9 +144,37 @@ def salary(employee_id: uuid.UUID, request: Request, user: User = Depends(read_d
 
 
 @router.post("/payroll/salaries/{employee_id}", response_model=SalaryDetail, status_code=status.HTTP_201_CREATED)
-def add_salary(employee_id: uuid.UUID, body: SalaryIn, request: Request, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+def add_salary(employee_id: uuid.UUID, body: SalaryIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(manage_dep), db: Session = Depends(get_db)):
     emp = _employee(db, employee_id)
-    svc.add_salary(db, user, emp, body, RequestMeta.from_request(request))
+    for e in svc.add_salary(db, user, emp, body, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.salary_detail(db, user, emp)
+
+
+@router.post("/payroll/salaries/{employee_id}/{salary_id}/approve", response_model=SalaryDetail)
+def approve_salary(employee_id: uuid.UUID, salary_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                   user: User = Depends(approve_dep), db: Session = Depends(get_db)):
+    emp = _employee(db, employee_id)
+    for e in svc.review_salary(db, user, emp, salary_id, True, None, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.salary_detail(db, user, emp)
+
+
+@router.post("/payroll/salaries/{employee_id}/{salary_id}/return", response_model=SalaryDetail)
+def return_salary(employee_id: uuid.UUID, salary_id: uuid.UUID, body: ReturnRunIn, request: Request,
+                  background: BackgroundTasks, user: User = Depends(approve_dep), db: Session = Depends(get_db)):
+    emp = _employee(db, employee_id)
+    for e in svc.review_salary(db, user, emp, salary_id, False, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.salary_detail(db, user, emp)
+
+
+@router.put("/payroll/salaries/{employee_id}/not-paid", response_model=SalaryDetail)
+def set_not_paid(employee_id: uuid.UUID, body: NotPaidIn, request: Request, user: User = Depends(manage_dep),
+                 db: Session = Depends(get_db)):
+    emp = _employee(db, employee_id)
+    svc.set_not_paid_through_payroll(db, user, emp, body.not_paid_through_payroll, RequestMeta.from_request(request))
     return svc.salary_detail(db, user, emp)
 
 

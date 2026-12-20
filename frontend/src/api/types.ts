@@ -770,10 +770,14 @@ export type Override = { enabled?: boolean | null; value?: string | number | nul
 
 export type Salary = {
   id: string; effective_from: string; annual_ctc: string; monthly_ctc: string; overrides: Record<string, Override>
-  note: string | null; created_by: string | null; created_at: string; can_delete: boolean
+  note: string | null; approval_status?: 'waiting' | 'approved' | 'returned'; reviewed_by?: string | null; reviewed_at?: string | null; review_note?: string | null; can_approve?: boolean
+  created_by: string | null; created_at: string; can_delete: boolean
 }
-export type SalaryRow = { employee: EmployeeListItem; current: Salary | null; upcoming: Salary | null; monthly_gross: string | null; monthly_net: string | null }
-export type SalaryDetail = { employee: EmployeeListItem; history: Salary[]; preview: PayPreview | null; can_edit: boolean }
+export type SalaryRow = {
+  employee: EmployeeListItem; current: Salary | null; upcoming: Salary | null; monthly_gross: string | null; monthly_net: string | null
+  not_paid_through_payroll?: boolean; waiting_approval?: boolean
+}
+export type SalaryDetail = { employee: EmployeeListItem; history: Salary[]; preview: PayPreview | null; can_edit: boolean; not_paid_through_payroll?: boolean }
 
 export type RunStatus = 'draft' | 'submitted' | 'verified' | 'approved' | 'paid' | 'returned' | 'finalized'
 export type PayTotals = { people: number; on_hold: number; gross: string; employer_costs: string; deductions: string; net: string; ctc: string; blocking: number; warnings: number }

@@ -79,12 +79,13 @@ def test_payroll_overview(client):
     s = _setup(client)
     h = s["hr"]
     client.post("/api/v1/payroll/components/template", headers=h)
+    from tests.test_payroll import _approve_all_salaries, _complete_run, _finance_and_director
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
     client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=h, json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, s["ids"]["emp"], dir_h)
     client.post(f"/api/v1/payroll/runs/{MONTH}", headers=h)
     now = client.get("/api/v1/dashboard/hr", headers=h).json()["payroll"]["current"]
     assert now["status"] == "draft" and now["people"] == 1
-    from tests.test_payroll import _complete_run, _finance_and_director
-    fin_h, dir_h = _finance_and_director(client, s["admin"])
     _complete_run(client, MONTH, h, fin_h, dir_h)
     pay = client.get("/api/v1/dashboard/hr", headers=h).json()["payroll"]
     assert pay["current"]["status"] == "paid"

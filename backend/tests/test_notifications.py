@@ -293,13 +293,14 @@ def test_domain_events_create_safe_notifications(client, db):
         json={"effective_from": "2026-01-01", "annual_ctc": "1200000"},
     )
     assert sal_res.status_code == 201, sal_res.text
-    run_month = today.strftime("%Y-%m")
-    start_res = client.post(f"/api/v1/payroll/runs/{run_month}", headers=auth(hr_tok))
-    assert start_res.status_code == 201, start_res.text
-    from tests.test_payroll import _complete_run, _finance_and_director
+    from tests.test_payroll import _approve_all_salaries, _complete_run, _finance_and_director
     adm_code, _, _ = make_user(["super_admin"], name="Sys Admin", email="sysadmin.notif@example.com")
     adm_tok = login(client, adm_code)["access_token"]
     fin_h, dir_h = _finance_and_director(client, auth(adm_tok))
+    _approve_all_salaries(client, emp_id, dir_h)
+    run_month = today.strftime("%Y-%m")
+    start_res = client.post(f"/api/v1/payroll/runs/{run_month}", headers=auth(hr_tok))
+    assert start_res.status_code == 201, start_res.text
     _complete_run(client, run_month, auth(hr_tok), fin_h, dir_h)
     emp_notifs = client.get("/api/v1/notifications", headers=auth(emp_tok)).json()
     payslip_notifs = [n for n in emp_notifs if n["kind"] == "payslip_ready"]

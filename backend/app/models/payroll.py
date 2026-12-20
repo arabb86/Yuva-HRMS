@@ -73,6 +73,12 @@ class SalaryComponent(UUIDPk, Timestamps, Base):
     description: Mapped[str | None] = mapped_column(String(300))
 
 
+class SalaryApprovalStatus(str, enum.Enum):
+    waiting = "waiting"
+    approved = "approved"
+    returned = "returned"
+
+
 class EmployeeSalary(UUIDPk, Base):
     """A salary from a date. A revision is a new row; the old ones are the history."""
 
@@ -88,6 +94,12 @@ class EmployeeSalary(UUIDPk, Base):
     # Per-employee differences: {component_id: {"enabled": true/false, "value": "1234.00"}}
     overrides: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     note: Mapped[str | None] = mapped_column(String(300))
+    approval_status: Mapped[SalaryApprovalStatus] = mapped_column(
+        Enum(SalaryApprovalStatus, name="salary_approval_status"), nullable=False, default=SalaryApprovalStatus.waiting
+    )
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(String(500))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

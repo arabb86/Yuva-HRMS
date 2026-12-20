@@ -38,7 +38,13 @@ from app.models import (
     SalaryComponent,
     User,
 )
-from app.models.payroll import EDITABLE_RUN_STATUSES, LOCKED_RUN_STATUSES, PayrollReopenRequest, ReopenStatus
+from app.models.payroll import (
+    EDITABLE_RUN_STATUSES,
+    LOCKED_RUN_STATUSES,
+    PayrollReopenRequest,
+    ReopenStatus,
+    SalaryApprovalStatus,
+)
 from app.schemas.payroll import (
     ComponentIn,
     ComponentOut,
@@ -250,16 +256,43 @@ def preview(db: Session, annual_ctc: Decimal, overrides: dict) -> PreviewOut:
 
 # ---------------------------------------------------------------- salaries
 
-def _salary_out(db: Session, s: EmployeeSalary, names: dict) -> SalaryOut:
+def _salary_out(db: Session, s: EmployeeSalary, names: dict, actor: User | None = None) -> SalaryOut:
     used = db.scalar(select(PayrollLine.id).where(PayrollLine.salary_id == s.id).limit(1)) is not None
-    return SalaryOut(id=s.id, effective_from=s.effective_from, annual_ctc=s.annual_ctc, monthly_ctc=(s.annual_ctc / 12).quantize(Decimal("1")),
-                     overrides={k: Override(**v) for k, v in (s.overrides or {}).items()}, note=s.note,
-                     created_by=names.get(s.created_by_id), created_at=s.created_at, can_delete=not used)
+    can_app = (
+        actor is not None
+        and "payroll.approve" in actor.permission_codes
+        and actor.employee_id != s.employee_id
+        and s.approval_status == SalaryApprovalStatus.waiting
+    )
+    return SalaryOut(
+        id=s.id,
+        effective_from=s.effective_from,
+        annual_ctc=s.annual_ctc,
+        monthly_ctc=(s.annual_ctc / 12).quantize(Decimal("1")),
+        overrides={k: Override(**v) for k, v in (s.overrides or {}).items()},
+        note=s.note,
+        approval_status=s.approval_status.value,
+        reviewed_by=names.get(s.reviewed_by_id),
+        reviewed_at=s.reviewed_at,
+        review_note=s.review_note,
+        can_approve=can_app,
+        created_by=names.get(s.created_by_id),
+        created_at=s.created_at,
+        can_delete=not used,
+    )
 
 
 def salary_on(db: Session, emp_id: uuid.UUID, d: date) -> EmployeeSalary | None:
-    return db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp_id, EmployeeSalary.effective_from <= d)
-                     .order_by(EmployeeSalary.effective_from.desc()).limit(1))
+    return db.scalar(
+        select(EmployeeSalary)
+        .where(
+            EmployeeSalary.employee_id == emp_id,
+            EmployeeSalary.effective_from <= d,
+            EmployeeSalary.approval_status == SalaryApprovalStatus.approved,
+        )
+        .order_by(EmployeeSalary.effective_from.desc())
+        .limit(1)
+    )
 
 
 def list_salaries(db: Session) -> list[SalaryRow]:
@@ -270,25 +303,55 @@ def list_salaries(db: Session) -> list[SalaryRow]:
     rows = []
     for p in people:
         cur = salary_on(db, p.id, today)
-        nxt = db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == p.id, EmployeeSalary.effective_from > today)
-                        .order_by(EmployeeSalary.effective_from).limit(1))
-        names = _names(db, {cur.created_by_id if cur else None, nxt.created_by_id if nxt else None})
+        nxt = db.scalar(
+            select(EmployeeSalary)
+            .where(
+                EmployeeSalary.employee_id == p.id,
+                EmployeeSalary.effective_from > today,
+                EmployeeSalary.approval_status == SalaryApprovalStatus.approved,
+            )
+            .order_by(EmployeeSalary.effective_from)
+            .limit(1)
+        )
+        waiting = db.scalar(
+            select(EmployeeSalary.id)
+            .where(EmployeeSalary.employee_id == p.id, EmployeeSalary.approval_status == SalaryApprovalStatus.waiting)
+            .limit(1)
+        ) is not None
+        names = _names(db, {
+            cur.created_by_id if cur else None,
+            cur.reviewed_by_id if cur else None,
+            nxt.created_by_id if nxt else None,
+            nxt.reviewed_by_id if nxt else None,
+        })
         gross = net = None
         if cur:
             r = calculate(comps_for(comps, cur.overrides), cur.annual_ctc)
             gross, net = r.gross, r.net
-        rows.append(SalaryRow(employee=emp_service.to_list_item(p), current=_salary_out(db, cur, names) if cur else None,
-                              upcoming=_salary_out(db, nxt, names) if nxt else None, monthly_gross=gross, monthly_net=net))
+        rows.append(SalaryRow(
+            employee=emp_service.to_list_item(p),
+            current=_salary_out(db, cur, names) if cur else None,
+            upcoming=_salary_out(db, nxt, names) if nxt else None,
+            monthly_gross=gross,
+            monthly_net=net,
+            not_paid_through_payroll=bool(p.not_paid_through_payroll),
+            waiting_approval=waiting,
+        ))
     return rows
 
 
 def salary_detail(db: Session, actor: User, emp: Employee) -> SalaryDetail:
     history = db.scalars(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp.id)
                          .order_by(EmployeeSalary.effective_from.desc())).all()
-    names = _names(db, {h.created_by_id for h in history})
+    names = _names(db, {h.created_by_id for h in history} | {h.reviewed_by_id for h in history})
     cur = salary_on(db, emp.id, att.org_today()) or (history[-1] if history else None)
-    return SalaryDetail(employee=emp_service.to_list_item(emp), history=[_salary_out(db, h, names) for h in history],
-                        preview=preview(db, cur.annual_ctc, cur.overrides) if cur else None, can_edit=actor.employee_id != emp.id)
+    return SalaryDetail(
+        employee=emp_service.to_list_item(emp),
+        history=[_salary_out(db, h, names, actor) for h in history],
+        preview=preview(db, cur.annual_ctc, cur.overrides) if cur else None,
+        can_edit=actor.employee_id != emp.id,
+        not_paid_through_payroll=bool(emp.not_paid_through_payroll),
+    )
 
 
 def _finalized_month_covering(db: Session, d: date) -> PayrollRun | None:
@@ -298,7 +361,46 @@ def _finalized_month_covering(db: Session, d: date) -> PayrollRun | None:
     ).limit(1))
 
 
-def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: RequestMeta) -> None:
+def _notify_salary_perm(
+    db: Session,
+    permission: str,
+    *,
+    actor: User,
+    emp: Employee,
+    kind: str,
+    text: str,
+    email_template: str,
+    email_context: dict,
+) -> list[OutgoingEmail]:
+    holders = notif.users_with_permission(db, permission)
+    excluded = {uid for uid in (actor.employee_id, emp.id) if uid}
+    targets = [u for u in holders if u.employee_id not in excluded]
+    if not targets:
+        targets = [u for u in holders if u.employee_id != emp.id]
+    emails: list[OutgoingEmail] = []
+    recipient_ids: list[uuid.UUID] = []
+    for u in targets:
+        u_emp = u.employee
+        addr = (u_emp.work_email or u_emp.personal_email) if u_emp else u.email
+        if addr:
+            ctx = {**email_context, "full_name": u_emp.full_name if u_emp else u.email}
+            emails.append(queue_email(db, to=addr, template=email_template, related_user_id=u.id, context=ctx))
+        recipient_ids.append(u.id)
+    if recipient_ids:
+        notif.notify_many(
+            db,
+            recipient_ids,
+            kind,
+            "payroll",
+            text,
+            link=f"/hr/payroll/salaries?employee={emp.id}",
+            entity=("employee", emp.id),
+            actor_id=actor.id,
+        )
+    return emails
+
+
+def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: RequestMeta) -> list[OutgoingEmail]:
     _not_self(actor, emp.id, "salary")
     locked = _finalized_month_covering(db, data.effective_from)
     if locked:
@@ -309,8 +411,15 @@ def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: Re
     known = {str(i) for i in db.scalars(select(SalaryComponent.id)).all()}
     overrides = {str(k): v.model_dump(mode="json", exclude_none=True) for k, v in data.overrides.items()
                  if str(k) in known and (v.enabled is not None or v.value is not None)}
-    s = EmployeeSalary(employee_id=emp.id, effective_from=data.effective_from, annual_ctc=data.annual_ctc, overrides=overrides,
-                       note=data.note, created_by_id=actor.id)
+    s = EmployeeSalary(
+        employee_id=emp.id,
+        effective_from=data.effective_from,
+        annual_ctc=data.annual_ctc,
+        overrides=overrides,
+        note=data.note,
+        approval_status=SalaryApprovalStatus.waiting,
+        created_by_id=actor.id,
+    )
     db.add(s)
     try:
         db.flush()
@@ -320,10 +429,91 @@ def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: Re
                        {"effective_from": "Already has a salary."}) from None
     prev = db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp.id, EmployeeSalary.effective_from < data.effective_from)
                      .order_by(EmployeeSalary.effective_from.desc()).limit(1))
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    emails = _notify_salary_perm(
+        db,
+        "payroll.approve",
+        actor=actor,
+        emp=emp,
+        kind="salary_change_submitted",
+        text=f"Pay change for {emp.full_name} ({emp.employee_code}) is waiting for approval",
+        email_template="salary_change_submitted",
+        email_context={
+            "employee_name": emp.full_name,
+            "employee_code": emp.employee_code,
+            "effective_from": data.effective_from.isoformat(),
+            "by": actor_name,
+        },
+    )
     audit.record(db, "payroll.salary.set", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "effective_from": data.effective_from.isoformat(),
                           "annual_ctc": str(data.annual_ctc), "previous_ctc": str(prev.annual_ctc) if prev else None,
                           "overrides": len(overrides)})
+    db.commit()
+    return emails
+
+
+def review_salary(db: Session, actor: User, emp: Employee, salary_id: uuid.UUID, approve_sal: bool, note: str | None,
+                  meta: RequestMeta) -> list[OutgoingEmail]:
+    _not_self(actor, emp.id, "salary")
+    s = db.get(EmployeeSalary, salary_id)
+    if s is None or s.employee_id != emp.id:
+        raise not_found("Salary not found.")
+    if s.approval_status != SalaryApprovalStatus.waiting:
+        raise conflict("already_reviewed", "This salary change has already been reviewed.")
+    if not approve_sal and (not note or len(note.strip()) < 3):
+        raise bad_request("note_required", "Add a short reason for returning this salary.", {"note": "Required when returning."})
+    s.approval_status = SalaryApprovalStatus.approved if approve_sal else SalaryApprovalStatus.returned
+    s.reviewed_by_id = actor.id
+    s.reviewed_at = _now()
+    s.review_note = note
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    if approve_sal:
+        emails = _notify_salary_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            emp=emp,
+            kind="salary_change_approved",
+            text=f"Pay change for {emp.full_name} ({emp.employee_code}) was approved",
+            email_template="salary_change_approved",
+            email_context={
+                "employee_name": emp.full_name,
+                "employee_code": emp.employee_code,
+                "effective_from": s.effective_from.isoformat(),
+                "by": actor_name,
+            },
+        )
+        audit.record(db, "payroll.salary.approved", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "effective_from": s.effective_from.isoformat()})
+    else:
+        emails = _notify_salary_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            emp=emp,
+            kind="salary_change_returned",
+            text=f"Pay change for {emp.full_name} ({emp.employee_code}) was returned",
+            email_template="salary_change_returned",
+            email_context={
+                "employee_name": emp.full_name,
+                "employee_code": emp.employee_code,
+                "effective_from": s.effective_from.isoformat(),
+                "by": actor_name,
+                "note": note,
+            },
+        )
+        audit.record(db, "payroll.salary.returned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "effective_from": s.effective_from.isoformat(), "note": note})
+    db.commit()
+    return emails
+
+
+def set_not_paid_through_payroll(db: Session, actor: User, emp: Employee, value: bool, meta: RequestMeta) -> None:
+    _not_self(actor, emp.id, "salary")
+    emp.not_paid_through_payroll = value
+    audit.record(db, "payroll.employee.not_paid_toggled", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "not_paid_through_payroll": value})
     db.commit()
 
 
@@ -460,10 +650,21 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
     if not emp.bank_account_encrypted or not emp.bank_ifsc:
         issues.append({"level": "warn", "message": "No bank account on file."})
     changed = db.scalar(select(EmployeeSalary.effective_from).where(
-        EmployeeSalary.employee_id == emp.id, EmployeeSalary.effective_from > start, EmployeeSalary.effective_from <= end))
+        EmployeeSalary.employee_id == emp.id,
+        EmployeeSalary.effective_from > start,
+        EmployeeSalary.effective_from <= end,
+        EmployeeSalary.approval_status == SalaryApprovalStatus.approved,
+    ))
     if changed:
         issues.append({"level": "warn", "message": f"Salary changed on {changed.strftime('%d %b')}; the whole month uses the new "
                                                    "salary. Add a manual amount if part of the month should differ."})
+    waiting_sal = db.scalar(select(EmployeeSalary.id).where(
+        EmployeeSalary.employee_id == emp.id,
+        EmployeeSalary.effective_from <= end,
+        EmployeeSalary.approval_status == SalaryApprovalStatus.waiting,
+    ).limit(1)) is not None
+    if waiting_sal:
+        issues.append({"level": "warn", "message": "Salary change waiting for Director approval."})
     if inputs["correctable_absent_days"] > 0:
         issues.append({"level": "warn", "message": f"Absent, still correctable ({inputs['correctable_absent_days']} d)"})
     from app.services import monthly_timesheets as mts
@@ -493,6 +694,8 @@ def _people_for(db: Session, start: date, end: date) -> tuple[list[Employee], li
     ).order_by(Employee.full_name)).unique().all()
     paid, missing = [], []
     for p in people:
+        if p.not_paid_through_payroll:
+            continue
         (paid if salary_on(db, p.id, min(end, p.date_of_exit) if p.date_of_exit else end) else missing).append(p)
     return paid, missing
 

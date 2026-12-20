@@ -25,6 +25,12 @@ export const salaries = () => api<SalaryRow[]>('/payroll/salaries')
 export const salary = (employeeId: string) => api<SalaryDetail>(`/payroll/salaries/${employeeId}`)
 export const addSalary = (employeeId: string, body: { annual_ctc: number; effective_from: string; overrides: Record<string, Override>; note: string | null }) =>
   api<SalaryDetail>(`/payroll/salaries/${employeeId}`, { method: 'POST', body })
+export const approveSalary = (employeeId: string, salaryId: string) =>
+  api<SalaryDetail>(`/payroll/salaries/${employeeId}/${salaryId}/approve`, { method: 'POST' })
+export const returnSalary = (employeeId: string, salaryId: string, note: string) =>
+  api<SalaryDetail>(`/payroll/salaries/${employeeId}/${salaryId}/return`, { method: 'POST', body: { note } })
+export const setNotPaid = (employeeId: string, not_paid_through_payroll: boolean) =>
+  api<SalaryDetail>(`/payroll/salaries/${employeeId}/not-paid`, { method: 'PUT', body: { not_paid_through_payroll } })
 export const deleteSalary = (employeeId: string, salaryId: string) => api<SalaryDetail>(`/payroll/salaries/${employeeId}/${salaryId}`, { method: 'DELETE' })
 
 /* Runs */
