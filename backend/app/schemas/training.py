@@ -22,12 +22,47 @@ def _text(cls, v: str | None) -> str | None:
 
 # ---------------------------------------------------------------- programs (HR)
 
+class QuizQuestionIn(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+    options: list[str] = Field(min_length=2, max_length=10)
+    correct_index: int = Field(ge=0, le=9)
+
+    clean_q = field_validator("question")(classmethod(_strip))
+
+
+class QuizQuestionPublic(BaseModel):
+    question: str
+    options: list[str]
+
+
+class QuizSubmitIn(BaseModel):
+    answers: list[int] = Field(min_length=1, max_length=100)
+
+
+class QuizAttemptOut(BaseModel):
+    id: uuid.UUID
+    step_id: uuid.UUID
+    attempt_number: int
+    score_percent: int
+    passed: bool
+    submitted_at: datetime
+
+
+class TrainingEventOut(BaseModel):
+    action: str
+    note: str | None = None
+    by: str | None = None
+    at: datetime
+
+
 class ProgramIn(BaseModel):
     title: str = Field(min_length=3, max_length=150)
     description: str | None = Field(default=None, max_length=4000)
     for_new_joiners: bool = False
     is_mandatory: bool = False
     due_days: int | None = Field(default=None, ge=1, le=365)
+    pass_mark_percent: int = Field(default=80, ge=1, le=100)
+    max_attempts: int = Field(default=3, ge=1, le=20)
 
     clean_title = field_validator("title")(classmethod(_strip))
     clean_desc = field_validator("description")(classmethod(_text))
@@ -35,15 +70,19 @@ class ProgramIn(BaseModel):
 
 class ProgramPatch(ProgramIn):
     status: ProgramStatus | None = None
+    is_mandatory: bool | None = None
+    pass_mark_percent: int | None = Field(default=None, ge=1, le=100)
+    max_attempts: int | None = Field(default=None, ge=1, le=20)
 
 
 class StepIn(BaseModel):
-    """Text and link steps (checked in the service). Documents are uploaded as a form."""
+    """Text, link and quiz steps (checked in the service). Documents are uploaded as a form."""
 
-    kind: Literal["text", "link"]
+    kind: Literal["text", "link", "quiz"]
     title: str = Field(min_length=2, max_length=150)
     body: str | None = Field(default=None, max_length=20000)
     url: str | None = Field(default=None, max_length=1000)
+    quiz_questions: list[QuizQuestionIn] | None = None
 
     clean_title = field_validator("title", "url")(classmethod(_strip))
     clean_body = field_validator("body")(classmethod(_text))
@@ -53,6 +92,7 @@ class StepPatch(BaseModel):
     title: str = Field(min_length=2, max_length=150)
     body: str | None = Field(default=None, max_length=20000)
     url: str | None = Field(default=None, max_length=1000)
+    quiz_questions: list[QuizQuestionIn] | None = None
 
     clean_title = field_validator("title", "url")(classmethod(_strip))
     clean_body = field_validator("body")(classmethod(_text))
@@ -72,6 +112,7 @@ class StepOut(BaseModel):
     file_name: str | None
     file_type: str | None
     file_size: int | None
+    quiz_questions: list[QuizQuestionIn | QuizQuestionPublic] | None = None
 
 
 class Counts(BaseModel):
@@ -90,6 +131,8 @@ class ProgramListItem(BaseModel):
     for_new_joiners: bool
     is_mandatory: bool = False
     due_days: int | None
+    pass_mark_percent: int = 80
+    max_attempts: int = 3
     step_count: int
     counts: Counts
     updated_at: datetime
@@ -149,6 +192,12 @@ class AssignmentOut(BaseModel):
     overdue: bool
     can_unassign: bool = False
     can_complete: bool = False
+    attempts_used: int = 0
+    attempts_allowed: int = 3
+    best_score: int | None = None
+    quiz_passed: bool = False
+    quiz_locked: bool = False
+    extra_attempts: int = 0
 
 
 class StepProgressOut(StepOut):
@@ -159,6 +208,8 @@ class StepProgressOut(StepOut):
 class AssignmentDetail(AssignmentOut):
     description: str | None
     steps: list[StepProgressOut]
+    quiz_attempts: list[QuizAttemptOut] = []
+    events: list[TrainingEventOut] = []
     can_tick: bool = False
 
 

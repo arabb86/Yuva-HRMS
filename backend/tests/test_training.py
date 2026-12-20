@@ -293,3 +293,52 @@ def test_f1_mandatory_course_requires_quiz_to_publish(client):
     # Non-mandatory course publishes as today
     opt = _steps(client, h, _program(client, h, title="Optional Tips")["id"])
     _publish(client, h, opt)
+
+
+def test_f2_quiz_answers_hidden_attempts_lock_hr_reset_and_manager_blocked(client):
+    s = _setup(client)
+    h = s["hr"]
+    emp_h = s["emp"]
+    mgr_code, _, _ = make_user(["manager"], name="Manoj Mgr", email="manoj.f2@example.com")
+    mgr_h = auth(login(client, mgr_code)["access_token"])
+
+    prog = client.post("/api/v1/training/programs", headers=h, json={
+        "title": "InfoSec Quiz",
+        "is_mandatory": True,
+        "pass_mark_percent": 100,
+        "max_attempts": 1,
+    }).json()
+    with_step = client.post(f"/api/v1/training/programs/{prog['id']}/steps", headers=h, json={
+        "kind": "quiz",
+        "title": "Assessment",
+        "quiz_questions": [
+            {"question": "Lock screen?", "options": ["Never", "Always"], "correct_index": 1},
+            {"question": "Share password?", "options": ["No", "Yes"], "correct_index": 0},
+        ],
+    }).json()
+    step_id = with_step["steps"][0]["id"]
+    _publish(client, h, with_step)
+    client.post(f"/api/v1/training/programs/{prog['id']}/assign", headers=h, json={"employee_ids": [s["ids"]["emp"]]})
+
+    aid = client.get("/api/v1/me/training", headers=emp_h).json()[0]["id"]
+    det = client.get(f"/api/v1/me/training/{aid}", headers=emp_h).json()
+    # Correct answers are never sent to the browser
+    for q in det["steps"][0]["quiz_questions"]:
+        assert "correct_index" not in q
+
+    # Attempt 1 fails (50% < 100%)
+    fail = client.post(f"/api/v1/me/training/{aid}/steps/{step_id}/quiz", headers=emp_h, json={"answers": [0, 0]})
+    assert fail.status_code == 200 and fail.json()["quiz_locked"] is True and fail.json()["best_score"] == 50
+
+    # Extra attempt after limit is refused (409)
+    assert client.post(f"/api/v1/me/training/{aid}/steps/{step_id}/quiz", headers=emp_h, json={"answers": [1, 0]}).status_code == 409
+
+    # HR allows another attempt with a reason -> employee can submit and pass -> ticks step and completes
+    rem = client.post(f"/api/v1/training/assignments/{aid}/allow-attempt", headers=h, json={"note": "Coaching completed"})
+    assert rem.status_code == 200 and rem.json()["quiz_locked"] is False and rem.json()["extra_attempts"] == 1
+    pas = client.post(f"/api/v1/me/training/{aid}/steps/{step_id}/quiz", headers=emp_h, json={"answers": [1, 0]})
+    assert pas.status_code == 200 and pas.json()["quiz_passed"] is True and pas.json()["state"] == "completed"
+
+    # Manager cannot see training results (403 on HR tracker / 404 on employee endpoint)
+    assert client.get("/api/v1/training/assignments", headers=mgr_h).status_code == 403
+    assert client.get(f"/api/v1/me/training/{aid}", headers=mgr_h).status_code == 404

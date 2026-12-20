@@ -19,6 +19,7 @@ from app.schemas.training import (
     ProgramListItem,
     ProgramOut,
     ProgramPatch,
+    QuizSubmitIn,
     ReorderIn,
     StepIn,
     StepPatch,
@@ -58,6 +59,14 @@ def my_one(aid: uuid.UUID, user: User = Depends(me_dep), db: Session = Depends(g
 def tick(aid: uuid.UUID, sid: uuid.UUID, body: TickIn, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
     a = svc.my_assignment(db, user, aid)
     svc.tick(db, user, a, sid, body.done, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/me/training/{aid}/steps/{sid}/quiz", response_model=AssignmentDetail)
+def submit_quiz(aid: uuid.UUID, sid: uuid.UUID, body: QuizSubmitIn, request: Request,
+                user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    a = svc.my_assignment(db, user, aid)
+    svc.submit_quiz(db, user, a, sid, body.answers, RequestMeta.from_request(request))
     return svc.detail(db, a, user)
 
 
@@ -177,6 +186,13 @@ def assignment(aid: uuid.UUID, user: User = Depends(hr_dep), db: Session = Depen
 def complete(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
     a = svc.get_assignment(db, aid)
     svc.complete(db, a, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/allow-attempt", response_model=AssignmentDetail)
+def allow_attempt(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.allow_another_attempt(db, a, body.note, user, RequestMeta.from_request(request))
     return svc.detail(db, a, user)
 
 
