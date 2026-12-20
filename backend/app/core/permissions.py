@@ -9,8 +9,7 @@ Roles (decided 11 Nov 2026):
 There is no Manager role. The System Admin can add custom roles (e.g. CEO, CFO) with any of these permissions.
 Requests from people who hold a module's "manage" permission (i.e. HR) are decided by one person the
 System Admin names; that person gets the derived permission APPROVE_HR (never stored on a role).
-A payroll approval step (a second person approving before finalising) isn't built; when it is, it gets its own
-permission. Until then HR (payroll.manage) finalises (11 Nov 2026).
+A payroll run is prepared by HR, verified and paid by Finance (payroll.verify), and approved by the Director (payroll.approve).
 """
 
 from typing import Final
@@ -35,6 +34,8 @@ PERMISSIONS: Final[dict[str, str]] = {
     "training.manage": "Manage training programs and assignments",
     "payroll.read": "View payroll runs and salary data",
     "payroll.manage": "Configure and run payroll",
+    "payroll.verify": "Verify payroll and record salary payment (Finance)",
+    "payroll.approve": "Approve payroll and salary changes (Director)",
     # Manager (direct reports only, 20 Nov 2026)
     "team.read": "View own team members and their work details",
     "team.approve": "Approve leave, timesheets and attendance requests for own team",
@@ -52,7 +53,7 @@ PERMISSIONS: Final[dict[str, str]] = {
 APPROVE_HR: Final = "approvals.hr_requests"
 
 SELF_SERVICE: Final = {p for p in PERMISSIONS if p.startswith("me.")}
-PAYROLL: Final = {"payroll.read", "payroll.manage"}
+PAYROLL: Final = {"payroll.read", "payroll.manage", "payroll.verify", "payroll.approve"}
 
 ROLES: Final[dict[str, dict]] = {
     "super_admin": {
@@ -74,7 +75,7 @@ ROLES: Final[dict[str, dict]] = {
             "leave.manage",
             "timesheets.manage",
             "payroll.read",
-            "payroll.manage",  # HR prepares and finalises payroll; there is no separate approval (10 Nov 2026)
+            "payroll.manage",  # HR prepares payroll; Finance verifies and pays, Director approves
             "training.manage",
         }
         | SELF_SERVICE,
