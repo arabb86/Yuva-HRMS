@@ -86,6 +86,8 @@ class TrainingAssignment(UUIDPk, Base):
     completed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     completion_note: Mapped[str | None] = mapped_column(String(500))  # when HR marks it complete
     extra_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    overdue_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    overdue_escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     program: Mapped[TrainingProgram] = relationship(lazy="joined")
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

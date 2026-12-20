@@ -342,3 +342,82 @@ def test_f2_quiz_answers_hidden_attempts_lock_hr_reset_and_manager_blocked(clien
     # Manager cannot see training results (403 on HR tracker / 404 on employee endpoint)
     assert client.get("/api/v1/training/assignments", headers=mgr_h).status_code == 403
     assert client.get(f"/api/v1/me/training/{aid}", headers=mgr_h).status_code == 404
+
+
+def test_f3_overdue_reminder_and_escalation_job(client, monkeypatch):
+    from datetime import timedelta
+
+    from app.services import email as email_service
+    from app.services import training as tr_svc
+
+    s = _setup(client)
+    h = s["hr"]
+    mgr_code, _, _ = make_user(["manager"], name="Manoj Mgr", email="manoj.f3@example.com")
+    with SessionLocal() as db:
+        from sqlalchemy import select
+        mgr_id = db.scalar(select(Employee.id).where(Employee.full_name == "Manoj Mgr"))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_id
+        db.commit()
+
+    p = _steps(client, h, _program(client, h, title="Safety Course")["id"])
+    _publish(client, h, p)
+    today = tr_svc.org_today()
+    client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={
+        "employee_ids": [s["ids"]["emp"], s["ids"]["ops"]],
+        "due_date": (today + timedelta(days=1)).isoformat(),
+    })
+
+    # Complete ops's assignment -> never reminded
+    ops_aid = client.get("/api/v1/me/training", headers=s["ops"]).json()[0]["id"]
+    client.post(f"/api/v1/training/assignments/{ops_aid}/complete", headers=h, json={"note": "Completed externally"})
+
+    # Day after due date (today + 2): employee gets reminder once
+    monkeypatch.setattr(tr_svc, "org_today", lambda: today + timedelta(days=2))
+    email_service.OUTBOX.clear()
+    with SessionLocal() as db:
+        for e in tr_svc.send_overdue_reminders_and_escalations(db):
+            email_service.deliver(e)
+    assert [m["To"] for m in email_service.OUTBOX] == ["esha@example.com"]
+    # Running again sends nothing
+    email_service.OUTBOX.clear()
+    with SessionLocal() as db:
+        assert tr_svc.send_overdue_reminders_and_escalations(db) == []
+
+    # 7 days after reminder (today + 9): active manager + HR get escalation once; no progress/scores in manager email
+    monkeypatch.setattr(tr_svc, "org_today", lambda: today + timedelta(days=9))
+    with SessionLocal() as db:
+        for e in tr_svc.send_overdue_reminders_and_escalations(db):
+            email_service.deliver(e)
+    recipients = {m["To"] for m in email_service.OUTBOX}
+    assert "manoj.f3@example.com" in recipients
+    mgr_msg = next(m for m in email_service.OUTBOX if m["To"] == "manoj.f3@example.com")
+    mgr_body = str(mgr_msg)
+    assert "Esha Nair" in mgr_body and "Safety Course" in mgr_body
+    assert "score" not in mgr_body.lower() and "step" not in mgr_body.lower()
+
+    # Running again sends nothing
+    email_service.OUTBOX.clear()
+    with SessionLocal() as db:
+        assert tr_svc.send_overdue_reminders_and_escalations(db) == []
+
+    # Without active manager: HR only
+    with SessionLocal() as db:
+        emp2 = db.get(Employee, s["ids"]["eng2"])
+        emp2.reporting_manager_id = None
+        db.commit()
+    r_asg = client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={
+        "employee_ids": [s["ids"]["eng2"]],
+        "due_date": (today + timedelta(days=10)).isoformat(),
+    })
+    assert r_asg.status_code == 200 and r_asg.json()["added"] == 1
+    monkeypatch.setattr(tr_svc, "org_today", lambda: today + timedelta(days=11))
+    with SessionLocal() as db:
+        tr_svc.send_overdue_reminders_and_escalations(db)
+    monkeypatch.setattr(tr_svc, "org_today", lambda: today + timedelta(days=19))
+    email_service.OUTBOX.clear()
+    with SessionLocal() as db:
+        for e in tr_svc.send_overdue_reminders_and_escalations(db):
+            email_service.deliver(e)
+    assert all(m["To"] != "manoj.f3@example.com" for m in email_service.OUTBOX)
+    assert len(email_service.OUTBOX) >= 1

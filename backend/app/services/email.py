@@ -349,6 +349,19 @@ TRAINING_EMAILS = {
          f"Please finish it by {c['due']}." if c.get("due") else "There is no due date.",
          "Sign in and open My training to start."],
     ),
+    "training_overdue_reminder": lambda c, s: (
+        f"Training overdue: {c['title']}",
+        [f"Your assigned training ({c['title']}) was due on {c['due_date']}.",
+         "Please complete it as soon as possible."],
+    ),
+    "training_overdue_escalation_manager": lambda c, s: (
+        f"Overdue training: {c['employee_name']} — {c['title']}",
+        [f"{c['employee_name']} has not completed {c['title']}, which was due on {c['due_date']}."],
+    ),
+    "training_overdue_escalation_hr": lambda c, s: (
+        f"Overdue training escalated: {c['employee_name']} ({c['employee_code']}) — {c['title']}",
+        [f"{c['employee_name']} ({c['employee_code']}) has not completed {c['title']} (due {c['due_date']})."],
+    ),
 }
 
 TIMESHEET_EMAILS = {

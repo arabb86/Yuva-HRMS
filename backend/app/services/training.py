@@ -719,3 +719,85 @@ def tracker(db: Session, viewer: User, *, program_id: uuid.UUID | None, departme
     rows = db.scalars(stmt.order_by(TrainingAssignment.completed_at.is_not(None), TrainingAssignment.due_date.asc().nulls_last(),
                                     Employee.full_name).limit(2000)).unique().all()
     return _outs(db, list(rows), viewer)
+
+
+def send_overdue_reminders_and_escalations(db: Session) -> list[OutgoingEmail]:
+    """Daily job (F3): remind employee 1 day after due_date; escalate to manager + HR 7 days later."""
+    today = org_today()
+    now = _now()
+    emails: list[OutgoingEmail] = []
+    open_rows = db.scalars(
+        select(TrainingAssignment).where(
+            TrainingAssignment.completed_at.is_(None),
+            TrainingAssignment.due_date.is_not(None),
+            TrainingAssignment.due_date < today,
+        )
+    ).unique().all()
+
+    hr_users = notif.users_with_permission(db, "training.manage")
+    for a in open_rows:
+        emp = a.employee
+        if emp.employment_status != EmploymentStatus.active:
+            continue
+        due_str = a.due_date.isoformat()
+        if a.overdue_reminded_at is None and today >= a.due_date + timedelta(days=1):
+            a.overdue_reminded_at = now
+            if emp.user is not None and emp.user.is_active:
+                addr = emp.work_email or emp.personal_email
+                if addr:
+                    emails.append(
+                        queue_email(
+                            db,
+                            to=addr,
+                            template="training_overdue_reminder",
+                            related_user_id=emp.user.id,
+                            context={"full_name": emp.full_name, "title": a.program.title, "due_date": due_str},
+                        )
+                    )
+                notif.notify(
+                    db,
+                    emp.user.id,
+                    "training_overdue_reminder",
+                    "training",
+                    f"Your training ({a.program.title}) was due on {due_str}",
+                    link=f"/me/training/{a.id}",
+                    entity=("training_assignment", a.id),
+                )
+
+        if a.overdue_reminded_at is not None and a.overdue_escalated_at is None:
+            rem_date = (a.overdue_reminded_at + timedelta(minutes=get_settings().org_utc_offset_minutes)).date()
+            if today >= max(a.due_date + timedelta(days=8), rem_date + timedelta(days=7)):
+                a.overdue_escalated_at = now
+                if emp.reporting_manager_id:
+                    mgr = db.get(Employee, emp.reporting_manager_id)
+                    if mgr and mgr.employment_status == EmploymentStatus.active and mgr.user and mgr.user.is_active:
+                        m_addr = mgr.work_email or mgr.personal_email
+                        if m_addr:
+                            emails.append(
+                                queue_email(
+                                    db,
+                                    to=m_addr,
+                                    template="training_overdue_escalation_manager",
+                                    related_user_id=mgr.user.id,
+                                    context={"full_name": mgr.full_name, "employee_name": emp.full_name,
+                                             "title": a.program.title, "due_date": due_str},
+                                )
+                            )
+                for hu in hr_users:
+                    if hu.employee_id == emp.id:
+                        continue
+                    h_addr = (hu.employee.work_email or hu.employee.personal_email) if hu.employee else hu.email
+                    if h_addr:
+                        emails.append(
+                            queue_email(
+                                db,
+                                to=h_addr,
+                                template="training_overdue_escalation_hr",
+                                related_user_id=hu.id,
+                                context={"full_name": hu.employee.full_name if hu.employee else hu.email,
+                                         "employee_name": emp.full_name, "employee_code": emp.employee_code,
+                                         "title": a.program.title, "due_date": due_str},
+                            )
+                        )
+    db.commit()
+    return emails
