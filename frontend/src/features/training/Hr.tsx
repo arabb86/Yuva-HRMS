@@ -38,7 +38,10 @@ export function HrTrainingPage() {
         <Segmented label="View" value={view} onChange={set} options={[{ value: 'programs', label: 'Trainings' }, { value: 'progress', label: 'Progress' }]} />
       </div>
       {view === 'progress' ? (
-        <Card><Tracker departments={depts.data} programs={all.data?.filter((p) => p.counts.assigned > 0)} /></Card>
+        <div className="flex flex-col gap-6">
+          <Card><Tracker departments={depts.data} programs={all.data?.filter((p) => p.counts.assigned > 0)} /></Card>
+          <HrRecommendationsCard />
+        </div>
       ) : <ProgramList onNew={() => setCreating(true)} />}
       <ProgramDialog open={creating} onClose={() => setCreating(false)} />
     </>
@@ -112,16 +115,24 @@ function ProgramDialog({ open, onClose, program }: { open: boolean; onClose: () 
   const [joiners, setJoiners] = useState(false)
   const [mandatory, setMandatory] = useState(false)
   const [due, setDue] = useState('')
+  const [passMark, setPassMark] = useState('80')
+  const [maxAttempts, setMaxAttempts] = useState('3')
   const [errors, setErrors] = useState<Record<string, string>>({})
   useEffect(() => {
     if (!open) return
     setTitle(program?.title ?? ''); setDescription(program?.description ?? ''); setJoiners(program?.for_new_joiners ?? false)
     setMandatory(program?.is_mandatory ?? false)
-    setDue(program?.due_days ? String(program.due_days) : ''); setErrors({})
+    setDue(program?.due_days ? String(program.due_days) : '')
+    setPassMark(String(program?.pass_mark_percent ?? 80))
+    setMaxAttempts(String(program?.max_attempts ?? 3))
+    setErrors({})
   }, [open, program])
   const m = useMutation({
     mutationFn: () => {
-      const body = { title, description: description.trim() || null, for_new_joiners: joiners, is_mandatory: mandatory, due_days: due ? Number(due) : null }
+      const body = {
+        title, description: description.trim() || null, for_new_joiners: joiners, is_mandatory: mandatory,
+        due_days: due ? Number(due) : null, pass_mark_percent: Number(passMark) || 80, max_attempts: Number(maxAttempts) || 3,
+      }
       return program ? trApi.updateProgram(program.id, body) : trApi.createProgram(body)
     },
     onSuccess: async (p) => {
@@ -143,8 +154,12 @@ function ProgramDialog({ open, onClose, program }: { open: boolean; onClose: () 
           <label htmlFor="tr-desc" className="text-[13.5px] font-semibold">What it covers <span className="font-normal text-ink-3">(optional)</span></label>
           <textarea id="tr-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} className={areaCls} />
         </div>
-        <TextField label="Days to finish (optional)" type="number" min={1} max={365} value={due} onChange={(e) => setDue(e.target.value)}
-          hint="Sets a due date this many days after someone is assigned. Leave empty for no due date." error={errors.due_days} className="sm:w-64" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <TextField label="Days to finish (optional)" type="number" min={1} max={365} value={due} onChange={(e) => setDue(e.target.value)}
+            error={errors.due_days} />
+          <TextField label="Quiz pass mark (%)" type="number" min={1} max={100} value={passMark} onChange={(e) => setPassMark(e.target.value)} />
+          <TextField label="Max quiz attempts" type="number" min={1} max={20} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} />
+        </div>
         <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3.5">
           <input type="checkbox" checked={mandatory} onChange={(e) => setMandatory(e.target.checked)} className="mt-0.5 size-4 accent-[var(--brand)]" />
           <span><span className="block font-semibold">Mandatory course</span>
@@ -330,17 +345,31 @@ function StepDialog({ program, step, onClose, onSaved }: {
   const [body, setBody] = useState('')
   const [url, setUrl] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [questions, setQuestions] = useState<{ question: string; options: string[]; correct_index: number }[]>([
+    { question: '', options: ['', ''], correct_index: 0 },
+  ])
   const [errors, setErrors] = useState<Record<string, string>>({})
   useEffect(() => {
     if (!step) return
     setKind(editing ? editing.kind : 'document'); setTitle(editing?.title ?? ''); setBody(editing?.body ?? ''); setUrl(editing?.url ?? '')
+    setQuestions(editing?.quiz_questions?.length
+      ? editing.quiz_questions.map((q) => ({ question: q.question, options: [...q.options], correct_index: q.correct_index ?? 0 }))
+      : [{ question: '', options: ['', ''], correct_index: 0 }])
     setFile(null); setErrors({})
   }, [step, editing])
   const m = useMutation({
     mutationFn: () => {
-      if (editing) return trApi.updateStep(program.id, editing.id, { title, body: body.trim() || null, url: editing.kind === 'link' ? url : null })
+      if (editing) {
+        return trApi.updateStep(program.id, editing.id, {
+          title, body: body.trim() || null, url: editing.kind === 'link' ? url : null,
+          ...(editing.kind === 'quiz' ? { quiz_questions: questions } : {}),
+        })
+      }
       if (kind === 'document') return trApi.addDocument(program.id, file!, title, body)
-      return trApi.addStep(program.id, { kind: kind as 'text' | 'link' | 'quiz', title, body: body.trim() || null, url: kind === 'link' ? url : null })
+      return trApi.addStep(program.id, {
+        kind: kind as 'text' | 'link' | 'quiz', title, body: body.trim() || null, url: kind === 'link' ? url : null,
+        quiz_questions: kind === 'quiz' ? questions : null,
+      })
     },
     onSuccess: async (p) => { onClose(); await onSaved(p, editing ? 'Step saved.' : 'Step added.') },
     onError: (e) => setErrors({ ...(e as { details?: Record<string, string> }).details, _: errText(e) }),
@@ -354,7 +383,7 @@ function StepDialog({ program, step, onClose, onSaved }: {
         m.mutate()
       }}>
         {!editing && <Segmented<StepKind> label="Kind of step" value={kind} onChange={(v) => { setKind(v); setErrors({}) }}
-          options={[{ value: 'document', label: 'Document' }, { value: 'link', label: 'Link' }, { value: 'text', label: 'Text' }]} />}
+          options={[{ value: 'document', label: 'Document' }, { value: 'link', label: 'Link' }, { value: 'text', label: 'Text' }, { value: 'quiz', label: 'Quiz' }]} />}
         {k === 'document' && !editing && (
           <div className="flex flex-col gap-1.5">
             <label htmlFor="tr-file" className="text-[13.5px] font-semibold">File</label>
@@ -371,13 +400,50 @@ function StepDialog({ program, step, onClose, onSaved }: {
           placeholder={k === 'link' ? 'e.g. Watch: welcome from the founders' : k === 'text' ? 'e.g. Our working hours' : 'e.g. Employee handbook'} />
         {k === 'link' && <TextField label="Web address" type="url" value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="https://"
           hint="A video, a shared file or any web page." error={errors.url} />}
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="tr-body" className="text-[13.5px] font-semibold">{k === 'text' ? 'Text' : <>Note <span className="font-normal text-ink-3">(optional)</span></>}</label>
-          <textarea id="tr-body" value={body} onChange={(e) => setBody(e.target.value)} required={k === 'text'} maxLength={k === 'document' ? 2000 : 20000}
-            className={cx(areaCls, k === 'text' && 'min-h-48')} placeholder={k === 'text' ? 'Write what people should read.' : 'e.g. Read sections 1 to 3.'}
-            aria-invalid={!!errors.body || undefined} />
-          {errors.body && <p className="text-[13px] font-medium text-bad">{errors.body}</p>}
-        </div>
+        {k === 'quiz' ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[13.5px] font-semibold">Questions (pick the correct answer)</span>
+              <Button type="button" size="sm" variant="secondary" onClick={() => setQuestions((qs) => [...qs, { question: '', options: ['', ''], correct_index: 0 }])}>
+                Add question
+              </Button>
+            </div>
+            {questions.map((q, qi) => (
+              <div key={qi} className="flex flex-col gap-2 rounded-xl border border-line p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-bold">Question {qi + 1}</span>
+                  {questions.length > 1 && (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setQuestions((qs) => qs.filter((_, i) => i !== qi))}>Remove</Button>
+                  )}
+                </div>
+                <TextField label="Question" value={q.question} required onChange={(e) => setQuestions((qs) => qs.map((x, i) => i === qi ? { ...x, question: e.target.value } : x))} />
+                {q.options.map((opt, oi) => (
+                  <div key={oi} className="flex items-center gap-2">
+                    <input type="radio" name={`correct-${qi}`} checked={q.correct_index === oi}
+                      onChange={() => setQuestions((qs) => qs.map((x, i) => i === qi ? { ...x, correct_index: oi } : x))} />
+                    <input value={opt} required placeholder={`Option ${oi + 1}`}
+                      onChange={(e) => setQuestions((qs) => qs.map((x, i) => i === qi ? { ...x, options: x.options.map((o, j) => j === oi ? e.target.value : o) } : x))}
+                      className="h-9 flex-1 rounded-[10px] border border-line-2 bg-surface px-3 text-[13.5px]" />
+                  </div>
+                ))}
+                {q.options.length < 6 && (
+                  <Button type="button" size="sm" variant="ghost" className="self-start"
+                    onClick={() => setQuestions((qs) => qs.map((x, i) => i === qi ? { ...x, options: [...x.options, ''] } : x))}>
+                    + Option
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="tr-body" className="text-[13.5px] font-semibold">{k === 'text' ? 'Text' : <>Note <span className="font-normal text-ink-3">(optional)</span></>}</label>
+            <textarea id="tr-body" value={body} onChange={(e) => setBody(e.target.value)} required={k === 'text'} maxLength={k === 'document' ? 2000 : 20000}
+              className={cx(areaCls, k === 'text' && 'min-h-48')} placeholder={k === 'text' ? 'Write what people should read.' : 'e.g. Read sections 1 to 3.'}
+              aria-invalid={!!errors.body || undefined} />
+            {errors.body && <p className="text-[13px] font-medium text-bad">{errors.body}</p>}
+          </div>
+        )}
         {errors._ && !errors.title && !errors.url && !errors.body && !errors.file && <Banner kind="bad">{errors._}</Banner>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
@@ -501,5 +567,60 @@ function PreviewDialog({ open, program, onClose }: { open: boolean; program: Pro
       </ol>
       <div className="mt-5 flex justify-end"><Button variant="secondary" onClick={onClose}>Close</Button></div>
     </Dialog>
+  )
+}
+
+function HrRecommendationsCard() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['training', 'hr-recommendations'], queryFn: trApi.hrRecommendations })
+  const [deciding, setDeciding] = useState<{ id: string; status: 'assigned' | 'not_now' } | null>(null)
+  const [note, setNote] = useState('')
+  const m = useMutation({
+    mutationFn: () => trApi.decideRecommendation(deciding!.id, { status: deciding!.status, note: note.trim() }),
+    onSuccess: async () => {
+      setDeciding(null); setNote('')
+      await qc.invalidateQueries({ queryKey: ['training', 'hr-recommendations'] })
+      toast('good', 'Recommendation updated.')
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  return (
+    <Card>
+      <div className="border-b border-line px-5 py-4">
+        <h2 className="text-[16px] font-bold">Manager recommendations</h2>
+      </div>
+      {q.isPending ? <div className="p-5"><Skeleton className="h-24" /></div> : !q.data?.length ? (
+        <EmptyState icon={BookOpen} title="No recommendations yet" />
+      ) : (
+        <ul className="divide-y divide-line">
+          {q.data.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[14px]">
+              <div>
+                <span className="font-semibold">{r.employee.full_name} ({r.employee.employee_id})</span> · {r.topic}
+                <span className="block text-[12.5px] text-ink-3">Recommended by {r.manager_name ?? 'Manager'} · {r.reason}{r.decision_note ? ` · Note: ${r.decision_note}` : ''}</span>
+              </div>
+              {r.status === 'pending' ? (
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => setDeciding({ id: r.id, status: 'assigned' })}>Mark Assigned</Button>
+                  <Button size="sm" variant="secondary" onClick={() => setDeciding({ id: r.id, status: 'not_now' })}>Not now</Button>
+                </div>
+              ) : (
+                <StatusPill tone={r.status === 'assigned' ? 'good' : 'neutral'}>{r.status === 'assigned' ? 'Assigned' : 'Not now'}</StatusPill>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Dialog open={!!deciding} onClose={() => setDeciding(null)} title={deciding?.status === 'assigned' ? 'Mark recommendation Assigned' : 'Mark recommendation Not now'}>
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 3) m.mutate() }}>
+          <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} autoFocus required />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setDeciding(null)}>Cancel</Button>
+            <Button type="submit" busy={m.isPending} disabled={note.trim().length < 3}>Confirm</Button>
+          </div>
+        </form>
+      </Dialog>
+    </Card>
   )
 }

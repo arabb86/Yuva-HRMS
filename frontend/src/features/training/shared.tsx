@@ -208,6 +208,7 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
   const one = useQuery({ queryKey: ['training', 'assignment', id], queryFn: () => trApi.assignment(id!), enabled: !!id })
   const [completing, setCompleting] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [actionDlg, setActionDlg] = useState<'allow-attempt' | 'due-date' | 'retake' | 'escalate' | 'refresher' | null>(null)
   const a = one.data
   const refresh = () => qc.invalidateQueries({ queryKey: ['training'] })
   const remove = useMutation({
@@ -218,11 +219,24 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
   return (
     <>
     <Drawer open={!!id} onClose={onClose} title={a ? a.employee.full_name : 'Training'} description={a?.program.title}
-      footer={a && (a.can_complete || a.can_unassign) ? (
-        <>
+      footer={a && (a.can_complete || a.can_unassign || a.completed_at) ? (
+        <div className="flex flex-wrap gap-2">
           {a.can_unassign && <Button variant="ghost" onClick={() => setRemoving(true)}><UserMinus aria-hidden className="size-4" /> Remove</Button>}
+          {!a.completed_at && (
+            <>
+              {(a.quiz_locked || (a.quiz_attempts?.length ?? 0) > 0) && (
+                <Button size="sm" variant="secondary" onClick={() => setActionDlg('allow-attempt')}>Allow attempt</Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => setActionDlg('due-date')}>Due date</Button>
+              {(a.quiz_attempts?.length ?? 0) > 0 && (
+                <Button size="sm" variant="secondary" onClick={() => setActionDlg('retake')}>Retake</Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => setActionDlg('escalate')}>Escalate</Button>
+            </>
+          )}
           {a.can_complete && <Button onClick={() => setCompleting(true)}><CheckCircle2 aria-hidden className="size-4" /> Mark complete</Button>}
-        </>
+          {a.completed_at && <Button variant="secondary" onClick={() => setActionDlg('refresher')}>Assign refresher</Button>}
+        </div>
       ) : undefined}>
       {one.isPending ? <Skeleton className="h-64" /> : one.isError ? <Banner kind="bad">{errText(one.error, 'Couldn’t load.')}</Banner> : a && (
         <div className="flex flex-col gap-5">
@@ -248,6 +262,17 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
               {a.quiz_locked && <p className="text-bad">Locked after failed attempts.</p>}
             </div>
           )}
+          {a.refresher_reason && <Banner kind="info" title="Refresher">{a.refresher_reason}</Banner>}
+          {(a.events?.length ?? 0) > 0 && (
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-bold tracking-wide text-ink-3 uppercase">History</h3>
+              <ul className="flex flex-col gap-1 text-[12.5px] text-ink-2">
+                {a.events!.map((e, idx) => (
+                  <li key={idx}><span className="capitalize">{e.action.replaceAll('_', ' ')}</span>{e.by ? ` by ${e.by}` : ''} · {formatDateTime(e.at)}{e.note ? `: ${e.note}` : ''}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div>
             <h3 className="mb-2 text-[13px] font-bold tracking-wide text-ink-3 uppercase">Steps</h3>
             <ol className="flex flex-col divide-y divide-line rounded-xl border border-line">
@@ -270,6 +295,7 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
       )}
     </Drawer>
       {a && <CompleteDialog open={completing} a={a} onClose={() => setCompleting(false)} onDone={refresh} />}
+      {a && actionDlg && <AssignmentActionDialog action={actionDlg} a={a} onClose={() => setActionDlg(null)} onDone={refresh} />}
       {a && (
         <Dialog open={removing} onClose={() => setRemoving(false)} title="Remove this training?"
           description={`${a.employee.full_name} will no longer see “${a.program.title}”. Their progress so far is discarded.`}>
@@ -280,6 +306,48 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
         </Dialog>
       )}
     </>
+  )
+}
+
+function AssignmentActionDialog({ action, a, onClose, onDone }: {
+  action: 'allow-attempt' | 'due-date' | 'retake' | 'escalate' | 'refresher'; a: TrainingDetail; onClose: () => void; onDone: () => Promise<void>
+}) {
+  const [note, setNote] = useState('')
+  const [due, setDue] = useState(a.due_date ?? '')
+  const toast = useToast()
+  const titles = {
+    'allow-attempt': 'Allow another quiz attempt',
+    'due-date': 'Change due date',
+    retake: 'Require retake',
+    escalate: 'Escalate to Director',
+    refresher: 'Assign refresher',
+  }
+  const m = useMutation({
+    mutationFn: () => {
+      const n = note.trim()
+      if (action === 'allow-attempt') return trApi.allowAttempt(a.id, n)
+      if (action === 'due-date') return trApi.changeDueDate(a.id, due, n)
+      if (action === 'retake') return trApi.requireRetake(a.id, n)
+      if (action === 'escalate') return trApi.escalate(a.id, n)
+      return trApi.assignRefresher(a.id, { due_date: due || null, note: n })
+    },
+    onSuccess: async () => { toast('good', 'Updated.'); onClose(); await onDone() },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  return (
+    <Dialog open onClose={onClose} title={titles[action]}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 3) m.mutate() }}>
+        {(action === 'due-date' || action === 'refresher') && (
+          <TextField label={action === 'due-date' ? 'New due date' : 'Due date (optional)'} type="date" value={due}
+            required={action === 'due-date'} onChange={(e) => setDue(e.target.value)} />
+        )}
+        <TextField label="Reason / note" value={note} onChange={(e) => setNote(e.target.value)} autoFocus required minLength={3} maxLength={500} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" busy={m.isPending} disabled={note.trim().length < 3 || (action === 'due-date' && !due)}>Confirm</Button>
+        </div>
+      </form>
+    </Dialog>
   )
 }
 
