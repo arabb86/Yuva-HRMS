@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import current_user, require, require_onboarding
+from app.core.deps import current_user, require, require_any, require_onboarding
 from app.core.errors import bad_request, not_found
 from app.models import User
 from app.schemas.training import (
@@ -21,6 +21,9 @@ from app.schemas.training import (
     ProgramOut,
     ProgramPatch,
     QuizSubmitIn,
+    RecommendationOut,
+    RecommendDecideIn,
+    RecommendIn,
     ReorderIn,
     StepIn,
     StepPatch,
@@ -34,6 +37,7 @@ router = APIRouter(tags=["training"])
 
 me_dep = require_onboarding("me.training")
 hr_dep = require("training.manage")
+team_dep = require_any("team.read", "team.approve")
 
 
 def _file(step, data: bytes) -> Response:
@@ -246,3 +250,24 @@ def escalate(aid: uuid.UUID, body: CompleteIn, request: Request, background: Bac
 def unassign(aid: uuid.UUID, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
     svc.unassign(db, svc.get_assignment(db, aid), user, RequestMeta.from_request(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/team/training/recommendations", response_model=list[RecommendationOut])
+def team_recommendations(user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.list_team_recommendations(db, user)
+
+
+@router.post("/team/training/recommendations", response_model=list[RecommendationOut], status_code=status.HTTP_201_CREATED)
+def recommend_training(body: RecommendIn, request: Request, user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.recommend_training(db, user, body.employee_ids, body.topic, body.reason, RequestMeta.from_request(request))
+
+
+@router.get("/training/recommendations", response_model=list[RecommendationOut])
+def hr_recommendations(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.list_hr_recommendations(db)
+
+
+@router.post("/training/recommendations/{rec_id}/decide", response_model=RecommendationOut)
+def decide_recommendation(rec_id: uuid.UUID, body: RecommendDecideIn, request: Request,
+                          user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.decide_recommendation(db, rec_id, body.status, body.note, user, RequestMeta.from_request(request))

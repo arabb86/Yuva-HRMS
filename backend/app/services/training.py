@@ -31,7 +31,12 @@ from app.models import (
     TrainingStep,
     User,
 )
-from app.models.training import TrainingAssignmentEvent, TrainingQuizAttempt
+from app.models.training import (
+    RecommendationStatus,
+    TrainingAssignmentEvent,
+    TrainingQuizAttempt,
+    TrainingRecommendation,
+)
 from app.schemas.training import (
     AssignIn,
     AssignmentDetail,
@@ -45,6 +50,7 @@ from app.schemas.training import (
     ProgramRef,
     QuizAttemptOut,
     QuizQuestionPublic,
+    RecommendationOut,
     StepIn,
     StepOut,
     StepPatch,
@@ -921,3 +927,98 @@ def send_overdue_reminders_and_escalations(db: Session) -> list[OutgoingEmail]:
                         )
     db.commit()
     return emails
+
+
+# ---------------------------------------------------------------- recommendations (F6)
+
+def _rec_out(r: TrainingRecommendation, names: dict) -> RecommendationOut:
+    return RecommendationOut(
+        id=r.id,
+        employee=emp_service.to_list_item(r.employee),
+        topic=r.topic,
+        reason=r.reason,
+        status=r.status.value,
+        manager_name=names.get(r.manager_id),
+        decided_by=names.get(r.decided_by_id),
+        decided_at=r.decided_at,
+        decision_note=r.decision_note,
+        created_at=r.created_at,
+    )
+
+
+def recommend_training(db: Session, manager: User, employee_ids: list[uuid.UUID], topic: str, reason: str,
+                       meta: RequestMeta) -> list[RecommendationOut]:
+    recs: list[TrainingRecommendation] = []
+    for eid in dict.fromkeys(employee_ids):
+        emp = db.get(Employee, eid)
+        if emp is None or emp.reporting_manager_id != manager.employee_id:
+            raise not_found("Employee not found in your team.")
+        r = TrainingRecommendation(manager_id=manager.id, employee_id=emp.id, topic=topic, reason=reason)
+        db.add(r)
+        recs.append(r)
+    db.flush()
+    hr_users = notif.users_with_permission(db, "training.manage")
+    mgr_name = manager.employee.full_name if manager.employee else manager.email
+    if hr_users:
+        notif.notify_many(
+            db,
+            [u.id for u in hr_users],
+            "training_recommended",
+            "training",
+            f"{mgr_name} recommended training ({topic}) for {len(recs)} team member(s)",
+            link="/hr/training?view=progress",
+            actor_id=manager.id,
+        )
+    audit.record(
+        db,
+        "training.recommended",
+        actor_id=manager.id,
+        meta=meta,
+        entity_type="training_recommendation",
+        entity_id=recs[0].id if recs else None,
+        details={"topic": topic, "people": len(recs)},
+    )
+    db.commit()
+    names = _names(db, {manager.id})
+    return [_rec_out(r, names) for r in recs]
+
+
+def list_team_recommendations(db: Session, manager: User) -> list[RecommendationOut]:
+    rows = list(
+        db.scalars(
+            select(TrainingRecommendation)
+            .where(TrainingRecommendation.manager_id == manager.id)
+            .order_by(TrainingRecommendation.created_at.desc())
+        ).all()
+    )
+    names = _names(db, {r.manager_id for r in rows} | {r.decided_by_id for r in rows})
+    return [_rec_out(r, names) for r in rows]
+
+
+def list_hr_recommendations(db: Session) -> list[RecommendationOut]:
+    rows = list(db.scalars(select(TrainingRecommendation).order_by(TrainingRecommendation.created_at.desc())).all())
+    names = _names(db, {r.manager_id for r in rows} | {r.decided_by_id for r in rows})
+    return [_rec_out(r, names) for r in rows]
+
+
+def decide_recommendation(db: Session, rec_id: uuid.UUID, status_str: str, note: str, actor: User,
+                          meta: RequestMeta) -> RecommendationOut:
+    r = db.get(TrainingRecommendation, rec_id)
+    if r is None:
+        raise not_found("Recommendation not found.")
+    r.status = RecommendationStatus(status_str)
+    r.decided_by_id = actor.id
+    r.decided_at = _now()
+    r.decision_note = note
+    audit.record(
+        db,
+        "training.recommendation_decided",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="training_recommendation",
+        entity_id=r.id,
+        details={"status": status_str, "note": note},
+    )
+    db.commit()
+    names = _names(db, {r.manager_id, r.decided_by_id})
+    return _rec_out(r, names)

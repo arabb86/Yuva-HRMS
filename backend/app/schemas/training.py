@@ -171,6 +171,34 @@ class DueDateIn(BaseModel):
     clean = field_validator("note")(classmethod(_strip))
 
 
+class RecommendIn(BaseModel):
+    employee_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    topic: str = Field(min_length=3, max_length=200)
+    reason: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("topic", "reason")(classmethod(_strip))
+
+
+class RecommendDecideIn(BaseModel):
+    status: Literal["assigned", "not_now"]
+    note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
+class RecommendationOut(BaseModel):
+    id: uuid.UUID
+    employee: EmployeeListItem
+    topic: str
+    reason: str
+    status: Literal["pending", "assigned", "not_now"]
+    manager_name: str | None = None
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    decision_note: str | None = None
+    created_at: datetime
+
+
 State = Literal["not_started", "in_progress", "completed"]
 
 

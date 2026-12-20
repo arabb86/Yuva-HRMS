@@ -487,3 +487,36 @@ def test_f4_hr_actions_reasons_and_director_escalation(client):
     esc = client.post(f"/api/v1/training/assignments/{aid}/escalate", headers=h, json={"note": "Repeatedly overdue"})
     assert esc.status_code == 200
     assert [m["To"] for m in email_service.OUTBOX] == ["divya.f4@example.com"]
+
+
+def test_f6_manager_recommends_training(client):
+    s = _setup(client)
+    h = s["hr"]
+    mgr_code, _, _ = make_user(["manager"], name="Manoj Mgr", email="manoj.f6@example.com")
+    mgr_h = auth(login(client, mgr_code)["access_token"])
+    with SessionLocal() as db:
+        from sqlalchemy import select
+        mgr_id = db.scalar(select(Employee.id).where(Employee.full_name == "Manoj Mgr"))
+        emp = db.get(Employee, s["ids"]["emp"])
+        emp.reporting_manager_id = mgr_id
+        db.commit()
+
+    # Employee cannot open/use recommend endpoint (403)
+    assert client.post("/api/v1/team/training/recommendations", headers=s["emp"],
+                       json={"employee_ids": [s["ids"]["emp"]], "topic": "SQL", "reason": "Project need"}).status_code == 403
+
+    # Manager cannot recommend for someone outside their direct reports (404)
+    assert client.post("/api/v1/team/training/recommendations", headers=mgr_h,
+                       json={"employee_ids": [s["ids"]["ops"]], "topic": "SQL", "reason": "Project need"}).status_code == 404
+
+    # Manager recommends for direct report -> HR sees it and marks Assigned
+    rec = client.post("/api/v1/team/training/recommendations", headers=mgr_h,
+                      json={"employee_ids": [s["ids"]["emp"]], "topic": "Cloud Security", "reason": "New client"})
+    assert rec.status_code == 201 and rec.json()[0]["status"] == "pending"
+
+    hr_list = client.get("/api/v1/training/recommendations", headers=h).json()
+    assert len(hr_list) == 1
+    dec = client.post(f"/api/v1/training/recommendations/{hr_list[0]['id']}/decide", headers=h,
+                      json={"status": "assigned", "note": "Assigned InfoSec course"}).json()
+    assert dec["status"] == "assigned"
+    assert client.get("/api/v1/team/training/recommendations", headers=mgr_h).json()[0]["status"] == "assigned"

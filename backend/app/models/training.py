@@ -138,3 +138,26 @@ class TrainingAssignmentEvent(UUIDPk, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     assignment: Mapped[TrainingAssignment] = relationship(back_populates="events")
+
+
+class RecommendationStatus(str, enum.Enum):
+    pending = "pending"
+    assigned = "assigned"
+    not_now = "not_now"
+
+
+class TrainingRecommendation(UUIDPk, Timestamps, Base):
+    __tablename__ = "training_recommendations"
+
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), index=True)
+    topic: Mapped[str] = mapped_column(String(200), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    status: Mapped[RecommendationStatus] = mapped_column(
+        Enum(RecommendationStatus, name="training_recommendation_status"), nullable=False, default=RecommendationStatus.pending
+    )
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(String(500))
+
+    employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821
