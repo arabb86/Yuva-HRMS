@@ -82,6 +82,7 @@ function ProgramCard({ p }: { p: ProgramListItem }) {
       {p.description && <p className="line-clamp-2 text-[13.5px] text-ink-2">{p.description}</p>}
       <div className="flex flex-wrap gap-1.5">
         <Tag>{p.step_count} step{p.step_count === 1 ? '' : 's'}</Tag>
+        {p.is_mandatory && <Tag>Mandatory</Tag>}
         {p.for_new_joiners && <Tag>New joiners</Tag>}
         {p.due_days && <Tag>{p.due_days} days to finish</Tag>}
       </div>
@@ -109,16 +110,18 @@ function ProgramDialog({ open, onClose, program }: { open: boolean; onClose: () 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [joiners, setJoiners] = useState(false)
+  const [mandatory, setMandatory] = useState(false)
   const [due, setDue] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
   useEffect(() => {
     if (!open) return
     setTitle(program?.title ?? ''); setDescription(program?.description ?? ''); setJoiners(program?.for_new_joiners ?? false)
+    setMandatory(program?.is_mandatory ?? false)
     setDue(program?.due_days ? String(program.due_days) : ''); setErrors({})
   }, [open, program])
   const m = useMutation({
     mutationFn: () => {
-      const body = { title, description: description.trim() || null, for_new_joiners: joiners, due_days: due ? Number(due) : null }
+      const body = { title, description: description.trim() || null, for_new_joiners: joiners, is_mandatory: mandatory, due_days: due ? Number(due) : null }
       return program ? trApi.updateProgram(program.id, body) : trApi.createProgram(body)
     },
     onSuccess: async (p) => {
@@ -142,6 +145,11 @@ function ProgramDialog({ open, onClose, program }: { open: boolean; onClose: () 
         </div>
         <TextField label="Days to finish (optional)" type="number" min={1} max={365} value={due} onChange={(e) => setDue(e.target.value)}
           hint="Sets a due date this many days after someone is assigned. Leave empty for no due date." error={errors.due_days} className="sm:w-64" />
+        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3.5">
+          <input type="checkbox" checked={mandatory} onChange={(e) => setMandatory(e.target.checked)} className="mt-0.5 size-4 accent-[var(--brand)]" />
+          <span><span className="block font-semibold">Mandatory course</span>
+            <span className="block text-[13px] text-ink-3">Requires a quiz step before it can be published.</span></span>
+        </label>
         <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3.5">
           <input type="checkbox" checked={joiners} onChange={(e) => setJoiners(e.target.checked)} className="mt-0.5 size-4 accent-[var(--brand)]" />
           <span><span className="block font-semibold">Assign to new joiners automatically</span>
@@ -177,7 +185,7 @@ export function ProgramPage() {
     if (msg) toast('good', msg)
   }
   const status = useMutation({
-    mutationFn: (s: ProgramStatus) => trApi.updateProgram(id, { title: p!.title, description: p!.description, for_new_joiners: p!.for_new_joiners,
+    mutationFn: (s: ProgramStatus) => trApi.updateProgram(id, { title: p!.title, description: p!.description, for_new_joiners: p!.for_new_joiners, is_mandatory: p!.is_mandatory,
       due_days: p!.due_days, status: s }),
     onSuccess: (next) => { setConfirm(null); return put(next, next.status === 'published' ? 'Published. You can assign it now.' : next.status === 'archived' ? 'Archived.' : 'Saved.') },
     onError: (e) => { setConfirm(null); toast('bad', errText(e)) },
@@ -211,7 +219,7 @@ export function ProgramPage() {
       </Link>
       <PageHeader title={p.title}
         description={<span className="flex flex-wrap items-center gap-2"><StatusPill tone={PROGRAM_STATUS[p.status].tone}>{PROGRAM_STATUS[p.status].label}</StatusPill>
-          {p.for_new_joiners && <Tag>New joiners get it automatically</Tag>}<Tag>{p.due_days ? `${p.due_days} days to finish` : 'No due date'}</Tag>
+          {p.is_mandatory && <Tag>Mandatory</Tag>}{p.for_new_joiners && <Tag>New joiners get it automatically</Tag>}<Tag>{p.due_days ? `${p.due_days} days to finish` : 'No due date'}</Tag>
           <span className="text-[13px] text-ink-3">Updated {timeAgo(p.updated_at)}</span></span>}
         actions={
           <>

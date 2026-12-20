@@ -161,7 +161,7 @@ def _counts(db: Session, program_ids: list[uuid.UUID]) -> dict:
 
 def _list_item(p: TrainingProgram, counts: Counts) -> dict:
     return dict(id=p.id, title=p.title, description=p.description, status=p.status, for_new_joiners=p.for_new_joiners,
-                due_days=p.due_days, step_count=len(p.steps), counts=counts, updated_at=p.updated_at)
+                is_mandatory=p.is_mandatory, due_days=p.due_days, step_count=len(p.steps), counts=counts, updated_at=p.updated_at)
 
 
 # ---------------------------------------------------------------- programs
@@ -200,7 +200,8 @@ def _unique_title(db: Session, title: str, exclude: uuid.UUID | None = None) -> 
 
 def create_program(db: Session, data: ProgramIn, actor: User, meta: RequestMeta) -> TrainingProgram:
     _unique_title(db, data.title)
-    p = TrainingProgram(title=data.title, description=data.description, for_new_joiners=data.for_new_joiners, due_days=data.due_days,
+    p = TrainingProgram(title=data.title, description=data.description, for_new_joiners=data.for_new_joiners,
+                        is_mandatory=data.is_mandatory, due_days=data.due_days,
                         status=ProgramStatus.draft, created_by_id=actor.id)
     db.add(p)
     db.flush()
@@ -217,13 +218,15 @@ def _has_assignments(db: Session, pid: uuid.UUID) -> bool:
 def update_program(db: Session, p: TrainingProgram, data: ProgramPatch, actor: User, meta: RequestMeta) -> None:
     _unique_title(db, data.title, p.id)
     changes = {}
-    for f in ("title", "description", "for_new_joiners", "due_days"):
+    for f in ("title", "description", "for_new_joiners", "is_mandatory", "due_days"):
         if getattr(p, f) != getattr(data, f):
             changes[f] = getattr(data, f)
             setattr(p, f, getattr(data, f))
     if data.status and data.status != p.status:
         if data.status == ProgramStatus.published and not p.steps:
             raise conflict("no_steps", "Add at least one step before publishing.")
+        if data.status == ProgramStatus.published and p.is_mandatory and not any(s.kind == StepKind.quiz for s in p.steps):
+            raise conflict("quiz_required", "Mandatory training requires a quiz step before publishing.")
         if data.status == ProgramStatus.draft and _has_assignments(db, p.id):
             raise conflict("assigned", "People are already assigned to this training. Archive it instead.")
         changes["status"] = data.status.value

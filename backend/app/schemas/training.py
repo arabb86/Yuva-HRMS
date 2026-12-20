@@ -26,6 +26,7 @@ class ProgramIn(BaseModel):
     title: str = Field(min_length=3, max_length=150)
     description: str | None = Field(default=None, max_length=4000)
     for_new_joiners: bool = False
+    is_mandatory: bool = False
     due_days: int | None = Field(default=None, ge=1, le=365)
 
     clean_title = field_validator("title")(classmethod(_strip))
@@ -87,6 +88,7 @@ class ProgramListItem(BaseModel):
     description: str | None
     status: ProgramStatus
     for_new_joiners: bool
+    is_mandatory: bool = False
     due_days: int | None
     step_count: int
     counts: Counts

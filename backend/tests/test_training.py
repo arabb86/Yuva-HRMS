@@ -277,3 +277,19 @@ def test_only_hr_tracks_and_leavers_get_nothing(client):
     assert r.json()["code"] == "not_active"
     r = client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={"department_ids": [s["dept"]["eng"]]})
     assert r.json()["added"] == 0 and r.json()["already_assigned"] == 1
+
+
+def test_f1_mandatory_course_requires_quiz_to_publish(client):
+    s = _setup(client)
+    h = s["hr"]
+    # Mandatory course with only a text step cannot be published (409)
+    mand = client.post("/api/v1/training/programs", headers=h,
+                       json={"title": "POSH Policy", "is_mandatory": True}).json()
+    _steps(client, h, mand["id"])
+    res = client.put(f"/api/v1/training/programs/{mand['id']}", headers=h,
+                     json={"title": mand["title"], "is_mandatory": True, "status": "published"})
+    assert res.status_code == 409 and res.json()["code"] == "quiz_required"
+
+    # Non-mandatory course publishes as today
+    opt = _steps(client, h, _program(client, h, title="Optional Tips")["id"])
+    _publish(client, h, opt)

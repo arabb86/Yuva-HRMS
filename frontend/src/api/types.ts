@@ -839,7 +839,7 @@ export type ReimbursementClaim = {
 
 /* Training (Phase 9) */
 export type ProgramStatus = 'draft' | 'published' | 'archived'
-export type StepKind = 'document' | 'link' | 'text'
+export type StepKind = 'document' | 'link' | 'text' | 'quiz'
 export type TrainingState = 'not_started' | 'in_progress' | 'completed'
 export type TrainingStep = {
   id: string; position: number; kind: StepKind; title: string; body: string | null; url: string | null
@@ -847,7 +847,7 @@ export type TrainingStep = {
 }
 export type TrainingCounts = { assigned: number; not_started: number; in_progress: number; completed: number; overdue: number }
 export type ProgramListItem = {
-  id: string; title: string; description: string | null; status: ProgramStatus; for_new_joiners: boolean; due_days: number | null
+  id: string; title: string; description: string | null; status: ProgramStatus; for_new_joiners: boolean; is_mandatory?: boolean; due_days: number | null
   step_count: number; counts: TrainingCounts; updated_at: string
 }
 export type Program = ProgramListItem & { steps: TrainingStep[]; created_by: string | null; created_at: string }

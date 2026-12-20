@@ -25,6 +25,7 @@ class StepKind(str, enum.Enum):
     document = "document"  # a file HR uploaded
     link = "link"  # a video, a shared file, a web page
     text = "text"  # instructions or a policy to read
+    quiz = "quiz"  # multiple-choice assessment
 
 
 class AssignSource(str, enum.Enum):
@@ -41,6 +42,7 @@ class TrainingProgram(UUIDPk, Timestamps, Base):
     status: Mapped[ProgramStatus] = mapped_column(Enum(ProgramStatus, name="training_program_status"), nullable=False,
                                                   default=ProgramStatus.draft)
     for_new_joiners: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     due_days: Mapped[int | None] = mapped_column(Integer)  # due this many days after it's assigned; empty = no due date
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
 
