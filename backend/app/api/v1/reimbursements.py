@@ -20,6 +20,7 @@ router = APIRouter(tags=["reimbursements"])
 me_dep = require("me.reimbursements")
 team_dep = require_any("team.read", "team.approve")
 verify_dep = require("payroll.verify")
+hr_dep = require("reimbursements.manage")
 
 
 @router.get("/me/reimbursements", response_model=list[ClaimOut])
@@ -177,3 +178,17 @@ def finance_reject(claim_id: uuid.UUID, body: NoteIn, request: Request, backgrou
     for e in emails:
         background.add_task(deliver, e)
     return out
+
+
+@router.get("/hr/reimbursements", response_model=list[ClaimOut])
+def hr_claims(user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.hr_all_claims(db, user)
+
+
+@router.get("/hr/reimbursements/export.csv")
+def hr_export_csv(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return Response(
+        content=svc.hr_export_csv(db),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="reimbursements.csv"'},
+    )

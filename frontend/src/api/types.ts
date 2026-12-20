@@ -822,6 +822,21 @@ export type Payslip = {
   gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]
 }
 
+/* Reimbursements */
+export type ReimbursementType = 'mobile_internet' | 'business_travel' | 'client_meeting' | 'other_pre_approved'
+export type ReimbursementStatus = 'submitted' | 'manager_approved' | 'returned' | 'rejected' | 'verified' | 'paid' | 'withdrawn'
+export type ReimbursementReceipt = { id: string; file_name: string; file_type: string; file_size: number; created_at: string }
+export type ReimbursementClaim = {
+  id: string; employee: EmployeeListItem; claim_type: ReimbursementType; expense_date: string; amount: string
+  business_purpose: string; project_client: string; pre_approved_by: string | null; pre_approved_on: string | null
+  status: ReimbursementStatus; manager_reviewer: string | null; manager_reviewed_at: string | null; manager_note: string | null
+  finance_reviewer: string | null; finance_reviewed_at: string | null; finance_note: string | null
+  payout_mode: 'payroll' | 'separate' | null; payroll_month: string | null; payroll_component_id: string | null
+  payroll_component_name: string | null; payment_date: string | null; bank_reference: string | null; paid_at: string | null
+  receipts: ReimbursementReceipt[]; can_edit: boolean; can_withdraw: boolean; can_manager_act: boolean; can_finance_act: boolean
+  created_at: string; updated_at: string
+}
+
 /* Training (Phase 9) */
 export type ProgramStatus = 'draft' | 'published' | 'archived'
 export type StepKind = 'document' | 'link' | 'text'

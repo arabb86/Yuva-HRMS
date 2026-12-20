@@ -1,5 +1,6 @@
 """Reimbursements: employee expense claims, manager approval, Finance verify & payout."""
 
+import io
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -8,7 +9,7 @@ from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core import storage
+from app.core import csv_safe, storage
 from app.core.config import get_settings
 from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.models import ComponentMethod, Employee, PayrollRun, SalaryComponent, User
@@ -679,3 +680,34 @@ def finance_return_or_reject(
     )
     db.commit()
     return _to_out(db, claim, actor), emails
+
+
+def hr_all_claims(db: Session, viewer: User) -> list[ClaimOut]:
+    rows = db.scalars(select(ReimbursementClaim).order_by(ReimbursementClaim.created_at.desc())).all()
+    return [_to_out(db, c, viewer) for c in rows]
+
+
+def hr_export_csv(db: Session) -> str:
+    rows = db.scalars(select(ReimbursementClaim).order_by(ReimbursementClaim.created_at.desc())).all()
+    out = io.StringIO()
+    w = csv_safe.writer(out)
+    w.writerow([
+        "Employee ID", "Name", "Type", "Expense date", "Amount", "Status",
+        "Business purpose", "Project / Client", "Payout mode", "Payroll month", "Payment date", "Bank reference",
+    ])
+    for c in rows:
+        w.writerow([
+            c.employee.employee_code,
+            c.employee.full_name,
+            TYPE_LABELS[c.claim_type],
+            c.expense_date.isoformat(),
+            str(c.amount),
+            c.status.value,
+            c.business_purpose,
+            c.project_client,
+            c.payout_mode.value if c.payout_mode else "",
+            c.payroll_month.strftime("%Y-%m") if c.payroll_month else "",
+            c.payment_date.isoformat() if c.payment_date else "",
+            c.bank_reference or "",
+        ])
+    return out.getvalue()

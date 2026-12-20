@@ -20,6 +20,7 @@ import {
   Home,
   IdCard,
   LogOut as Exit,
+  Receipt,
   ScrollText,
   ShieldCheck,
   UserPlus,
@@ -108,6 +109,14 @@ export const MODULES: NavModule[] = [
       { to: '/hr/payroll?view=salaries', label: 'Salaries', icon: Wallet, permission: 'payroll.read' },
       { to: '/hr/payroll?view=components', label: 'Salary components', icon: Layers, permission: 'payroll.read' },
       { to: '/hr/payroll?view=settings', label: 'Settings', icon: Settings2, permission: 'payroll.manage' },
+    ],
+  },
+  {
+    id: 'reimbursements', label: 'Reimbursements', icon: Receipt, items: [
+      { to: '/me/reimbursements', label: 'My claims', alone: 'Claims', icon: Receipt, permission: 'me.reimbursements' },
+      { to: '/team/reimbursements', label: 'Team claims', icon: Receipt, permission: 'team.approve' },
+      { to: '/finance/reimbursements', label: 'Claims to verify', icon: Receipt, permission: 'payroll.verify' },
+      { to: '/hr/reimbursements', label: 'All claims', icon: Receipt, permission: 'reimbursements.manage' },
     ],
   },
   {

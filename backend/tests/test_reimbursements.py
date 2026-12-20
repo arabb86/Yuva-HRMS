@@ -299,3 +299,67 @@ def test_e3_finance_verify_payroll_and_separate_payment(client):
         json={"payout_mode": "separate", "payment_date": today.isoformat(), "bank_reference": "UTR-SEP-99"},
     )
     assert v2.status_code == 200 and v2.json()["status"] == "paid" and v2.json()["bank_reference"] == "UTR-SEP-99"
+
+
+def test_e4_all_statuses_csv_no_amounts_in_emails_and_isolation(client):
+    from app.services import email as email_service
+    from tests.test_payroll import _finance_and_director
+
+    adm_code, _, _ = make_user(["super_admin"], name="Admin E4", email="adm.e4@example.com")
+    hr_code, _, _ = make_user(["hr_admin"], name="HR E4", email="hr.e4@example.com")
+    e1_code, _, _ = make_user(["employee"], name="Esha E4", email="esha.e4@example.com")
+    e2_code, _, _ = make_user(["employee"], name="Other E4", email="other.e4@example.com")
+    adm_h = auth(login(client, adm_code)["access_token"])
+    hr_h = auth(login(client, hr_code)["access_token"])
+    e1_h = auth(login(client, e1_code)["access_token"])
+    e2_h = auth(login(client, e2_code)["access_token"])
+    fin_h, _ = _finance_and_director(client, adm_h)
+
+    today = att.org_today().isoformat()
+    email_service.OUTBOX.clear()
+
+    def _submit(h, amt):
+        return client.post(
+            "/api/v1/me/reimbursements",
+            headers=h,
+            data={"claim_type": "client_meeting", "expense_date": today, "amount": amt, "business_purpose": "Lunch", "project_client": "Z"},
+            files=[("receipts", ("bill.pdf", _pdf_bytes(), "application/pdf"))],
+        ).json()
+
+    # submitted -> withdrawn
+    c_wd = _submit(e1_h, "1111")
+    assert client.post(f"/api/v1/me/reimbursements/{c_wd['id']}/withdraw", headers=e1_h).json()["status"] == "withdrawn"
+
+    # submitted -> rejected by HR (no manager)
+    c_rej = _submit(e1_h, "2222")
+    assert client.post(f"/api/v1/reimbursements/{c_rej['id']}/reject", headers=hr_h, json={"note": "Not allowed"}).json()["status"] == "rejected"
+
+    # submitted -> manager_approved -> returned by Finance -> resubmitted -> manager_approved -> paid
+    c_flow = _submit(e2_h, "3333")
+    assert client.post(f"/api/v1/reimbursements/{c_flow['id']}/approve", headers=hr_h, json={}).json()["status"] == "manager_approved"
+    assert client.post(f"/api/v1/finance/reimbursements/{c_flow['id']}/return", headers=fin_h, json={"note": "Blur"}).json()["status"] == "returned"
+    assert client.put(
+        f"/api/v1/me/reimbursements/{c_flow['id']}",
+        headers=e2_h,
+        data={"claim_type": "client_meeting", "expense_date": today, "amount": "3333", "business_purpose": "Lunch clear", "project_client": "Z"},
+    ).json()["status"] == "submitted"
+    assert client.post(f"/api/v1/reimbursements/{c_flow['id']}/approve", headers=hr_h, json={}).json()["status"] == "manager_approved"
+    assert client.post(
+        f"/api/v1/finance/reimbursements/{c_flow['id']}/verify",
+        headers=fin_h,
+        json={"payout_mode": "separate", "payment_date": today, "bank_reference": "UTR-44"},
+    ).json()["status"] == "paid"
+
+    # Employee sees only their own claims
+    e1_list = client.get("/api/v1/me/reimbursements", headers=e1_h).json()
+    assert {x["id"] for x in e1_list} == {c_wd["id"], c_rej["id"]}
+
+    # HR sees all claims + CSV export
+    assert len(client.get("/api/v1/hr/reimbursements", headers=hr_h).json()) == 3
+    csv_res = client.get("/api/v1/hr/reimbursements/export.csv", headers=hr_h)
+    assert csv_res.status_code == 200 and "Employee ID,Name,Type" in csv_res.text and "3333.00" in csv_res.text
+
+    # Emails carry no amounts
+    for msg in email_service.OUTBOX:
+        body = msg.get("Text", "") + msg.get("Html", "") + msg.get("Subject", "")
+        assert "1111" not in body and "2222" not in body and "3333" not in body and "₹" not in body
