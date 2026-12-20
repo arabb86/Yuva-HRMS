@@ -41,11 +41,13 @@ from app.models import (
 from app.models.payroll import (
     EDITABLE_RUN_STATUSES,
     LOCKED_RUN_STATUSES,
+    PayrollAdjustment,
     PayrollReopenRequest,
     ReopenStatus,
     SalaryApprovalStatus,
 )
 from app.schemas.payroll import (
+    AdjustmentOut,
     ComponentIn,
     ComponentOut,
     ComponentPatch,
@@ -72,7 +74,7 @@ from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
-from app.services.payroll_calc import Comp, basis_text, calculate
+from app.services.payroll_calc import Comp, basis_text, calculate, rupees
 from app.services.staff import staff
 
 ZERO = Decimal(0)
@@ -637,6 +639,111 @@ def _snapshot(emp: Employee) -> dict:
     }
 
 
+def _fmt_days(days: Decimal) -> str:
+    d = Decimal(days)
+    if d == d.to_integral_value():
+        return str(int(d))
+    return str(d.normalize())
+
+
+def _locked_month_per_day(db: Session, line: PayrollLine, run: PayrollRun) -> Decimal:
+    """Per-day rate for prorated earnings in the locked month, using the same calculation as the run."""
+    period = Decimal(line.period_days or 0)
+    if period <= ZERO or not line.annual_ctc:
+        return ZERO
+    _, end = _month_range(run.month)
+    sal = db.get(EmployeeSalary, line.salary_id) if line.salary_id else salary_on(db, line.employee_id, end)
+    all_comps = _active_components(db)
+    prorated_ids = {str(c.id) for c in all_comps if c.kind == ComponentKind.earning and c.prorate}
+    comps = comps_for(all_comps, sal.overrides if sal else {})
+    full = calculate(comps, line.annual_ctc, Decimal(1))
+    prorated_total = sum((Decimal(item["amount"]) for item in full.lines if item["component_id"] in prorated_ids), ZERO)
+    return prorated_total / period
+
+
+def record_locked_month_adjustment(
+    db: Session,
+    emp: Employee,
+    target_date: date,
+    *,
+    cause_type: str,
+    cause_id: uuid.UUID | None,
+    reason: str,
+    actor: User,
+) -> PayrollAdjustment | None:
+    """Record a next-month payroll adjustment when an attendance or leave change alters unpaid days in a locked month."""
+    month = target_date.replace(day=1)
+    run = db.scalar(select(PayrollRun).where(PayrollRun.month == month, PayrollRun.status.in_(LOCKED_RUN_STATUSES)).limit(1))
+    if run is None:
+        return None
+    line = next((x for x in run.lines if x.employee_id == emp.id), None)
+    if line is None:
+        return None
+    start, end = _month_range(month)
+    cur_inputs = _inputs(
+        db,
+        emp,
+        start,
+        end,
+        run.settings,
+        Decimal(line.extra_unpaid_days or 0),
+        Decimal(line.auto_unpaid_removed_days or 0),
+    )
+    existing_days = Decimal(
+        db.scalar(
+            select(func.coalesce(func.sum(PayrollAdjustment.days), 0)).where(
+                PayrollAdjustment.employee_id == emp.id,
+                PayrollAdjustment.source_month == month,
+            )
+        )
+        or 0
+    )
+    delta = cur_inputs["paid"] - (Decimal(line.paid_days) + existing_days)
+    if delta == ZERO:
+        return None
+    per_day = _locked_month_per_day(db, line, run)
+    amount = rupees(per_day * delta)
+    adj = PayrollAdjustment(
+        employee_id=emp.id,
+        source_month=month,
+        days=delta,
+        amount=amount,
+        cause_type=cause_type,
+        cause_id=cause_id,
+        reason=reason[:300],
+    )
+    db.add(adj)
+    audit.record(
+        db,
+        "payroll.adjustment.created",
+        actor_id=actor.id,
+        entity_type="payroll_run",
+        entity_id=run.id,
+        details={
+            "employee_id": emp.employee_code,
+            "source_month": month.isoformat(),
+            "days": str(delta),
+            "cause_type": cause_type,
+        },
+    )
+    return adj
+
+
+def _waiting_adjustments_for(db: Session, emp_id: uuid.UUID, before_month: date) -> list[PayrollAdjustment]:
+    return list(
+        db.scalars(
+            select(PayrollAdjustment)
+            .where(
+                PayrollAdjustment.employee_id == emp_id,
+                PayrollAdjustment.settled_run_id.is_(None),
+                PayrollAdjustment.settled_by_hand.is_(False),
+                PayrollAdjustment.source_month < before_month,
+            )
+            .order_by(PayrollAdjustment.source_month, PayrollAdjustment.created_at)
+        ).all()
+    )
+
+
 def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list[SalaryComponent]) -> None:
     start, end = _month_range(run.month)
     emp = line.employee
@@ -645,7 +752,16 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
                      Decimal(line.auto_unpaid_removed_days or 0))
     comps = comps_for(components, sal.overrides if sal else {})
     manual = {k: Decimal(str(v)) for k, v in (line.manual or {}).items()}
-    r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual)
+    adjs = _waiting_adjustments_for(db, emp.id, run.month)
+    adj_items = [
+        {
+            "code": f"ADJ_{a.source_month.strftime('%Y_%m')}",
+            "name": f"Adjustment for {a.source_month.strftime('%B %Y')}: {_fmt_days(a.days)} day(s)",
+            "amount": a.amount,
+        }
+        for a in adjs
+    ]
+    r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual, adjustments=adj_items)
     issues = list(r.exceptions)
     if not emp.bank_account_encrypted or not emp.bank_ifsc:
         issues.append({"level": "warn", "message": "No bank account on file."})
@@ -1017,6 +1133,9 @@ def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: dat
     month_label = run.month.strftime("%B %Y")
     for line in paid:
         db.add(Payslip(run_id=run.id, employee_id=line.employee_id, month=run.month, version=run.version, data=_line_data(line)))
+        for adj in _waiting_adjustments_for(db, line.employee_id, run.month):
+            adj.settled_run_id = run.id
+            adj.settled_at = now
         emp = line.employee
         if emp.user is not None and emp.user.is_active:
             emails.append(queue_email(db, to=emp.work_email or emp.personal_email, template="payslip_ready",
@@ -1245,6 +1364,66 @@ def list_runs(db: Session) -> list[RunSummary]:
     return [run_summary(db, r) for r in db.scalars(select(PayrollRun).order_by(PayrollRun.month.desc())).all()]
 
 
+def _adj_out(a: PayrollAdjustment) -> AdjustmentOut:
+    return AdjustmentOut(
+        id=a.id,
+        employee=emp_service.to_list_item(a.employee),
+        source_month=a.source_month,
+        days=a.days,
+        amount=a.amount,
+        cause_type=a.cause_type,
+        cause_id=a.cause_id,
+        reason=a.reason,
+        created_at=a.created_at,
+        settled_run_id=a.settled_run_id,
+        settled_at=a.settled_at,
+        settled_by_hand=a.settled_by_hand,
+        settled_by_hand_note=a.settled_by_hand_note,
+    )
+
+
+def list_manual_settlement_adjustments(db: Session) -> list[AdjustmentOut]:
+    """Unsettled adjustments for employees who have left and have no open run to settle them."""
+    today = att.org_today()
+    rows = db.scalars(
+        select(PayrollAdjustment)
+        .where(PayrollAdjustment.settled_run_id.is_(None), PayrollAdjustment.settled_by_hand.is_(False))
+        .order_by(PayrollAdjustment.source_month, PayrollAdjustment.created_at)
+    ).all()
+    open_runs = db.scalars(select(PayrollRun).where(PayrollRun.status.in_(EDITABLE_RUN_STATUSES))).all()
+    open_emp_ids = {line.employee_id for r in open_runs for line in r.lines}
+    out = []
+    for a in rows:
+        emp = a.employee
+        has_left = emp.employment_status == EmploymentStatus.exited or (emp.date_of_exit is not None and emp.date_of_exit <= today)
+        if has_left and emp.id not in open_emp_ids:
+            out.append(_adj_out(a))
+    return out
+
+
+def settle_adjustment_by_hand(db: Session, actor: User, adj_id: uuid.UUID, note: str | None, meta: RequestMeta) -> AdjustmentOut:
+    adj = db.get(PayrollAdjustment, adj_id)
+    if adj is None:
+        raise not_found("Adjustment not found.")
+    if adj.settled_run_id is not None or adj.settled_by_hand:
+        raise conflict("already_settled", "This adjustment is already settled.")
+    adj.settled_by_hand = True
+    adj.settled_by_hand_at = _now()
+    adj.settled_by_hand_by_id = actor.id
+    adj.settled_by_hand_note = note
+    audit.record(
+        db,
+        "payroll.adjustment.settled_by_hand",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="payroll_adjustment",
+        entity_id=adj.id,
+        details={"employee_id": adj.employee.employee_code, "source_month": adj.source_month.isoformat(), "note": note},
+    )
+    db.commit()
+    return _adj_out(adj)
+
+
 def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
     start, end = _month_range(run.month)
     _, missing = _people_for(db, start, end)
@@ -1254,6 +1433,19 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
     editable = run.status in EDITABLE_RUN_STATUSES
     perms = actor.permission_codes
     pending_reopen = next((r for r in reopen_reqs if r.status == ReopenStatus.pending), None)
+    waiting_adjs = [
+        _adj_out(a)
+        for a in db.scalars(
+            select(PayrollAdjustment)
+            .where(
+                PayrollAdjustment.settled_run_id.is_(None),
+                PayrollAdjustment.settled_by_hand.is_(False),
+                PayrollAdjustment.source_month < run.month,
+            )
+            .order_by(PayrollAdjustment.source_month, PayrollAdjustment.created_at)
+        ).all()
+        if any(line.employee_id == a.employee_id for line in run.lines)
+    ]
     lines = sorted(run.lines, key=lambda x: x.employee.full_name)
     s = run_summary(db, run)
     ready = s.totals.blocking == 0 and s.totals.people > 0
@@ -1286,6 +1478,7 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
             )
             for rq in reopen_reqs
         ],
+        waiting_adjustments=waiting_adjs,
         settings=run.settings,
         can_edit=editable and "payroll.manage" in perms,
         can_submit=editable and "payroll.manage" in perms and ready,

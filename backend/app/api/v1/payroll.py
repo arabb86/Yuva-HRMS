@@ -9,6 +9,7 @@ from app.core.deps import require, require_any
 from app.core.errors import bad_request, not_found
 from app.models import Employee, User
 from app.schemas.payroll import (
+    AdjustmentOut,
     ComponentIn,
     ComponentOut,
     ComponentPatch,
@@ -30,6 +31,7 @@ from app.schemas.payroll import (
     SalaryDetail,
     SalaryIn,
     SalaryRow,
+    SettleByHandIn,
 )
 from app.services import audit, payslip_pdf
 from app.services import payroll as svc
@@ -318,3 +320,14 @@ def bank_csv(month: str, request: Request, user: User = Depends(bank_dep), db: S
 @router.get("/payroll/payslips/{employee_id}/{month}/pdf")
 def employee_payslip_pdf(employee_id: uuid.UUID, month: str, _: User = Depends(read_dep), db: Session = Depends(get_db)):
     return _pdf(svc.payslip(db, employee_id, _month(month)))
+
+
+@router.get("/payroll/adjustments/settle-by-hand", response_model=list[AdjustmentOut])
+def settle_by_hand_list(_: User = Depends(read_dep), db: Session = Depends(get_db)):
+    return svc.list_manual_settlement_adjustments(db)
+
+
+@router.post("/payroll/adjustments/{adj_id}/settle-by-hand", response_model=AdjustmentOut)
+def settle_by_hand(adj_id: uuid.UUID, body: SettleByHandIn, request: Request, user: User = Depends(manage_dep),
+                   db: Session = Depends(get_db)):
+    return svc.settle_adjustment_by_hand(db, user, adj_id, body.note, RequestMeta.from_request(request))

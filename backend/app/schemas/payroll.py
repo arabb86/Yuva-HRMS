@@ -273,12 +273,35 @@ class ReopenRequestOut(BaseModel):
     changed_employees: list[dict] | None = None
 
 
+class AdjustmentOut(BaseModel):
+    id: uuid.UUID
+    employee: EmployeeListItem
+    source_month: date
+    days: Decimal
+    amount: Decimal
+    cause_type: str
+    cause_id: uuid.UUID | None = None
+    reason: str
+    created_at: datetime
+    settled_run_id: uuid.UUID | None = None
+    settled_at: datetime | None = None
+    settled_by_hand: bool = False
+    settled_by_hand_note: str | None = None
+
+
+class SettleByHandIn(BaseModel):
+    note: str | None = Field(default=None, max_length=300)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
 class RunDetail(RunSummary):
     lines: list[LineOut]
     not_included: list[EmployeeListItem]  # employed this month but no salary set
     manual_components: list[ComponentOut]
     events: list[EventOut]
     reopen_requests: list[ReopenRequestOut] = []
+    waiting_adjustments: list[AdjustmentOut] = []
     settings: dict
     can_edit: bool
     can_submit: bool

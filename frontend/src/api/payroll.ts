@@ -55,3 +55,6 @@ export const approveReopen = (month: string, note?: string) => api<RunDetail>(`/
 export const refuseReopen = (month: string, note: string) => api<RunDetail>(`/payroll/runs/${month}/reopen-refuse`, { method: 'POST', body: { note } })
 export const registerPath = (month: string) => `/payroll/runs/${month}/register.csv`
 export const bankPath = (month: string) => `/payroll/runs/${month}/bank.csv`
+export const settleByHandList = () => api<import('./types').PayrollAdjustment[]>('/payroll/adjustments/settle-by-hand')
+export const settleByHand = (adjId: string, note?: string) =>
+  api<import('./types').PayrollAdjustment>(`/payroll/adjustments/${adjId}/settle-by-hand`, { method: 'POST', body: { note: note || null } })

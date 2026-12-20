@@ -233,3 +233,25 @@ class RunEvent(UUIDPk, Base):
     note: Mapped[str | None] = mapped_column(Text)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PayrollAdjustment(UUIDPk, Timestamps, Base):
+    """Late attendance/leave correction for a locked month, settled in the next open run or by hand."""
+
+    __tablename__ = "payroll_adjustments"
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_month: Mapped[date] = mapped_column(Date, nullable=False)
+    days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money, nullable=False)
+    cause_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    cause_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    settled_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="SET NULL"), index=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    settled_by_hand: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    settled_by_hand_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    settled_by_hand_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    settled_by_hand_note: Mapped[str | None] = mapped_column(String(300))
+
+    employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

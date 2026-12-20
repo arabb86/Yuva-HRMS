@@ -801,10 +801,16 @@ export type ReopenRequest = {
   status: 'pending' | 'approved' | 'refused'; decided_by: string | null; decided_at: string | null
   decision_note: string | null; changed_employees: { employee_id: string; employee_code: string; full_name: string }[] | null
 }
+export type PayrollAdjustment = {
+  id: string; employee: EmployeeListItem; source_month: string; days: string; amount: string
+  cause_type: string; cause_id: string | null; reason: string; created_at: string
+  settled_run_id: string | null; settled_at: string | null; settled_by_hand: boolean; settled_by_hand_note: string | null
+}
 export type RunDetail = RunSummary & {
   lines: PayLine[]; not_included: EmployeeListItem[]; manual_components: SalaryComponent[]
   events: { action: string; note: string | null; by: string | null; at: string }[]
   reopen_requests?: ReopenRequest[]
+  waiting_adjustments?: PayrollAdjustment[]
   settings: { lop_basis?: string; absent_as_unpaid?: boolean }
   can_edit: boolean; can_submit: boolean; can_verify: boolean; can_approve: boolean; can_pay: boolean; can_return: boolean; can_reopen: boolean; can_decide_reopen?: boolean; can_download_bank: boolean
 }

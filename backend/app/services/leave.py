@@ -919,6 +919,16 @@ def decide(db: Session, viewer: User, r: LeaveRequest, approve: bool, note: str 
     r.reviewed_by_id = viewer.id
     r.reviewed_at = _now()
     r.review_note = note
+    if approve:
+        db.flush()
+        from app.services import payroll as payroll_svc
+        m = r.start_date.replace(day=1)
+        while m <= r.end_date.replace(day=1):
+            payroll_svc.record_locked_month_adjustment(
+                db, r.employee, m,
+                cause_type="leave_approved", cause_id=r.id, reason=r.reason, actor=viewer,
+            )
+            m = date(m.year + 1, 1, 1) if m.month == 12 else date(m.year, m.month + 1, 1)
     audit.record(db, "leave.approved" if approve else "leave.rejected", actor_id=viewer.id, meta=meta, entity_type="employee",
                  entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
                                                    "from": r.start_date.isoformat(), "to": r.end_date.isoformat(),
@@ -986,6 +996,15 @@ def cancel(db: Session, viewer: User, r: LeaveRequest, rel: str, from_date: date
     r.cancelled_by_id = viewer.id
     r.cancelled_at = _now()
     r.cancel_note = note
+    db.flush()
+    from app.services import payroll as payroll_svc
+    m = r.start_date.replace(day=1)
+    while m <= r.end_date.replace(day=1):
+        payroll_svc.record_locked_month_adjustment(
+            db, r.employee, m,
+            cause_type="leave_cancelled", cause_id=r.id, reason=note or "Leave cancelled", actor=viewer,
+        )
+        m = date(m.year + 1, 1, 1) if m.month == 12 else date(m.year, m.month + 1, 1)
     audit.record(db, "leave.shortened" if partial else "leave.cancelled", actor_id=viewer.id, meta=meta, entity_type="employee",
                  entity_id=r.employee_id, details={"employee_id": r.employee.employee_code, "leave_type": lt.name,
                                                    "from": r.start_date.isoformat(), "to": r.end_date.isoformat(), "note": note})

@@ -710,3 +710,107 @@ def test_d5_lop_working_days_default_and_holidays(client):
     assert D(line2["paid_days"]) == D(25)
     assert abs(D(line2["gross"]) - (full_gross * D(25) / D(26))) <= D("1.00")
     assert pay_svc.calculate is not None
+
+
+def test_d6_late_corrections_adjustments_and_leaver_settle_by_hand(client, monkeypatch):
+    from app.models import Holiday
+    from app.services import attendance as att_svc
+    from tests.test_attendance import _put_day
+
+    s = _setup(client)
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    emp_id = s["ids"]["emp"]
+    # 52,000/month -> 2,000/day on 26 working days in Oct 2026
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                json={"annual_ctc": 624000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, emp_id, dir_h)
+
+    oct_start, oct_end = date(2026, 10, 1), date(2026, 10, 31)
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+        workdays = [oct_start + timedelta(days=i) for i in range((oct_end - oct_start).days + 1) if (oct_start + timedelta(days=i)).weekday() < 6]
+        while len(workdays) > 26:
+            hd = workdays.pop()
+            db.add(Holiday(name=f"Holiday {hd}", date=hd))
+        lt = LeaveType(name="Casual Leave", code="CL", credit_method="yearly", annual_days=12, is_paid=True)
+        db.add(lt)
+        db.flush()
+        # 1 day paid leave on workdays[1], workdays[0] left absent, rest present
+        lr = LeaveRequest(
+            employee_id=emp_id, leave_type_id=lt.id, leave_year=2026,
+            start_date=workdays[1], end_date=workdays[1], days=D("1.00"), unpaid_days=D("0.00"),
+            reason="Personal", status=LeaveStatus.approved,
+        )
+        db.add(lr)
+        db.commit()
+        leave_id = lr.id
+
+    for d in workdays[2:]:
+        _put_day(emp_id, d, "10:00", "19:00")
+
+    # Lock & pay Oct 2026 (after 3rd working day so workdays[0] is deducted as 1 absent day)
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2026, 11, 15))
+    oct_run = client.post("/api/v1/payroll/runs/2026-10", headers=s["hr"]).json()
+    oct_line = next(x for x in oct_run["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(oct_line["paid_days"]) == D(25)
+    oct_net_before = D(oct_line["net"])
+    _complete_run(client, "2026-10", s["hr"], fin_h, dir_h, transfer_date="2026-11-05")
+
+    # 1. Absent -> present after lock (HR edit on workdays[0]) -> +1 day adjustment (2,000)
+    r_edit = client.put(f"/api/v1/attendance/employees/{emp_id}/days/{workdays[0].isoformat()}", headers=s["hr"],
+                        json={"check_in_time": "10:00", "check_out_time": "19:00", "note": "Biometric missed"})
+    assert r_edit.status_code == 204
+    # Locked run unchanged
+    oct_after = client.get("/api/v1/payroll/runs/2026-10", headers=s["hr"]).json()
+    oct_line_after = next(x for x in oct_after["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(oct_line_after["net"]) == oct_net_before
+
+    # 2. Half-day leave/attendance test? Let's test paid leave cancelled after lock -> -1 day recovery (-2,000)
+    # First start Nov 2026 run and verify +2000 adjustment appears as "Adjustment for October 2026: 1 day(s)"
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2026, 12, 15))
+    nov_run = client.post("/api/v1/payroll/runs/2026-11", headers=s["hr"]).json()
+    assert len(nov_run["waiting_adjustments"]) == 1
+    assert D(nov_run["waiting_adjustments"][0]["days"]) == D("1.00")
+    assert D(nov_run["waiting_adjustments"][0]["amount"]) == D("2000.00")
+    nov_line = next(x for x in nov_run["lines"] if x["employee"]["id"] == str(emp_id))
+    assert any("Adjustment for October 2026: 1 day(s)" in b["name"] and b["amount"] == "2000" for b in nov_line["breakdown"])
+
+    # Pay Nov 2026 -> settles once and only once
+    _complete_run(client, "2026-11", s["hr"], fin_h, dir_h, transfer_date="2026-12-05")
+    slip_nov = client.get("/api/v1/me/payslips/2026-11", headers=s["emp"]).json()
+    assert any("Adjustment for October 2026: 1 day(s)" in b["name"] for b in slip_nov["breakdown"])
+
+    # Cancelling paid leave in locked Oct 2026 (with no attendance on workdays[1]) -> -1 day recovery (-2000)
+    r_cancel = client.post(f"/api/v1/leave/requests/{leave_id}/cancel", headers=s["hr"], json={"note": "Did not take leave"})
+    assert r_cancel.status_code == 200
+
+    # Dec 2026 run picks up the -2000 recovery, NOT the already-settled +2000 adjustment
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2027, 1, 5))
+    dec_run = client.post("/api/v1/payroll/runs/2026-12", headers=s["hr"]).json()
+    assert len(dec_run["waiting_adjustments"]) == 1
+    assert D(dec_run["waiting_adjustments"][0]["days"]) == D("-1.00")
+    assert D(dec_run["waiting_adjustments"][0]["amount"]) == D("-2000.00")
+
+    # Half-day correction on a locked month gives half the amount (-1,000)
+    assert client.put(f"/api/v1/attendance/employees/{emp_id}/days/{workdays[2].isoformat()}", headers=s["hr"],
+                      json={"check_in_time": "10:00", "check_out_time": "15:00", "note": "Left at half day"}).status_code == 204
+    dec_run2 = client.post("/api/v1/payroll/runs/2026-12/recalculate", headers=s["hr"]).json()
+    half_adj = next(a for a in dec_run2["waiting_adjustments"] if D(a["days"]) == D("-0.50"))
+    assert D(half_adj["amount"]) == D("-1000.00")
+
+    # Mark Esha exited and test leaver manual settlement list
+    with SessionLocal() as db:
+        from app.models import EmploymentStatus
+        emp = db.get(Employee, emp_id)
+        emp.employment_status = EmploymentStatus.exited
+        emp.date_of_exit = date(2026, 11, 30)
+        db.commit()
+    client.delete("/api/v1/payroll/runs/2026-12", headers=s["hr"])
+    hand = client.get("/api/v1/payroll/adjustments/settle-by-hand", headers=s["hr"]).json()
+    assert len(hand) == 2 and all(h["employee"]["full_name"] == "Esha Nair" for h in hand)
+    for h in hand:
+        settled = client.post(f"/api/v1/payroll/adjustments/{h['id']}/settle-by-hand", headers=s["hr"],
+                              json={"note": "Settled in F&F"}).json()
+        assert settled["settled_by_hand"] is True
+    assert client.get("/api/v1/payroll/adjustments/settle-by-hand", headers=s["hr"]).json() == []

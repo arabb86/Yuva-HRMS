@@ -34,7 +34,9 @@ const dueLabel = (iso: string) => {
 
 export function Runs() {
   const { can } = useAuth()
+  const qc = useQueryClient()
   const q = useQuery({ queryKey: ['payroll', 'runs'], queryFn: payApi.runs })
+  const handQ = useQuery({ queryKey: ['payroll', 'settle-by-hand'], queryFn: payApi.settleByHandList })
   const navigate = useNavigate()
   const toast = useToast()
   const [month, setMonth] = useState(lastMonth())
@@ -42,6 +44,11 @@ export function Runs() {
     mutationFn: () => payApi.startRun(month),
     onSuccess: (r) => navigate(`/hr/payroll/${monthKey(r.month)}`),
     onError: (e) => { if (e instanceof ApiError && e.code === 'run_exists') navigate(`/hr/payroll/${month}`); else toast('bad', errText(e)) },
+  })
+  const settleMut = useMutation({
+    mutationFn: (id: string) => payApi.settleByHand(id),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['payroll', 'settle-by-hand'] }); toast('good', 'Marked as settled by hand.') },
+    onError: (e) => toast('bad', errText(e)),
   })
   return (
     <div className="flex flex-col gap-6">
@@ -75,6 +82,25 @@ export function Runs() {
           </ul>
         )}
       </Card>
+      {!!handQ.data?.length && (
+        <Card className="p-5">
+          <h2 className="mb-2 text-[15px] font-bold">Settle by hand (leavers)</h2>
+          <p className="mb-3 text-[13px] text-ink-3">Prior-month attendance or leave corrections for employees who have left with no open payroll run.</p>
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {handQ.data.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13.5px]">
+                <div>
+                  <span className="font-semibold">{a.employee.full_name} ({a.employee.employee_id})</span>
+                  <span className="text-ink-3"> · {monthName(a.source_month)} · {num(a.days)} day(s) · {money(a.amount)} · {a.reason}</span>
+                </div>
+                {can('payroll.manage') && (
+                  <Button size="sm" variant="secondary" busy={settleMut.isPending} onClick={() => settleMut.mutate(a.id)}>Mark settled</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </div>
   )
 }
@@ -220,6 +246,22 @@ export function RunPage() {
               </table>
             </div>
           </Card>
+
+          {r.waiting_adjustments && r.waiting_adjustments.length > 0 && (
+            <Card className="p-5">
+              <h2 className="mb-2 text-[15px] font-bold">Prior-month adjustments</h2>
+              <ul className="divide-y divide-line rounded-xl border border-line">
+                {r.waiting_adjustments.map((a) => (
+                  <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[13.5px]">
+                    <span>
+                      <strong className="font-semibold">{a.employee.full_name}</strong> ({a.employee.employee_id}) · Adjustment for {monthName(a.source_month)}: {num(a.days)} day(s) · <span className="text-ink-3">{a.reason}</span>
+                    </span>
+                    <span className="tabular font-semibold">{money(a.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           {r.reopen_requests && r.reopen_requests.some((rq) => rq.status !== 'pending') && (
             <Card className="p-5">
