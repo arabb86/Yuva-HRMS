@@ -8,16 +8,17 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, Re
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.deps import current_user, require
+from app.core.deps import current_user, require, require_any
 from app.models import User
 from app.models.reimbursement import ReimbursementType
-from app.schemas.reimbursement import ClaimOut
+from app.schemas.reimbursement import ClaimOut, NoteIn, OptionalNoteIn
 from app.services import reimbursements as svc
 from app.services.audit import RequestMeta
 from app.services.email import deliver
 
 router = APIRouter(tags=["reimbursements"])
 me_dep = require("me.reimbursements")
+team_dep = require_any("team.read", "team.approve")
 
 
 @router.get("/me/reimbursements", response_model=list[ClaimOut])
@@ -106,3 +107,40 @@ def download_receipt(claim_id: uuid.UUID, receipt_id: uuid.UUID, user: User = De
         media_type=ctype,
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+@router.get("/team/reimbursements", response_model=list[ClaimOut])
+def team_claims(user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.team_claims(db, user)
+
+
+@router.get("/team/reimbursements/{claim_id}", response_model=ClaimOut)
+def team_claim_detail(claim_id: uuid.UUID, user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.get_team_claim(db, user, claim_id)
+
+
+@router.post("/reimbursements/{claim_id}/approve", response_model=ClaimOut)
+def manager_approve(claim_id: uuid.UUID, body: OptionalNoteIn, request: Request, background: BackgroundTasks,
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    out, emails = svc.manager_decide(db, user, claim_id, "approve", body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/reimbursements/{claim_id}/return", response_model=ClaimOut)
+def manager_return(claim_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    out, emails = svc.manager_decide(db, user, claim_id, "return", body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out
+
+
+@router.post("/reimbursements/{claim_id}/reject", response_model=ClaimOut)
+def manager_reject(claim_id: uuid.UUID, body: NoteIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    out, emails = svc.manager_decide(db, user, claim_id, "reject", body.note, RequestMeta.from_request(request))
+    for e in emails:
+        background.add_task(deliver, e)
+    return out

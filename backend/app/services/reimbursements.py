@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core import storage
 from app.core.config import get_settings
-from app.core.errors import AppError, bad_request, conflict, not_found
+from app.core.errors import AppError, bad_request, conflict, forbidden, not_found
 from app.models import Employee, SalaryComponent, User
 from app.models.reimbursement import (
     ReimbursementClaim,
@@ -363,3 +363,133 @@ def download_receipt(db: Session, viewer: User, claim_id: uuid.UUID, receipt_id:
     except FileNotFoundError:
         raise not_found("Receipt file not found.") from None
     return data, rec.file_type, rec.file_name
+
+
+def team_claims(db: Session, viewer: User) -> list[ClaimOut]:
+    rows = db.scalars(
+        select(ReimbursementClaim)
+        .join(Employee, Employee.id == ReimbursementClaim.employee_id)
+        .where(Employee.reporting_manager_id == viewer.employee_id)
+        .order_by(ReimbursementClaim.created_at.desc())
+    ).all()
+    return [_to_out(db, c, viewer) for c in rows]
+
+
+def get_team_claim(db: Session, viewer: User, claim_id: uuid.UUID) -> ClaimOut:
+    claim = db.get(ReimbursementClaim, claim_id)
+    if claim is None or claim.employee.reporting_manager_id != viewer.employee_id:
+        raise not_found("Reimbursement claim not found.")
+    return _to_out(db, claim, viewer)
+
+
+def manager_decide(
+    db: Session,
+    viewer: User,
+    claim_id: uuid.UUID,
+    decision: str,
+    note: str | None,
+    meta: RequestMeta,
+) -> tuple[ClaimOut, list[OutgoingEmail]]:
+    claim = db.get(ReimbursementClaim, claim_id)
+    if claim is None:
+        raise not_found("Reimbursement claim not found.")
+    if viewer.employee_id == claim.employee_id:
+        raise forbidden("self_change_not_allowed", "Nobody can approve their own claim.")
+    perms = viewer.permission_codes
+    is_hr = MANAGE_PERM in perms
+    is_named = approvals.is_hr_request_approver(db, viewer) and approvals.goes_to_named(db, claim.employee, MANAGE_PERM)
+    if not is_hr and not is_named and claim.employee.reporting_manager_id != viewer.employee_id:
+        raise not_found("Reimbursement claim not found.")
+    if not approvals.can_decide(db, viewer, claim.employee, MANAGE_PERM, claim.status.value):
+        raise forbidden("cannot_review", "You can’t review this claim.")
+    if claim.status != ReimbursementStatus.submitted:
+        raise conflict("already_reviewed", "This claim has already been reviewed.")
+    if decision in ("return", "reject") and (not note or len(note.strip()) < 3):
+        raise bad_request("note_required", "Add a short reason.", {"note": "Required."})
+
+    claim.manager_reviewer_id = viewer.id
+    claim.manager_reviewed_at = _now()
+    claim.manager_note = note
+    emp = claim.employee
+    label = TYPE_LABELS[claim.claim_type]
+    reviewer_name = viewer.employee.full_name if viewer.employee else viewer.email
+    emails: list[OutgoingEmail] = []
+
+    if decision == "approve":
+        claim.status = ReimbursementStatus.manager_approved
+        fin_users = notif.users_with_permission(db, "payroll.verify", exclude_employee_id=emp.id)
+        rec_ids: list[uuid.UUID] = []
+        for u in fin_users:
+            addr = (u.employee.work_email or u.employee.personal_email) if u.employee else u.email
+            if addr:
+                emails.append(
+                    queue_email(
+                        db,
+                        to=addr,
+                        template="reimbursement_manager_approved",
+                        related_user_id=u.id,
+                        context={
+                            "full_name": u.employee.full_name if u.employee else u.email,
+                            "employee_name": emp.full_name,
+                            "employee_code": emp.employee_code,
+                            "by": reviewer_name,
+                        },
+                    )
+                )
+            rec_ids.append(u.id)
+        if rec_ids:
+            notif.notify_many(
+                db,
+                rec_ids,
+                "reimbursement_manager_approved",
+                "reimbursements",
+                f"{emp.full_name}’s reimbursement claim is waiting for Finance verification",
+                link="/finance/reimbursements",
+                entity=("reimbursement_claim", claim.id),
+                actor_id=viewer.id,
+            )
+        audit_action = "reimbursement.manager_approved"
+    else:
+        claim.status = ReimbursementStatus.returned if decision == "return" else ReimbursementStatus.rejected
+        tmpl = "reimbursement_returned" if decision == "return" else "reimbursement_rejected"
+        if emp.user is not None and emp.user.is_active:
+            addr = emp.work_email or emp.personal_email
+            if addr:
+                emails.append(
+                    queue_email(
+                        db,
+                        to=addr,
+                        template=tmpl,
+                        related_user_id=emp.user.id,
+                        context={
+                            "full_name": emp.full_name,
+                            "by": reviewer_name,
+                            "claim_type": label,
+                            "expense_date": claim.expense_date.isoformat(),
+                            "note": note,
+                        },
+                    )
+                )
+            notif.notify(
+                db,
+                emp.user.id,
+                tmpl,
+                "reimbursements",
+                f"Your reimbursement claim ({label}) was {'returned' if decision == 'return' else 'rejected'}",
+                link="/me/reimbursements",
+                entity=("reimbursement_claim", claim.id),
+                actor_id=viewer.id,
+            )
+        audit_action = f"reimbursement.{decision}ed"
+
+    audit.record(
+        db,
+        audit_action,
+        actor_id=viewer.id,
+        meta=meta,
+        entity_type="reimbursement_claim",
+        entity_id=claim.id,
+        details={"employee_id": emp.employee_code, "claim_type": claim.claim_type.value, "note": note},
+    )
+    db.commit()
+    return _to_out(db, claim, viewer), emails

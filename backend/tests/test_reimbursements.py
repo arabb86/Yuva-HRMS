@@ -136,3 +136,71 @@ def test_e1_submit_edit_withdraw_and_validation(client):
     cid2 = r_ok2.json()["id"]
     r_wd = client.post(f"/api/v1/me/reimbursements/{cid2}/withdraw", headers=emp_h)
     assert r_wd.status_code == 200 and r_wd.json()["status"] == "withdrawn"
+
+
+def test_e2_manager_approval_404_no_manager_and_own_claim(client):
+    from app.models import Employee
+
+    hr_code, _, _ = make_user(["hr_admin"], name="Hema HR", email="hema.e2@example.com")
+    mgr_code, _, mgr_uid = make_user(["manager"], name="Manoj Mgr", email="manoj.e2@example.com")
+    other_mgr_code, _, _ = make_user(["manager"], name="Other Mgr", email="other.e2@example.com")
+    emp_code, _, emp_uid = make_user(["employee"], name="Esha Emp", email="esha.e2@example.com")
+    free_code, _, _ = make_user(["employee"], name="Free Emp", email="free.e2@example.com")
+
+    hr_h = auth(login(client, hr_code)["access_token"])
+    mgr_h = auth(login(client, mgr_code)["access_token"])
+    other_mgr_h = auth(login(client, other_mgr_code)["access_token"])
+    emp_h = auth(login(client, emp_code)["access_token"])
+    free_h = auth(login(client, free_code)["access_token"])
+
+    with SessionLocal() as db:
+        from sqlalchemy import select
+        mgr_emp_id = db.scalar(select(Employee.id).where(Employee.full_name == "Manoj Mgr"))
+        emp = db.scalar(select(Employee).where(Employee.full_name == "Esha Emp"))
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+
+    today = att.org_today().isoformat()
+    claim = client.post(
+        "/api/v1/me/reimbursements",
+        headers=emp_h,
+        data={"claim_type": "business_travel", "expense_date": today, "amount": "2000", "business_purpose": "Flight", "project_client": "Acme"},
+        files=[("receipts", ("ticket.pdf", _pdf_bytes(), "application/pdf"))],
+    ).json()
+    cid, rid = claim["id"], claim["receipts"][0]["id"]
+
+    # Own claim refused
+    assert client.post(f"/api/v1/reimbursements/{cid}/approve", headers=emp_h, json={}).status_code == 403
+
+    # Other team's manager gets 404 on detail, receipt, and approve
+    assert client.get(f"/api/v1/team/reimbursements/{cid}", headers=other_mgr_h).status_code == 404
+    assert client.get(f"/api/v1/reimbursements/{cid}/receipts/{rid}", headers=other_mgr_h).status_code == 404
+    assert client.post(f"/api/v1/reimbursements/{cid}/approve", headers=other_mgr_h, json={}).status_code == 404
+
+    # Direct manager sees it, returns with note -> employee edits & resends -> manager approves
+    assert len(client.get("/api/v1/team/reimbursements", headers=mgr_h).json()) == 1
+    ret = client.post(f"/api/v1/reimbursements/{cid}/return", headers=mgr_h, json={"note": "Add boarding pass"})
+    assert ret.status_code == 200 and ret.json()["status"] == "returned"
+    resub = client.put(
+        f"/api/v1/me/reimbursements/{cid}",
+        headers=emp_h,
+        data={
+            "claim_type": "business_travel",
+            "expense_date": today,
+            "amount": "2000",
+            "business_purpose": "Flight + pass",
+            "project_client": "Acme",
+        },
+    )
+    assert resub.status_code == 200 and resub.json()["status"] == "submitted"
+    app = client.post(f"/api/v1/reimbursements/{cid}/approve", headers=mgr_h, json={})
+    assert app.status_code == 200 and app.json()["status"] == "manager_approved"
+
+    # Employee with no manager -> HR decides
+    free_claim = client.post(
+        "/api/v1/me/reimbursements",
+        headers=free_h,
+        data={"claim_type": "mobile_internet", "expense_date": today, "amount": "500", "business_purpose": "SIM", "project_client": "Ops"},
+        files=[("receipts", ("sim.pdf", _pdf_bytes(), "application/pdf"))],
+    ).json()
+    assert client.post(f"/api/v1/reimbursements/{free_claim['id']}/approve", headers=hr_h, json={}).json()["status"] == "manager_approved"
