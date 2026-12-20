@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, stat
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import require, require_any
 from app.core.errors import bad_request, not_found
 from app.models import Employee, User
 from app.schemas.payroll import (
@@ -15,12 +15,14 @@ from app.schemas.payroll import (
     LineIn,
     OrderIn,
     PayrollSettings,
+    PayRunIn,
     PayslipOut,
     PayslipSummary,
     PreviewIn,
     PreviewOut,
     ReasonIn,
     RemoveAutoUnpaidIn,
+    ReturnRunIn,
     RunDetail,
     RunSummary,
     SalaryDetail,
@@ -36,6 +38,10 @@ from app.services.email import deliver
 router = APIRouter(tags=["payroll"])
 read_dep = require("payroll.read")
 manage_dep = require("payroll.manage")
+verify_dep = require("payroll.verify")
+approve_dep = require("payroll.approve")
+return_dep = require_any("payroll.verify", "payroll.approve")
+bank_dep = require_any("payroll.manage", "payroll.verify")
 me_dep = require("me.payslips")
 
 
@@ -196,10 +202,44 @@ def remove_auto_unpaid(month: str, line_id: uuid.UUID, body: RemoveAutoUnpaidIn,
     return svc.run_detail(db, user, r)
 
 
-@router.post("/payroll/runs/{month}/finalize", response_model=RunDetail)
-def finalize(month: str, request: Request, background: BackgroundTasks, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+@router.post("/payroll/runs/{month}/submit", response_model=RunDetail)
+def submit(month: str, request: Request, background: BackgroundTasks, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
-    for e in svc.finalize(db, user, r, RequestMeta.from_request(request)):
+    for e in svc.submit(db, user, r, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/verify", response_model=RunDetail)
+def verify(month: str, request: Request, background: BackgroundTasks, user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.verify(db, user, r, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/approve", response_model=RunDetail)
+def approve(month: str, request: Request, background: BackgroundTasks, user: User = Depends(approve_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.approve(db, user, r, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/pay", response_model=RunDetail)
+def record_payment(month: str, body: PayRunIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.record_payment(db, user, r, body.transfer_date, body.bank_reference, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/return", response_model=RunDetail)
+def return_run(month: str, body: ReturnRunIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(return_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.return_run(db, user, r, body.note, RequestMeta.from_request(request)):
         background.add_task(deliver, e)
     return svc.run_detail(db, user, r)
 
@@ -219,7 +259,7 @@ def register_csv(month: str, _: User = Depends(read_dep), db: Session = Depends(
 
 
 @router.get("/payroll/runs/{month}/bank.csv")
-def bank_csv(month: str, request: Request, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+def bank_csv(month: str, request: Request, user: User = Depends(bank_dep), db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
     return Response(content=svc.bank_csv(db, user, r, RequestMeta.from_request(request)), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="bank-transfer-{month}.csv"'})

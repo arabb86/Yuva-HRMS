@@ -94,7 +94,16 @@ class EmployeeSalary(UUIDPk, Base):
 
 class RunStatus(str, enum.Enum):
     draft = "draft"  # being prepared; can be recalculated and edited
-    finalized = "finalized"  # locked; payslips released
+    submitted = "submitted"  # waiting for Finance to verify
+    verified = "verified"  # waiting for the Director to approve
+    approved = "approved"  # waiting for Finance to record payment
+    paid = "paid"  # salary transferred; payslips released
+    returned = "returned"  # sent back to HR; editable like draft
+    finalized = "finalized"  # legacy alias migrated to paid
+
+
+LOCKED_RUN_STATUSES = (RunStatus.submitted, RunStatus.verified, RunStatus.approved, RunStatus.paid)
+EDITABLE_RUN_STATUSES = (RunStatus.draft, RunStatus.returned)
 
 
 class PayrollRun(UUIDPk, Timestamps, Base):
@@ -102,8 +111,18 @@ class PayrollRun(UUIDPk, Timestamps, Base):
 
     month: Mapped[date] = mapped_column(Date, unique=True, nullable=False)  # the 1st of the month
     status: Mapped[RunStatus] = mapped_column(Enum(RunStatus, name="payroll_run_status"), nullable=False, default=RunStatus.draft)
-    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # times finalised
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # times paid
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    transfer_date: Mapped[date | None] = mapped_column(Date)
+    bank_reference: Mapped[str | None] = mapped_column(String(100))
     finalized_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     calculated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

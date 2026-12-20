@@ -173,24 +173,32 @@ function AttendanceCard({ a }: { a: NonNullable<Data['attendance']> }) {
 }
 
 const RUN: Record<string, { label: string; tone: 'neutral' | 'attention' | 'good' }> = {
-  not_started: { label: 'Not started', tone: 'neutral' }, draft: { label: 'In progress', tone: 'attention' }, finalized: { label: 'Finalised', tone: 'good' },
+  not_started: { label: 'Not started', tone: 'neutral' },
+  draft: { label: 'Being prepared', tone: 'attention' },
+  returned: { label: 'Returned to HR', tone: 'attention' },
+  submitted: { label: 'Waiting for Finance', tone: 'attention' },
+  verified: { label: 'Waiting for the Director', tone: 'attention' },
+  approved: { label: 'Waiting for payment', tone: 'attention' },
+  paid: { label: 'Paid', tone: 'good' },
+  finalized: { label: 'Paid', tone: 'good' },
 }
 
 function PayrollCard({ pay }: { pay: NonNullable<Data['payroll']> }) {
   const c = pay.current
   const lf = pay.last_finalized
+  const st = RUN[c.status] ?? { label: c.status, tone: 'neutral' as const }
   return (
     <Card className="relative overflow-hidden p-6">
       <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-accent" />
       <Head tone="orange" icon={Wallet} title="Payroll" sub="Visible only to people with pay access" to={`/hr/payroll/${c.month.slice(0, 7)}`} link="Open" />
       <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-line px-4 py-3">
         <span className="font-semibold">{monthName(c.month)}</span>
-        <StatusPill tone={RUN[c.status].tone}>{RUN[c.status].label}</StatusPill>
+        <StatusPill tone={st.tone}>{st.label}</StatusPill>
         <span className="text-[13.5px] text-ink-3">
           {c.status === 'not_started' ? 'Start it from Payroll once the month’s leave is settled.'
             : `${c.people} ${c.people === 1 ? 'person' : 'people'}`}
-          {c.status === 'draft' && c.blocking > 0 && <span className="font-semibold text-bad"> · {c.blocking} must be fixed</span>}
-          {c.status === 'draft' && c.warnings > 0 && <> · {c.warnings} to check</>}
+          {(c.status === 'draft' || c.status === 'returned') && c.blocking > 0 && <span className="font-semibold text-bad"> · {c.blocking} must be fixed</span>}
+          {(c.status === 'draft' || c.status === 'returned') && c.warnings > 0 && <> · {c.warnings} to check</>}
         </span>
       </div>
       {lf ? (

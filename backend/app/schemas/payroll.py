@@ -198,8 +198,19 @@ class RunSummary(BaseModel):
     month: date
     status: RunStatus
     version: int
-    finalized_at: datetime | None
-    finalized_by: str | None
+    due_date: date
+    submitted_at: datetime | None = None
+    submitted_by: str | None = None
+    verified_at: datetime | None = None
+    verified_by: str | None = None
+    approved_at: datetime | None = None
+    approved_by: str | None = None
+    paid_at: datetime | None = None
+    paid_by: str | None = None
+    transfer_date: date | None = None
+    bank_reference: str | None = None
+    finalized_at: datetime | None = None
+    finalized_by: str | None = None
     totals: Totals
 
 
@@ -244,8 +255,13 @@ class RunDetail(RunSummary):
     events: list[EventOut]
     settings: dict
     can_edit: bool
-    can_finalize: bool
+    can_submit: bool
+    can_verify: bool
+    can_approve: bool
+    can_pay: bool
+    can_return: bool
     can_reopen: bool
+    can_download_bank: bool
 
 
 class LineIn(BaseModel):
@@ -283,6 +299,19 @@ class ReasonIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
     clean = field_validator("reason")(classmethod(_strip))
+
+
+class ReturnRunIn(BaseModel):
+    note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
+class PayRunIn(BaseModel):
+    transfer_date: date
+    bank_reference: str = Field(min_length=2, max_length=100)
+
+    clean = field_validator("bank_reference")(classmethod(_strip))
 
 
 class PayrollSettings(BaseModel):

@@ -32,6 +32,30 @@ COMPS = [
 
 # ---------------------------------------------------------------- the maths
 
+def _finance_and_director(client, admin_h):
+    """Create one Finance user (payroll.read + payroll.verify) and one Director user (payroll.read + payroll.approve)."""
+    fin_role = client.post("/api/v1/roles", headers=admin_h,
+                           json={"name": "Finance Reviewer", "permissions": ["payroll.read", "payroll.verify"]}).json()
+    dir_role = client.post("/api/v1/roles", headers=admin_h,
+                           json={"name": "Director Approver", "permissions": ["payroll.read", "payroll.approve"]}).json()
+    fin_code, fin_pw, _ = make_user([fin_role["code"]], name="Firoz Finance", email="finance@example.com")
+    dir_code, dir_pw, _ = make_user([dir_role["code"]], name="Divya Director", email="director@example.com")
+    return auth(login(client, fin_code, fin_pw)["access_token"]), auth(login(client, dir_code, dir_pw)["access_token"])
+
+
+def _complete_run(client, month: str, hr_h, fin_h, dir_h, *, transfer_date: str | None = None, ref: str = "UTR-001"):
+    td = transfer_date or att.org_today().isoformat()
+    r = client.post(f"/api/v1/payroll/runs/{month}/submit", headers=hr_h)
+    assert r.status_code == 200, r.text
+    r = client.post(f"/api/v1/payroll/runs/{month}/verify", headers=fin_h)
+    assert r.status_code == 200, r.text
+    r = client.post(f"/api/v1/payroll/runs/{month}/approve", headers=dir_h)
+    assert r.status_code == 200, r.text
+    r = client.post(f"/api/v1/payroll/runs/{month}/pay", headers=fin_h, json={"transfer_date": td, "bank_reference": ref})
+    assert r.status_code == 200, r.text
+    return r
+
+
 def test_ctc_to_gross_to_net():
     r = calculate(COMPS, D(600000))  # 50,000 a month
     amounts = {x["code"]: D(x["amount"]) for x in r.lines}
@@ -202,15 +226,16 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
         db.get(SalaryComponent, ids["TDS"]).applies_by_default = True
         db.commit()
     client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"])
-    assert client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"]).json()["code"] == "has_problems"
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/submit", headers=s["hr"]).json()["code"] == "has_problems"
     client.put(f"{lurl}/{sam['id']}", headers=s["hr"], json={"extra_unpaid_days": 1, "on_hold": True})
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
     email_service.OUTBOX.clear()
-    r = client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"])
-    assert r.status_code == 200 and r.json()["status"] == "finalized" and r.json()["totals"]["on_hold"] == 1
-    assert sorted(m["To"] for m in email_service.OUTBOX) == ["esha@example.com", "hema@example.com"]
+    r = _complete_run(client, MONTH, s["hr"], fin_h, dir_h)
+    assert r.status_code == 200 and r.json()["status"] == "paid" and r.json()["totals"]["on_hold"] == 1
+    assert sorted(m["To"] for m in email_service.OUTBOX if m["Subject"].startswith("Your payslip")) == ["esha@example.com", "hema@example.com"]
 
     # Locked: no edits, no salary changes inside the month.
-    assert client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={}).json()["code"] == "finalized"
+    assert client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={}).json()["code"] == "locked"
     assert client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
                        json={"annual_ctc": 1, "effective_from": LAST.replace(day=15).isoformat()}).json()["code"] == "month_finalized"
     assert client.delete(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()["code"] == "was_finalized"
@@ -228,11 +253,14 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
 
     # Reopen needs a reason; the released payslip stays until a corrected one replaces it.
     assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={}).status_code == 422
-    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={"reason": "Bonus was wrong"}).json()["status"] == "draft"
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={"reason": "Bonus was wrong"}).json()["status"] == "returned"
     assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()["version"] == 1
     client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={"manual": {ids["BONUS"]: 3000}})
-    r = client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"]).json()
-    assert r["version"] == 2 and [e["action"] for e in r["events"]] == ["started", "recalculated", "finalized", "reopened", "finalized"]
+    r = _complete_run(client, MONTH, s["hr"], fin_h, dir_h).json()
+    assert r["version"] == 2 and [e["action"] for e in r["events"]] == [
+        "started", "recalculated", "submitted", "verified", "approved", "paid", "reopened",
+        "submitted", "verified", "approved", "paid",
+    ]
     slip = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
     assert slip["version"] == 2 and any(b["code"] == "BONUS" and b["amount"] == "3000" for b in slip["breakdown"])
     assert len(client.get("/api/v1/me/payslips", headers=s["emp"]).json()) == 1
@@ -243,7 +271,7 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
     bank = client.get(f"/api/v1/payroll/runs/{MONTH}/bank.csv", headers=s["hr"]).text
     assert bank.startswith("Employee ID,Name,Bank,IFSC") and "Sam Iyer" not in bank
     runs = client.get("/api/v1/payroll/runs", headers=s["hr"]).json()
-    assert runs[0]["status"] == "finalized" and runs[0]["totals"]["people"] == 2
+    assert runs[0]["status"] == "paid" and runs[0]["totals"]["people"] == 2
 
 
 def test_late_mark_penalty_and_finalized_freeze(client):
@@ -277,8 +305,9 @@ def test_late_mark_penalty_and_finalized_freeze(client):
     paid_before = D(line["paid_days"])
     net_before = D(line["net"])
 
-    fin = client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=s["hr"]).json()
-    assert fin["status"] == "finalized"
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    fin = _complete_run(client, MONTH, s["hr"], fin_h, dir_h).json()
+    assert fin["status"] == "paid"
     slip_before = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
 
     # Adding 2 more counted late marks after finalisation must not change the finalised run or payslip.
@@ -429,3 +458,85 @@ def test_a4_absent_and_b4_lwp_together_in_payroll(client, monkeypatch):
     assert D(emp_after["auto_unpaid_days"]) == D("1.00")
     assert D(emp_after["leave_unpaid_days"]) == D("3.00")
     assert not any("Absent, still correctable" in e["message"] for e in emp_after["exceptions"])
+
+
+def test_d2_payroll_workflow_returns_separation_and_emails(client):
+    s = _setup(client)
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
+                json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+
+    # Also create a super-user with manage+verify+approve to test 3-person separation
+    combo_role = client.post("/api/v1/roles", headers=s["admin"],
+                             json={"name": "Combo", "permissions": ["payroll.read", "payroll.manage", "payroll.verify", "payroll.approve"]}).json()
+    combo_code, combo_pw, _ = make_user([combo_role["code"]], name="Combo User", email="combo@example.com")
+    combo_h = auth(login(client, combo_code, combo_pw)["access_token"])
+
+    r = client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()
+    line_id = r["lines"][0]["id"]
+    assert r["due_date"].endswith("-05")
+
+    # Bank file and payslips are unavailable in draft
+    assert client.get(f"/api/v1/payroll/runs/{MONTH}/bank.csv", headers=fin_h).status_code == 409
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).status_code == 404
+
+    # 1. Submit (HR) -> submitted; locked; bank file still 409; payslip still 404
+    email_service.OUTBOX.clear()
+    sub = client.post(f"/api/v1/payroll/runs/{MONTH}/submit", headers=combo_h)
+    assert sub.status_code == 200 and sub.json()["status"] == "submitted"
+    assert client.put(f"/api/v1/payroll/runs/{MONTH}/lines/{line_id}", headers=s["hr"], json={}).status_code == 409
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"]).status_code == 409
+    assert client.get(f"/api/v1/payroll/runs/{MONTH}/bank.csv", headers=fin_h).status_code == 409
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).status_code == 404
+
+    # Same person who submitted cannot verify (403)
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/verify", headers=combo_h).status_code == 403
+
+    # Return at submitted (by Finance) -> returned; HR can edit again
+    ret1 = client.post(f"/api/v1/payroll/runs/{MONTH}/return", headers=fin_h, json={"note": "Check bonus"})
+    assert ret1.status_code == 200 and ret1.json()["status"] == "returned"
+    assert client.put(f"/api/v1/payroll/runs/{MONTH}/lines/{line_id}", headers=s["hr"], json={"extra_unpaid_days": 0}).status_code == 200
+
+    # Re-submit by HR, verify by Finance -> verified; payslip & bank file still unavailable
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/submit", headers=s["hr"]).status_code == 200
+    ver = client.post(f"/api/v1/payroll/runs/{MONTH}/verify", headers=fin_h)
+    assert ver.status_code == 200 and ver.json()["status"] == "verified"
+    assert client.get(f"/api/v1/payroll/runs/{MONTH}/bank.csv", headers=fin_h).status_code == 409
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).status_code == 404
+
+    # Finance who verified cannot approve (even if they also have payroll.approve via combo? test combo verifying then approving)
+    # Return at verified (by Director) -> returned -> resubmit -> verify
+    ret2 = client.post(f"/api/v1/payroll/runs/{MONTH}/return", headers=dir_h, json={"note": "Need proof"})
+    assert ret2.status_code == 200 and ret2.json()["status"] == "returned"
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/submit", headers=s["hr"]).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/verify", headers=combo_h).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/approve", headers=combo_h).status_code == 403
+
+    # Approve by Director -> approved; bank file now available; payslip still 404
+    app = client.post(f"/api/v1/payroll/runs/{MONTH}/approve", headers=dir_h)
+    assert app.status_code == 200 and app.json()["status"] == "approved"
+    assert client.get(f"/api/v1/payroll/runs/{MONTH}/bank.csv", headers=fin_h).status_code == 200
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).status_code == 404
+
+    # Return at approved -> returned -> full pass -> record payment by same Finance user who verified
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/return", headers=fin_h, json={"note": "Bank change"}).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/submit", headers=s["hr"]).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/verify", headers=fin_h).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/approve", headers=dir_h).status_code == 200
+
+    # Future transfer date refused
+    future = (att.org_today() + timedelta(days=2)).isoformat()
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/pay", headers=fin_h,
+                       json={"transfer_date": future, "bank_reference": "UTR-9"}).status_code == 400
+
+    paid = client.post(f"/api/v1/payroll/runs/{MONTH}/pay", headers=fin_h,
+                       json={"transfer_date": att.org_today().isoformat(), "bank_reference": "UTR-2027-1"})
+    assert paid.status_code == 200 and paid.json()["status"] == "paid"
+    assert paid.json()["bank_reference"] == "UTR-2027-1"
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).status_code == 200
+
+    # Emails carry no pay amounts (600000 / 50000 / etc.)
+    for msg in email_service.OUTBOX:
+        body = msg.get("Text", "") + msg.get("Html", "") + msg.get("Subject", "")
+        assert "600000" not in body and "50000" not in body and "₹" not in body

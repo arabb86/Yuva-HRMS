@@ -247,6 +247,27 @@ LEAVE_EMAILS = {
 
 
 PAYROLL_EMAILS = {
+    "payroll_submitted": lambda c, s: (
+        f"Payroll ready for verification: {c['month']}",
+        [f"HR has submitted the {c['month']} payroll run for Finance verification.",
+         "Sign in to Payroll to review and verify it."],
+    ),
+    "payroll_verified": lambda c, s: (
+        f"Payroll waiting for approval: {c['month']}",
+        [f"Finance has verified the {c['month']} payroll run.",
+         "Sign in to Payroll to review and approve it."],
+    ),
+    "payroll_approved": lambda c, s: (
+        f"Payroll approved for payment: {c['month']}",
+        [f"The Director has approved the {c['month']} payroll run.",
+         "Sign in to Payroll to download the bank-transfer file and record the payment."],
+    ),
+    "payroll_returned": lambda c, s: (
+        f"Payroll returned to HR: {c['month']}",
+        [f"{c['by']} returned the {c['month']} payroll run to HR.",
+         f"Note: {c['note']}",
+         "Sign in to Payroll to review and resubmit it."],
+    ),
     "payslip_ready": lambda c, s: (
         f"Your payslip for {c['month']}" + (" (corrected)" if c.get("corrected") else ""),
         [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else

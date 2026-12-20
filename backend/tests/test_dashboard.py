@@ -83,9 +83,11 @@ def test_payroll_overview(client):
     client.post(f"/api/v1/payroll/runs/{MONTH}", headers=h)
     now = client.get("/api/v1/dashboard/hr", headers=h).json()["payroll"]["current"]
     assert now["status"] == "draft" and now["people"] == 1
-    assert client.post(f"/api/v1/payroll/runs/{MONTH}/finalize", headers=h).status_code == 200
+    from tests.test_payroll import _complete_run, _finance_and_director
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    _complete_run(client, MONTH, h, fin_h, dir_h)
     pay = client.get("/api/v1/dashboard/hr", headers=h).json()["payroll"]
-    assert pay["current"]["status"] == "finalized"
+    assert pay["current"]["status"] == "paid"
     lf = pay["last_finalized"]
     assert lf["month"] == LAST.isoformat() and lf["people"] == 1 and float(lf["gross"]) > 0
     assert float(lf["gross"]) - float(lf["deductions"]) == float(lf["net"])

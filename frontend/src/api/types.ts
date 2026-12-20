@@ -775,8 +775,18 @@ export type Salary = {
 export type SalaryRow = { employee: EmployeeListItem; current: Salary | null; upcoming: Salary | null; monthly_gross: string | null; monthly_net: string | null }
 export type SalaryDetail = { employee: EmployeeListItem; history: Salary[]; preview: PayPreview | null; can_edit: boolean }
 
+export type RunStatus = 'draft' | 'submitted' | 'verified' | 'approved' | 'paid' | 'returned' | 'finalized'
 export type PayTotals = { people: number; on_hold: number; gross: string; employer_costs: string; deductions: string; net: string; ctc: string; blocking: number; warnings: number }
-export type RunSummary = { id: string; month: string; status: 'draft' | 'finalized'; version: number; finalized_at: string | null; finalized_by: string | null; totals: PayTotals }
+export type RunSummary = {
+  id: string; month: string; status: RunStatus; version: number; due_date: string
+  submitted_at: string | null; submitted_by: string | null
+  verified_at: string | null; verified_by: string | null
+  approved_at: string | null; approved_by: string | null
+  paid_at: string | null; paid_by: string | null
+  transfer_date: string | null; bank_reference: string | null
+  finalized_at: string | null; finalized_by: string | null
+  totals: PayTotals
+}
 export type PayLine = {
   id: string; employee: EmployeeListItem; on_hold: boolean; manual: Record<string, string>; extra_unpaid_days: string; note: string | null
   annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; late_count: number; late_penalty_days: string; auto_unpaid_days: string; auto_unpaid_removed_days: string; auto_unpaid_remove_reason: string | null; paid_days: string
@@ -785,7 +795,8 @@ export type PayLine = {
 export type RunDetail = RunSummary & {
   lines: PayLine[]; not_included: EmployeeListItem[]; manual_components: SalaryComponent[]
   events: { action: string; note: string | null; by: string | null; at: string }[]
-  settings: { lop_basis?: string; absent_as_unpaid?: boolean }; can_edit: boolean; can_finalize: boolean; can_reopen: boolean
+  settings: { lop_basis?: string; absent_as_unpaid?: boolean }
+  can_edit: boolean; can_submit: boolean; can_verify: boolean; can_approve: boolean; can_pay: boolean; can_return: boolean; can_reopen: boolean; can_download_bank: boolean
 }
 export type PayslipSummary = { month: string; version: number; released_at: string; gross: string; net: string }
 export type Payslip = {
@@ -831,7 +842,7 @@ export type HrDashboard = {
   training: { open: number; overdue: number; completed_last_30_days: number } | null
   payroll: {
     last_finalized: MonthPay | null
-    current: { month: string; status: 'not_started' | 'draft' | 'finalized'; people: number; blocking: number; warnings: number }
+    current: { month: string; status: 'not_started' | RunStatus; people: number; blocking: number; warnings: number }
     trend: MonthPay[]
   } | null
   failed_invites?: { id: string; employee_id: string; full_name: string }[] | null

@@ -37,7 +37,13 @@ export const updateLine = (month: string, lineId: string, body: { manual: Record
   api<RunDetail>(`/payroll/runs/${month}/lines/${lineId}`, { method: 'PUT', body })
 export const removeAutoUnpaid = (month: string, lineId: string, body: { days?: number | null; reason: string }) =>
   api<RunDetail>(`/payroll/runs/${month}/lines/${lineId}/remove-auto-unpaid`, { method: 'POST', body })
-export const finalize = (month: string) => api<RunDetail>(`/payroll/runs/${month}/finalize`, { method: 'POST' })
+export const submit = (month: string) => api<RunDetail>(`/payroll/runs/${month}/submit`, { method: 'POST' })
+export const verify = (month: string) => api<RunDetail>(`/payroll/runs/${month}/verify`, { method: 'POST' })
+export const approve = (month: string) => api<RunDetail>(`/payroll/runs/${month}/approve`, { method: 'POST' })
+export const pay = (month: string, body: { transfer_date: string; bank_reference: string }) =>
+  api<RunDetail>(`/payroll/runs/${month}/pay`, { method: 'POST', body })
+export const returnRun = (month: string, note: string) =>
+  api<RunDetail>(`/payroll/runs/${month}/return`, { method: 'POST', body: { note } })
 export const reopen = (month: string, reason: string) => api<RunDetail>(`/payroll/runs/${month}/reopen`, { method: 'POST', body: { reason } })
 export const registerPath = (month: string) => `/payroll/runs/${month}/register.csv`
 export const bankPath = (month: string) => `/payroll/runs/${month}/bank.csv`

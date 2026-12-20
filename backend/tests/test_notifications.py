@@ -296,8 +296,11 @@ def test_domain_events_create_safe_notifications(client, db):
     run_month = today.strftime("%Y-%m")
     start_res = client.post(f"/api/v1/payroll/runs/{run_month}", headers=auth(hr_tok))
     assert start_res.status_code == 201, start_res.text
-    fin_res = client.post(f"/api/v1/payroll/runs/{run_month}/finalize", headers=auth(hr_tok))
-    assert fin_res.status_code == 200, fin_res.text
+    from tests.test_payroll import _complete_run, _finance_and_director
+    adm_code, _, _ = make_user(["super_admin"], name="Sys Admin", email="sysadmin.notif@example.com")
+    adm_tok = login(client, adm_code)["access_token"]
+    fin_h, dir_h = _finance_and_director(client, auth(adm_tok))
+    _complete_run(client, run_month, auth(hr_tok), fin_h, dir_h)
     emp_notifs = client.get("/api/v1/notifications", headers=auth(emp_tok)).json()
     payslip_notifs = [n for n in emp_notifs if n["kind"] == "payslip_ready"]
     assert len(payslip_notifs) == 1

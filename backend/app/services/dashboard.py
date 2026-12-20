@@ -124,14 +124,14 @@ def payroll(db: Session, today: date) -> PayrollOverview:
     due = _month_start(today, 1)  # the last full month
     start = _month_start(today, 6)
     runs = {r.month: r for r in db.scalars(select(PayrollRun).where(PayrollRun.month >= start)).all()}
-    last = db.scalar(select(PayrollRun).where(PayrollRun.status == RunStatus.finalized).order_by(PayrollRun.month.desc()).limit(1))
+    last = db.scalar(select(PayrollRun).where(PayrollRun.status == RunStatus.paid).order_by(PayrollRun.month.desc()).limit(1))
     cur = runs.get(due)
     if cur is None:
         now = PayrollNow(month=due, status="not_started", people=0, blocking=0, warnings=0)
     else:
         t = pay_service._totals(cur.lines)
         now = PayrollNow(month=due, status=cur.status.value, people=t.people, blocking=t.blocking, warnings=t.warnings)
-    trend = [_totals(r) for m, r in sorted(runs.items()) if r.status == RunStatus.finalized]
+    trend = [_totals(r) for m, r in sorted(runs.items()) if r.status == RunStatus.paid]
     return PayrollOverview(last_finalized=_totals(last) if last else None, current=now, trend=trend)
 
 

@@ -38,10 +38,8 @@ from app.models import (
     EmploymentStatus,
     Holiday,
     OfficeNetwork,
-    PayrollRun,
     RequestKind,
     RequestStatus,
-    RunStatus,
     Shift,
     ShiftDay,
     Timesheet,
@@ -88,13 +86,6 @@ REMOTE_DAYS_AHEAD = 90
 
 def _prev_month_start(today: date) -> date:
     return (today.replace(day=1) - timedelta(days=1)).replace(day=1)
-
-
-def _payroll_finalized(db: Session, d: date) -> bool:
-    return db.scalar(select(PayrollRun.id).where(
-        PayrollRun.month == d.replace(day=1),
-        PayrollRun.status == RunStatus.finalized,
-    ).limit(1)) is not None
 
 
 # ---------------------------------------------------------------- time helpers
@@ -1003,8 +994,6 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
     when = notif.short_date_range(req.start_date, req.end_date)
 
     if approve and req.kind == RequestKind.correction:
-        if _payroll_finalized(db, req.start_date):
-            raise conflict("payroll_finalized", "Payroll for this month is finalised. Reopen it first.")
         row = _upsert_row(db, req.employee, req.start_date)
         _set_times(row, req.start_date, req.check_in_time, req.check_out_time, clear_missing=False, label="Correction")
         row.note = f"Correction approved: {req.reason}"[:500]
@@ -1111,8 +1100,6 @@ def edit_day(db: Session, actor: User, emp: Employee, rel: str, d: date, data: D
         raise bad_request("invalid_date", "You can only correct today or earlier.")
     if not _employed(emp, d):
         raise bad_request("invalid_date", "They weren’t employed on that day.")
-    if _payroll_finalized(db, d):
-        raise conflict("payroll_finalized", "Payroll for this month is finalised. Reopen it first.")
     row = _upsert_row(db, emp, d)
     before = f"{_hhmm(row.check_in_at) or '-'} to {_hhmm(row.check_out_at) or '-'}"
     _set_times(row, d, data.check_in_time, data.check_out_time, clear_missing=True, label="Corrected by HR")

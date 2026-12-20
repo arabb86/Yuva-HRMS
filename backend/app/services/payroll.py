@@ -38,6 +38,7 @@ from app.models import (
     SalaryComponent,
     User,
 )
+from app.models.payroll import EDITABLE_RUN_STATUSES, LOCKED_RUN_STATUSES
 from app.schemas.payroll import (
     ComponentIn,
     ComponentOut,
@@ -290,7 +291,10 @@ def salary_detail(db: Session, actor: User, emp: Employee) -> SalaryDetail:
 
 
 def _finalized_month_covering(db: Session, d: date) -> PayrollRun | None:
-    return db.scalar(select(PayrollRun).where(PayrollRun.status == RunStatus.finalized, PayrollRun.month >= d.replace(day=1)).limit(1))
+    return db.scalar(select(PayrollRun).where(
+        PayrollRun.status.in_(LOCKED_RUN_STATUSES),
+        PayrollRun.month >= d.replace(day=1),
+    ).limit(1))
 
 
 def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: RequestMeta) -> None:
@@ -542,8 +546,8 @@ def _default_manual(db: Session, emp_id: uuid.UUID, end: date) -> dict:
 
 
 def recalculate(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
-    if run.status != RunStatus.draft:
-        raise conflict("finalized", "Reopen the month before recalculating.")
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "This run is locked. Return or reopen it before recalculating.")
     components = _active_components(db)
     start, end = _month_range(run.month)
     people, _ = _people_for(db, start, end)
@@ -569,8 +573,8 @@ def recalculate(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) ->
 
 
 def update_line(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, data: LineIn, meta: RequestMeta) -> PayrollLine:
-    if run.status != RunStatus.draft:
-        raise conflict("finalized", "Reopen the month before changing it.")
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "This run is locked. Return or reopen it before changing it.")
     line = next((x for x in run.lines if x.id == line_id), None)
     if line is None:
         raise not_found("Line not found.")
@@ -592,8 +596,8 @@ def update_line(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, d
 
 def remove_auto_unpaid(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, days: Decimal | None,
                        reason: str, meta: RequestMeta) -> PayrollLine:
-    if run.status != RunStatus.draft:
-        raise conflict("not_draft", "Reopen the run before changing it.")
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "This run is locked. Return or reopen it before changing it.")
     line = next((x for x in run.lines if x.id == line_id), None)
     if line is None:
         raise not_found("Payroll line not found.")
@@ -614,9 +618,53 @@ def remove_auto_unpaid(db: Session, actor: User, run: PayrollRun, line_id: uuid.
     return line
 
 
-def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
-    if run.status != RunStatus.draft:
-        raise conflict("finalized", "This month is already finalised.")
+def _due_date(month: date) -> date:
+    if month.month == 12:
+        return date(month.year + 1, 1, 5)
+    return date(month.year, month.month + 1, 5)
+
+
+def _notify_perm(
+    db: Session,
+    permission: str,
+    *,
+    actor: User,
+    kind: str,
+    text: str,
+    run: PayrollRun,
+    email_template: str,
+    email_context: dict,
+    exclude_employee_ids: set[uuid.UUID] | None = None,
+) -> list[OutgoingEmail]:
+    holders = notif.users_with_permission(db, permission)
+    excluded = exclude_employee_ids or set()
+    targets = [u for u in holders if u.employee_id not in excluded]
+    if not targets:
+        targets = holders
+    emails: list[OutgoingEmail] = []
+    recipient_ids: list[uuid.UUID] = []
+    for u in targets:
+        emp = u.employee
+        addr = (emp.work_email or emp.personal_email) if emp else u.email
+        if addr:
+            ctx = {**email_context, "full_name": emp.full_name if emp else u.email}
+            emails.append(queue_email(db, to=addr, template=email_template, related_user_id=u.id, context=ctx))
+        recipient_ids.append(u.id)
+    if recipient_ids:
+        notif.notify_many(
+            db,
+            recipient_ids,
+            kind,
+            "payroll",
+            text,
+            link=f"/hr/payroll/{run.month.strftime('%Y-%m')}",
+            entity=("payroll_run", run.id),
+            actor_id=actor.id,
+        )
+    return emails
+
+
+def _validate_run_ready(run: PayrollRun) -> list[PayrollLine]:
     paid = [line for line in run.lines if not line.on_hold]
     blocked = [line for line in paid if any(e["level"] == "block" for e in line.exceptions)]
     if blocked:
@@ -625,10 +673,141 @@ def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> li
                        "or put them on hold.")
     if not paid:
         raise conflict("nobody", "Nobody is being paid in this run.")
+    return paid
+
+
+def submit(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "Only a draft or returned run can be sent for verification.")
+    _validate_run_ready(run)
+    run.status = RunStatus.submitted
+    run.submitted_by_id = actor.id
+    run.submitted_at = _now()
+    run.verified_by_id = None
+    run.verified_at = None
+    run.approved_by_id = None
+    run.approved_at = None
+    month_label = run.month.strftime("%B %Y")
+    emails = _notify_perm(
+        db,
+        "payroll.verify",
+        actor=actor,
+        kind="payroll_submitted",
+        text=f"Payroll for {month_label} is waiting for verification",
+        run=run,
+        email_template="payroll_submitted",
+        email_context={"month": month_label},
+        exclude_employee_ids={actor.employee_id} if actor.employee_id else None,
+    )
+    _event(db, run, "submitted", actor)
+    audit.record(db, "payroll.run.submitted", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return emails
+
+
+def verify(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.submitted:
+        raise conflict("not_submitted", "Only a submitted run can be verified.")
+    if run.submitted_by_id == actor.id:
+        raise forbidden("same_person", "A different person must verify the run you prepared.")
+    run.status = RunStatus.verified
+    run.verified_by_id = actor.id
+    run.verified_at = _now()
+    month_label = run.month.strftime("%B %Y")
+    excluded = {uid for uid in (actor.employee_id,) if uid}
+    if run.submitted_by_id:
+        sub_user = db.get(User, run.submitted_by_id)
+        if sub_user and sub_user.employee_id:
+            excluded.add(sub_user.employee_id)
+    emails = _notify_perm(
+        db,
+        "payroll.approve",
+        actor=actor,
+        kind="payroll_verified",
+        text=f"Payroll for {month_label} is waiting for your approval",
+        run=run,
+        email_template="payroll_verified",
+        email_context={"month": month_label},
+        exclude_employee_ids=excluded,
+    )
+    _event(db, run, "verified", actor)
+    audit.record(db, "payroll.run.verified", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return emails
+
+
+def approve(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.verified:
+        raise conflict("not_verified", "Only a verified run can be approved.")
+    if actor.id in (run.submitted_by_id, run.verified_by_id):
+        raise forbidden("same_person", "Prepare, verify, and approve must be done by three different people.")
+    run.status = RunStatus.approved
+    run.approved_by_id = actor.id
+    run.approved_at = _now()
+    month_label = run.month.strftime("%B %Y")
+    emails = _notify_perm(
+        db,
+        "payroll.verify",
+        actor=actor,
+        kind="payroll_approved",
+        text=f"Payroll for {month_label} is approved and waiting for payment",
+        run=run,
+        email_template="payroll_approved",
+        email_context={"month": month_label},
+    )
+    _event(db, run, "approved", actor)
+    audit.record(db, "payroll.run.approved", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return emails
+
+
+def return_run(db: Session, actor: User, run: PayrollRun, note: str, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status not in (RunStatus.submitted, RunStatus.verified, RunStatus.approved):
+        raise conflict("cannot_return", "Only a submitted, verified, or approved run can be returned.")
+    if run.status == RunStatus.submitted and "payroll.verify" not in actor.permission_codes:
+        raise forbidden("forbidden", "Finance must return a submitted run.")
+    if run.status == RunStatus.verified and "payroll.approve" not in actor.permission_codes:
+        raise forbidden("forbidden", "The Director must return a verified run.")
+    run.status = RunStatus.returned
+    month_label = run.month.strftime("%B %Y")
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    emails = _notify_perm(
+        db,
+        "payroll.manage",
+        actor=actor,
+        kind="payroll_returned",
+        text=f"Payroll for {month_label} was returned to HR",
+        run=run,
+        email_template="payroll_returned",
+        email_context={"month": month_label, "by": actor_name, "note": note},
+        exclude_employee_ids={actor.employee_id} if actor.employee_id else None,
+    )
+    _event(db, run, "returned", actor, note)
+    audit.record(db, "payroll.run.returned", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat(), "note": note})
+    db.commit()
+    return emails
+
+
+def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: date, bank_reference: str,
+                   meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.approved:
+        raise conflict("not_approved", "The Director must approve the run before payment can be recorded.")
+    if transfer_date > att.org_today():
+        raise bad_request("invalid_date", "Transfer date must be today or earlier.", {"transfer_date": "Cannot be in the future."})
+    paid = _validate_run_ready(run)
+    now = _now()
     run.version += 1
-    run.status = RunStatus.finalized
+    run.status = RunStatus.paid
+    run.paid_by_id = actor.id
+    run.paid_at = now
+    run.transfer_date = transfer_date
+    run.bank_reference = bank_reference
     run.finalized_by_id = actor.id
-    run.finalized_at = _now()
+    run.finalized_at = now
     emails = []
     recipient_ids: list[uuid.UUID] = []
     month_label = run.month.strftime("%B %Y")
@@ -656,21 +835,21 @@ def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> li
         entity=("payroll_run", run.id),
         actor_id=actor.id,
     )
-    _event(db, run, "finalized", actor, f"Version {run.version}")
-    audit.record(db, "payroll.run.finalized", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+    _event(db, run, "paid", actor, f"Version {run.version} · Ref: {bank_reference}")
+    audit.record(db, "payroll.run.paid", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat(), "version": run.version, "people": len(paid),
-                          "net": str(sum((line.net for line in paid), ZERO))})
+                          "transfer_date": transfer_date.isoformat(), "bank_reference": bank_reference})
     db.commit()
     return emails
 
 
 def reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: RequestMeta) -> None:
-    if run.status != RunStatus.finalized:
-        raise conflict("not_finalized", "Only a finalised month can be reopened.")
-    later = db.scalar(select(PayrollRun.month).where(PayrollRun.month > run.month, PayrollRun.status == RunStatus.finalized).limit(1))
+    if run.status != RunStatus.paid:
+        raise conflict("not_paid", "Only a paid month can be reopened.")
+    later = db.scalar(select(PayrollRun.month).where(PayrollRun.month > run.month, PayrollRun.status.in_(LOCKED_RUN_STATUSES)).limit(1))
     if later:
-        raise conflict("later_finalized", f"{later.strftime('%B %Y')} is already finalised. Reopen it first.")
-    run.status = RunStatus.draft
+        raise conflict("later_locked", f"{later.strftime('%B %Y')} is already locked. Reopen it first.")
+    run.status = RunStatus.returned
     _event(db, run, "reopened", actor, reason)
     audit.record(db, "payroll.run.reopened", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat(), "note": reason})
@@ -678,8 +857,8 @@ def reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: Request
 
 
 def delete_run(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
-    if run.version > 0:
-        raise conflict("was_finalized", "A month that has been finalised is kept. Reopen it to make changes.")
+    if run.version > 0 or run.status in LOCKED_RUN_STATUSES:
+        raise conflict("was_finalized", "A run that has been submitted or paid is kept.")
     audit.record(db, "payroll.run.deleted", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat()})
     db.delete(run)
@@ -708,8 +887,27 @@ def _totals(lines: list[PayrollLine]) -> Totals:
 
 
 def run_summary(db: Session, run: PayrollRun) -> RunSummary:
-    return RunSummary(id=run.id, month=run.month, status=run.status, version=run.version, finalized_at=run.finalized_at,
-                      finalized_by=_names(db, {run.finalized_by_id}).get(run.finalized_by_id), totals=_totals(run.lines))
+    names = _names(db, {run.submitted_by_id, run.verified_by_id, run.approved_by_id, run.paid_by_id, run.finalized_by_id})
+    return RunSummary(
+        id=run.id,
+        month=run.month,
+        status=run.status,
+        version=run.version,
+        due_date=_due_date(run.month),
+        submitted_at=run.submitted_at,
+        submitted_by=names.get(run.submitted_by_id),
+        verified_at=run.verified_at,
+        verified_by=names.get(run.verified_by_id),
+        approved_at=run.approved_at,
+        approved_by=names.get(run.approved_by_id),
+        paid_at=run.paid_at,
+        paid_by=names.get(run.paid_by_id),
+        transfer_date=run.transfer_date,
+        bank_reference=run.bank_reference,
+        finalized_at=run.finalized_at,
+        finalized_by=names.get(run.finalized_by_id),
+        totals=_totals(run.lines),
+    )
 
 
 def list_runs(db: Session) -> list[RunSummary]:
@@ -720,10 +918,12 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
     start, end = _month_range(run.month)
     _, missing = _people_for(db, start, end)
     events = db.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.created_at)).all()
-    names = _names(db, {e.actor_id for e in events} | {run.finalized_by_id})
-    draft = run.status == RunStatus.draft
+    names = _names(db, {e.actor_id for e in events})
+    editable = run.status in EDITABLE_RUN_STATUSES
+    perms = actor.permission_codes
     lines = sorted(run.lines, key=lambda x: x.employee.full_name)
     s = run_summary(db, run)
+    ready = s.totals.blocking == 0 and s.totals.people > 0
     return RunDetail(
         **s.model_dump(),
         lines=[LineOut(id=x.id, employee=emp_service.to_list_item(x.employee), on_hold=x.on_hold,
@@ -734,12 +934,23 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
                        auto_unpaid_remove_reason=x.auto_unpaid_remove_reason,
                        paid_days=x.paid_days, gross=x.gross, employer_costs=x.employer_costs,
                        deductions=x.deductions, net=x.net, breakdown=x.breakdown, exceptions=x.exceptions,
-                       can_edit=draft and x.employee_id != actor.employee_id) for x in lines],
+                       can_edit=editable and "payroll.manage" in perms and x.employee_id != actor.employee_id) for x in lines],
         not_included=[emp_service.to_list_item(p) for p in missing],
         manual_components=[component_out(c) for c in _active_components(db) if c.method == ComponentMethod.manual],
         events=[EventOut(action=e.action, note=e.note, by=names.get(e.actor_id), at=e.created_at) for e in events],
-        settings=run.settings, can_edit=draft, can_finalize=draft and s.totals.blocking == 0 and s.totals.people > 0,
-        can_reopen=run.status == RunStatus.finalized,
+        settings=run.settings,
+        can_edit=editable and "payroll.manage" in perms,
+        can_submit=editable and "payroll.manage" in perms and ready,
+        can_verify=run.status == RunStatus.submitted and "payroll.verify" in perms and run.submitted_by_id != actor.id,
+        can_approve=run.status == RunStatus.verified and "payroll.approve" in perms and actor.id not in (run.submitted_by_id, run.verified_by_id),
+        can_pay=run.status == RunStatus.approved and "payroll.verify" in perms,
+        can_return=(
+            (run.status == RunStatus.submitted and "payroll.verify" in perms)
+            or (run.status == RunStatus.verified and "payroll.approve" in perms)
+            or (run.status == RunStatus.approved and ("payroll.verify" in perms or "payroll.approve" in perms))
+        ),
+        can_reopen=run.status == RunStatus.paid,
+        can_download_bank=run.status in (RunStatus.approved, RunStatus.paid) and ("payroll.manage" in perms or "payroll.verify" in perms),
     )
 
 
@@ -765,8 +976,8 @@ def register_csv(run: PayrollRun) -> str:
 
 
 def bank_csv(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> str:
-    if run.status != RunStatus.finalized:
-        raise conflict("not_finalized", "Finalise the month first.")
+    if run.status not in (RunStatus.approved, RunStatus.paid):
+        raise conflict("not_approved", "Approve the month first.")
     out = io.StringIO()
     w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Bank", "IFSC", "Account number", "Net pay"])
