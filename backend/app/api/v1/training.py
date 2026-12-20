@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import require, require_onboarding
-from app.core.errors import bad_request
+from app.core.deps import current_user, require, require_onboarding
+from app.core.errors import bad_request, not_found
 from app.models import User
 from app.schemas.training import (
     AssignIn,
@@ -184,10 +184,32 @@ def assignment(aid: uuid.UUID, user: User = Depends(hr_dep), db: Session = Depen
 
 
 @router.post("/training/assignments/{aid}/complete", response_model=AssignmentDetail)
-def complete(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+async def complete(
+    aid: uuid.UUID,
+    request: Request,
+    note: str = Form(..., min_length=3, max_length=500),
+    file: UploadFile = File(...),
+    user: User = Depends(hr_dep),
+    db: Session = Depends(get_db),
+):
     a = svc.get_assignment(db, aid)
-    svc.complete(db, a, body.note, user, RequestMeta.from_request(request))
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    svc.complete(db, a, note.strip(), data=data, filename=file.filename, actor=user, meta=RequestMeta.from_request(request))
     return svc.detail(db, a, user)
+
+
+@router.get("/training/assignments/{aid}/evidence")
+def download_evidence(aid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if "training.manage" not in user.permission_codes:
+        raise not_found("Assignment not found.")
+    a = svc.get_assignment(db, aid)
+    data, ctype, fname = svc.read_evidence(a)
+    return Response(content=data, media_type=ctype, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/training/assignments/{aid}/allow-attempt", response_model=AssignmentDetail)

@@ -88,6 +88,10 @@ class TrainingAssignment(UUIDPk, Base):
     extra_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     overdue_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     overdue_escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evidence_key: Mapped[str | None] = mapped_column(String(300))
+    evidence_name: Mapped[str | None] = mapped_column(String(255))
+    evidence_type: Mapped[str | None] = mapped_column(String(120))
+    evidence_size: Mapped[int | None] = mapped_column(BigInteger)
 
     program: Mapped[TrainingProgram] = relationship(lazy="joined")
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

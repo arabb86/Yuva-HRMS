@@ -163,9 +163,18 @@ def test_assign_progress_and_complete(client):
     assert len(client.get("/api/v1/training/assignments", headers=h, params={"department_id": s["dept"]["ops"]}).json()) == 1
     ravi = next(t for t in track if t["employee"]["full_name"] == "Ravi Kumar")
     assert ravi["can_complete"] and ravi["can_unassign"]
-    assert client.post(f"/api/v1/training/assignments/{ravi['id']}/complete", headers=h, json={"note": ""}).status_code == 422
-    done = client.post(f"/api/v1/training/assignments/{ravi['id']}/complete", headers=h, json={"note": "Attended the session in person"}).json()
+    assert client.post(f"/api/v1/training/assignments/{ravi['id']}/complete", headers=h, data={"note": ""}).status_code == 422
+    assert client.post(f"/api/v1/training/assignments/{ravi['id']}/complete", headers=h,
+                       data={"note": "Attended the session in person"}).status_code == 422
+    done = client.post(
+        f"/api/v1/training/assignments/{ravi['id']}/complete",
+        headers=h,
+        data={"note": "Attended the session in person"},
+        files={"file": ("cert.pdf", b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF", "application/pdf")},
+    ).json()
     assert done["state"] == "completed" and done["completed_by_hr"] and done["completed_by"] == "Hema Rao"
+    assert client.get(f"/api/v1/training/assignments/{ravi['id']}/evidence", headers=h).status_code == 200
+    assert client.get(f"/api/v1/training/assignments/{ravi['id']}/evidence", headers=s["emp"]).status_code == 404
     esha = next(t for t in track if t["employee"]["full_name"] == "Esha Nair")
     assert client.delete(f"/api/v1/training/assignments/{esha['id']}", headers=h).json()["code"] == "completed"
     sam = next(t for t in track if t["employee"]["full_name"] == "Sam Iyer")
@@ -175,7 +184,8 @@ def test_assign_progress_and_complete(client):
     assert hr_self.json()["added"] == 1
     mine = client.get("/api/v1/me/training", headers=h).json()[0]
     assert client.post(f"/api/v1/training/assignments/{mine['id']}/complete", headers=h,
-                       json={"note": "I did it"}).json()["code"] == "self_change_not_allowed"
+                       data={"note": "I did it"},
+                       files={"file": ("cert.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")}).json()["code"] == "self_change_not_allowed"
 
     counts = client.get(f"/api/v1/training/programs/{p['id']}", headers=h).json()["counts"]
     assert counts == {"assigned": 3, "not_started": 1, "in_progress": 0, "completed": 2, "overdue": 0}
@@ -370,7 +380,12 @@ def test_f3_overdue_reminder_and_escalation_job(client, monkeypatch):
 
     # Complete ops's assignment -> never reminded
     ops_aid = client.get("/api/v1/me/training", headers=s["ops"]).json()[0]["id"]
-    client.post(f"/api/v1/training/assignments/{ops_aid}/complete", headers=h, json={"note": "Completed externally"})
+    client.post(
+        f"/api/v1/training/assignments/{ops_aid}/complete",
+        headers=h,
+        data={"note": "Completed externally"},
+        files={"file": ("cert.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+    )
 
     # Day after due date (today + 2): employee gets reminder once
     monkeypatch.setattr(tr_svc, "org_today", lambda: today + timedelta(days=2))

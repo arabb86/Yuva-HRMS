@@ -205,6 +205,7 @@ class AssignmentOut(BaseModel):
     quiz_passed: bool = False
     quiz_locked: bool = False
     extra_attempts: int = 0
+    evidence_name: str | None = None
 
 
 class StepProgressOut(StepOut):

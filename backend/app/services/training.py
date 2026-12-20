@@ -140,6 +140,7 @@ def _assignment_out(a: TrainingAssignment, names: dict, today: date, viewer: Use
         quiz_passed=quiz_passed,
         quiz_locked=quiz_locked,
         extra_attempts=a.extra_attempts or 0,
+        evidence_name=a.evidence_name if rel == "hr" else None,
         **extra,
     )
 
@@ -576,18 +577,41 @@ def unassign(db: Session, a: TrainingAssignment, actor: User, meta: RequestMeta)
     db.commit()
 
 
-def complete(db: Session, a: TrainingAssignment, note: str, actor: User, meta: RequestMeta) -> None:
+def complete(db: Session, a: TrainingAssignment, note: str, *, data: bytes, filename: str | None,
+             actor: User, meta: RequestMeta) -> None:
     if actor.employee_id == a.employee_id:
         raise forbidden("self_change_not_allowed", "You can’t mark your own training complete.")
     if a.completed_at:
         raise conflict("completed", "This training is already complete.")
+    mb = get_settings().max_upload_mb
+    if not data:
+        raise bad_request("empty_file", "The evidence file is empty.", {"file": "Choose a file that isn’t empty."})
+    if len(data) > mb * 1024 * 1024:
+        raise bad_request("file_too_large", "The evidence file is too large.", {"file": f"Files can be up to {mb} MB."})
+    sniffed = _sniff(data, filename)
+    if sniffed is None:
+        raise bad_request("unsupported_file", "That file type isn’t allowed.",
+                          {"file": "Upload a PDF, Word, Excel, PowerPoint, JPG or PNG file."})
+    ctype, ext = sniffed
+    clean = emp_service._safe_filename(filename)
+    key = storage.save(data, f"training/evidence/{a.id}", ext)
     a.completed_at = _now()
     a.completed_by_id = actor.id
     a.completion_note = note
     a.started_at = a.started_at or a.completed_at
+    a.evidence_key = key
+    a.evidence_name = clean
+    a.evidence_type = ctype
+    a.evidence_size = len(data)
     audit.record(db, "training.completed_by_hr", actor_id=actor.id, meta=meta, entity_type="training_program", entity_id=a.program_id,
-                 details={"title": a.program.title, "employee_id": a.employee.employee_code, "note": note})
+                 details={"title": a.program.title, "employee_id": a.employee.employee_code, "note": note, "evidence": clean})
     db.commit()
+
+
+def read_evidence(a: TrainingAssignment) -> tuple[bytes, str, str]:
+    if not a.evidence_key:
+        raise not_found("No evidence file on this record.")
+    return storage.read(a.evidence_key), a.evidence_type or "application/octet-stream", a.evidence_name or "evidence"
 
 
 # ---------------------------------------------------------------- the employee
