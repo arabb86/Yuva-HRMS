@@ -330,11 +330,16 @@ class HolidayOut(BaseModel):
     name: str
 
 
+RequestApprover = Literal["either", "manager_only", "hr_only"]
+
+
 class RulesIn(BaseModel):
     left_early_enabled: bool | None = None
     allow_wfh_requests: bool | None = None
+    request_approver: RequestApprover | None = None
 
 
 class RulesOut(BaseModel):
     left_early_enabled: bool
     allow_wfh_requests: bool = False
+    request_approver: RequestApprover = "either"

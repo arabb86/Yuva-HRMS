@@ -143,7 +143,7 @@ def test_day_statuses_follow_the_shift(client):
     _put_day(emp, d(2), "10:00", "15:00")  # 5 hours: half day
     _put_day(emp, d(3), "10:00", "12:00")  # 2 hours: absent
     # d(4) Friday: nothing recorded -> absent
-    _put_day(emp, d(5), "10:00", "14:00")  # Saturday half-day shift, 4 hours: present
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h (<9h full day): half day
     # d(6) Sunday -> weekly off
     _put_day(emp, d(8), "09:55", None)  # Tuesday, forgot to check out
     _put_day(emp, d(9), "10:00", "18:00")  # Wednesday, 8h (<9h full day): half day, left an hour early
@@ -151,11 +151,11 @@ def test_day_statuses_follow_the_shift(client):
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     st = lambda n: days[d(n).isoformat()]["status"]  # noqa: E731
-    assert [st(n) for n in range(10)] == ["present", "half_day", "half_day", "absent", "absent", "present", "weekly_off",
+    assert [st(n) for n in range(10)] == ["present", "half_day", "half_day", "absent", "absent", "half_day", "weekly_off",
                                           "holiday", "missing_checkout", "half_day"]
     assert days[d(1).isoformat()]["late"] and days[d(1).isoformat()]["late_minutes"] == 35
     assert not days[d(0).isoformat()]["late"]
-    assert days[d(5).isoformat()]["shift"]["end"] == "14:00"
+    assert days[d(5).isoformat()]["shift"]["end"] == "19:00"
     assert days[d(7).isoformat()]["holiday_name"] == "Dussehra"
     assert days[d(9).isoformat()]["left_early"] is False  # off until HR switches it on
 
@@ -163,7 +163,7 @@ def test_day_statuses_follow_the_shift(client):
     m = client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()
     w = next(x for x in m["days"] if x["date"] == d(9).isoformat())
     assert w["left_early"] and w["early_minutes"] == 60
-    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 3 and m["summary"]["half_day"] == 3
+    assert m["summary"]["late"] == 1 and m["summary"]["left_early"] == 4 and m["summary"]["half_day"] == 4
     assert m["summary"]["holidays"] == 1 and m["summary"]["missing_checkout"] == 1
     before = next(x for x in client.get("/api/v1/me/attendance?month=2023-12", headers=s["emp"]).json()["days"])
     assert before["status"] == "not_employed"
@@ -178,14 +178,14 @@ def test_general_shift_new_defaults(client):
     _put_day(emp, d(1), "10:31", "19:00")  # 31 min after start, <9h -> counted late mark
     _put_day(emp, d(2), "10:00", "18:50")  # 8h 50m -> half_day
     _put_day(emp, d(3), "10:00", "19:00")  # 9h -> present
-    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> present
+    _put_day(emp, d(5), "10:00", "14:00")  # Saturday 4h -> half_day
 
     days = {x["date"]: x for x in client.get("/api/v1/me/attendance?month=2026-10", headers=s["emp"]).json()["days"]}
     assert days[d(0).isoformat()]["late"] is False and days[d(0).isoformat()]["status"] == "present"
     assert days[d(1).isoformat()]["late"] is True and days[d(1).isoformat()]["late_minutes"] == 31
     assert days[d(2).isoformat()]["status"] == "half_day"
     assert days[d(3).isoformat()]["status"] == "present"
-    assert days[d(5).isoformat()]["status"] == "present"
+    assert days[d(5).isoformat()]["status"] == "half_day"
 
 
 def test_overtime_covers_late_mark(client):
@@ -339,7 +339,12 @@ def test_employee_corrections_window_and_finalized_payroll(client):
                        json={"kind": "correction", "start_date": d_ts.isoformat(),
                              "check_in_time": "10:00", "check_out_time": "19:00", "reason": "Late punch"})
     assert r_ts.status_code == 409
-    assert r_ts.json()["message"] == "This day's timesheet is approved. Ask HR to correct it."
+    assert r_ts.json()["message"] == "This month’s timesheet is approved. Ask HR to correct it."
+    with SessionLocal() as db:
+        from app.models import Employee
+        emp = db.get(Employee, s["ids"]["emp"])
+        assert svc.timesheet_locked(db, emp, d_ts) is True
+        assert svc.timesheet_locked(db, emp, d_free) is False
 
     # 3. Day in previous month without a timesheet is accepted.
     r_ok = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
@@ -491,12 +496,16 @@ def test_wfh_switch_and_one_day_rule(client):
     assert app_r.status_code == 200 and app_r.json()["status"] == "approved"
 
 
-def test_client_site_requests(client, at):
+def test_client_site_requests(client, at, monkeypatch):
     s = _setup(client)
     from app.models import AttendanceRequest, RequestKind, RequestStatus
     from app.services import email as email_service
 
+    # Run on a working day: on a Sunday the approved day shows as weekly off, not present.
     today = svc.org_today()
+    while today.weekday() >= 5:
+        today -= timedelta(days=1)
+    monkeypatch.setattr(svc, "org_today", lambda: today)
     # Two-day Client site request is refused.
     two_days = {"kind": "on_duty", "start_date": today.isoformat(), "end_date": (today + timedelta(days=1)).isoformat(),
                 "reason": "Client visit"}
@@ -604,8 +613,8 @@ def test_shifts_holidays_networks_and_report(client):
     shifts = client.get("/api/v1/attendance/shifts", headers=s["hr"]).json()
     general = shifts[0]
     assert general["is_default"] and [d["weekday"] for d in general["days"]] == [0, 1, 2, 3, 4, 5]
-    assert general["days"][5] == {"weekday": 5, "start_time": "10:00", "end_time": "14:00", "full_day_minutes": 240,
-                                  "half_day_minutes": 120}
+    assert general["days"][5] == {"weekday": 5, "start_time": "10:00", "end_time": "19:00", "full_day_minutes": 540,
+                                  "half_day_minutes": 240}
     early = {"name": "Early", "grace_minutes": 10, "days": [
         {"weekday": wd, "start_time": "08:00", "end_time": "17:00", "full_day_minutes": 480, "half_day_minutes": 240}
         for wd in range(5)]}
@@ -681,3 +690,114 @@ def test_before_joining_the_card_shows_when_check_in_opens(client, at):
     # Someone who has already joined gets neither.
     t = office.get("/api/v1/me/attendance/today", headers=s["solo"]).json()
     assert t["starts_on"] is None and t["first_day"] is None
+
+
+def test_saturday_is_full_day(client):
+    """A1: General shift Saturday is 10:00-19:00 (540m full, 240m half, 30m grace)."""
+    s = _setup(client)
+    today = svc.org_today()
+    # Find the most recent Saturday strictly before today, and two Saturdays before that.
+    days_since_sat = (today.weekday() - 5) % 7 or 7
+    sat1 = today - timedelta(days=days_since_sat)
+    sat2 = sat1 - timedelta(days=7)
+    sat3 = sat1 - timedelta(days=14)
+
+    _put_day(s["ids"]["emp"], sat1, "10:00", "14:00")
+    _put_day(s["ids"]["emp"], sat2, "10:00", "19:00")
+    _put_day(s["ids"]["emp"], sat3, "10:31", "19:00")
+
+    with SessionLocal() as db:
+        from app.models import Employee
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        ctx = svc.load_context(db, [emp.id], sat3, sat1)
+        d1 = svc.build_day(emp, sat1, ctx)
+        d2 = svc.build_day(emp, sat2, ctx)
+        d3 = svc.build_day(emp, sat3, ctx)
+
+    assert d1.status == "half_day" and d1.late is False
+    assert d2.status == "present" and d2.late is False
+    assert d3.late is True and d3.late_minutes == 31
+
+
+def test_who_approves_attendance_requests(client):
+    """A3: HR chooses who approves attendance requests (either, manager_only, hr_only)."""
+    s = _setup(client)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        from app.models import Employee
+
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    today = svc.org_today()
+    mon = today - timedelta(days=today.weekday())
+    if mon > today:
+        mon -= timedelta(days=7)
+    d1 = mon.isoformat()
+    d2 = (mon + timedelta(days=1)).isoformat()
+
+    assert client.get("/api/v1/attendance/rules", headers=s["hr"]).json()["request_approver"] == "either"
+
+    # 1. Request created while setting is "either" keeps both approvers even after switching to "manager_only".
+    r_either = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                           json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "Either"})
+    assert r_either.status_code == 201
+    either_id = r_either.json()["id"]
+
+    # Switch to manager_only.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"request_approver": "manager_only"}).status_code == 200
+
+    # Waiting request from earlier ("either") can still be approved by HR.
+    assert client.post(f"/api/v1/attendance/requests/{either_id}/approve", headers=s["hr"], json={}).status_code == 200
+
+    # New request from someone with a manager: HR gets 403, manager can approve.
+    r_mgr = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                        json={"kind": "correction", "start_date": d2, "check_in_time": "10:00", "reason": "Mgr only"})
+    assert r_mgr.status_code == 201
+    mgr_req_id = r_mgr.json()["id"]
+    assert client.post(f"/api/v1/attendance/requests/{mgr_req_id}/approve", headers=s["hr"], json={}).status_code == 403
+    assert client.post(f"/api/v1/attendance/requests/{mgr_req_id}/approve", headers=rm_hdr, json={}).status_code == 200
+
+    # New request from someone without a manager (solo): HR can act.
+    r_solo = client.post("/api/v1/me/attendance/requests", headers=s["solo"],
+                         json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "No mgr"})
+    assert r_solo.status_code == 201
+    assert client.post(f"/api/v1/attendance/requests/{r_solo.json()['id']}/approve", headers=s["hr"], json={}).status_code == 200
+
+    # 2. Switch to hr_only: manager has no buttons (can_review=False) and gets 403; HR can approve.
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"request_approver": "hr_only"}).status_code == 200
+    r_hr = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                       json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "HR only"})
+    assert r_hr.status_code == 201
+    hr_req_id = r_hr.json()["id"]
+    rm_q = [x for x in client.get("/api/v1/team/approvals", headers=rm_hdr).json()["attendance"] if x["id"] == hr_req_id]
+    assert rm_q and rm_q[0]["can_review"] is False
+    assert client.post(f"/api/v1/attendance/requests/{hr_req_id}/approve", headers=rm_hdr, json={}).status_code == 403
+    hr_q = [x for x in client.get("/api/v1/attendance/requests", headers=s["hr"]).json() if x["id"] == hr_req_id]
+    assert hr_q and hr_q[0]["can_review"] is True
+    assert client.post(f"/api/v1/attendance/requests/{hr_req_id}/approve", headers=s["hr"], json={}).status_code == 200
+
+    # 3. HR's own request still goes to the chosen person (System Admin).
+    r_own = client.post("/api/v1/me/attendance/requests", headers=s["hr"],
+                        json={"kind": "correction", "start_date": d1, "check_in_time": "10:00", "reason": "HR own"})
+    assert r_own.status_code == 201
+    assert client.post(f"/api/v1/attendance/requests/{r_own.json()['id']}/approve", headers=s["admin"], json={}).status_code == 200
+
+    # 4. Manager only + manager's account switched off -> HR is notified and can approve (200).
+    from app.services import email as email_service
+
+    assert client.put("/api/v1/attendance/rules", headers=s["hr"], json={"request_approver": "manager_only"}).status_code == 200
+    with SessionLocal() as db:
+        db.get(User, rm_uid).is_active = False
+        db.commit()
+    email_service.OUTBOX.clear()
+    r_inact = client.post("/api/v1/me/attendance/requests", headers=s["emp"],
+                          json={"kind": "correction", "start_date": (mon + timedelta(days=2)).isoformat(),
+                                "check_in_time": "10:00", "reason": "Mgr inactive"})
+    assert r_inact.status_code == 201
+    assert sorted(m["To"] for m in email_service.OUTBOX) == ["harsh@example.com", "hema@example.com"]
+    assert client.post(f"/api/v1/attendance/requests/{r_inact.json()['id']}/approve", headers=s["hr"], json={}).status_code == 200

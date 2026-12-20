@@ -55,7 +55,8 @@ def _clean():
         conn.execute(text(
             "TRUNCATE training_step_progress, training_assignments, training_steps, training_programs, "
             "payslips, payroll_run_events, payroll_lines, payroll_runs, employee_salaries, salary_components, "
-            "timesheet_entries, timesheets, projects, task_categories, leave_ledger, leave_requests, leave_types, "
+            "monthly_timesheet_events, monthly_timesheets, timesheet_entries, timesheets, projects, "
+            "task_categories, leave_ledger, leave_requests, leave_types, "
             "attendance_requests, attendance_days, holidays, "
             "office_networks, shift_days, shifts, "
             "offer_letter_drafts, letter_texts, "

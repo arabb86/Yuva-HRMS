@@ -36,6 +36,7 @@ Days = Numeric(6, 2)
 
 class CreditMethod(str, enum.Enum):
     yearly = "yearly"  # the whole year's days at the start of the leave year
+    quarterly = "quarterly"  # a quarter at the start of each quarter (Jan, Apr, Jul, Oct)
     monthly = "monthly"  # a twelfth on the first of each month
     none = "none"  # no fixed balance: HR grants days when needed (maternity, bereavement...)
 
@@ -54,6 +55,7 @@ class LeaveType(UUIDPk, Timestamps, Base):
         CheckConstraint("annual_days IS NULL OR annual_days >= 0", name="annual_days_positive"),
         CheckConstraint("carry_forward_cap IS NULL OR carry_forward_cap >= 0", name="cap_positive"),
         CheckConstraint("backdate_days BETWEEN 0 AND 365", name="backdate_range"),
+        CheckConstraint("min_notice_days BETWEEN 0 AND 365", name="min_notice_range"),
     )
 
     name: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -63,6 +65,8 @@ class LeaveType(UUIDPk, Timestamps, Base):
     is_paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     credit_method: Mapped[CreditMethod] = mapped_column(Enum(CreditMethod, name="leave_credit_method"), nullable=False)
+    next_credit_method: Mapped[CreditMethod | None] = mapped_column(Enum(CreditMethod, name="leave_credit_method"))
+    next_credit_from_year: Mapped[int | None] = mapped_column(Integer)
     annual_days: Mapped[Decimal | None] = mapped_column(Days)  # empty when credit_method is "none"
     prorate_on_joining: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     carry_forward: Mapped[CarryForward] = mapped_column(Enum(CarryForward, name="leave_carry_forward"), nullable=False,
@@ -73,6 +77,7 @@ class LeaveType(UUIDPk, Timestamps, Base):
     count_non_working_days: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # weekly offs, holidays
     allow_negative: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     backdate_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_notice_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     document_after_days: Mapped[Decimal | None] = mapped_column(Days)  # a document is required above this many days
     employment_types: Mapped[list[str] | None] = mapped_column(ARRAY(String(20)))  # empty = everyone
 
@@ -140,6 +145,8 @@ class LeaveRequest(UUIDPk, Timestamps, Base):
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     half_day: Mapped[HalfDay | None] = mapped_column(Enum(HalfDay, name="leave_half_day"))
     days: Mapped[Decimal] = mapped_column(Days, nullable=False)  # counted per the type's rules when applied
+    unpaid_days: Mapped[Decimal] = mapped_column(Days, nullable=False, default=Decimal("0"))  # extra days recorded as Leave Without Pay
+    exception_reason: Mapped[str | None] = mapped_column(String(120))  # e.g. "Needs HR approval: beyond balance"
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[LeaveStatus] = mapped_column(Enum(LeaveStatus, name="leave_status"), nullable=False, default=LeaveStatus.pending)
 

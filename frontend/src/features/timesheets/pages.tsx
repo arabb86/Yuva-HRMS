@@ -12,6 +12,7 @@ import { MonthNav, localDate, thisMonth } from '@/features/attendance/shared'
 import { NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
 import { DayDrawer, MonthList, ReviewQueue, errText, hm } from './shared'
+import { MonthlyReviewPanel, MonthlySheetBody } from './MonthlyView'
 
 function useParam(name: string, fallback: string): [string, (v: string) => void] {
   const [params, setParams] = useSearchParams()
@@ -23,18 +24,31 @@ function useParam(name: string, fallback: string): [string, (v: string) => void]
 
 export function MyTimesheetsPage() {
   const [month, setMonth] = useParam('month', thisMonth())
-  const q = useQuery({ queryKey: ['timesheets', 'mine', month], queryFn: () => tsApi.myMonth(month) })
+  const isMonthly = month >= '2027-01'
+  const q = useQuery({ queryKey: ['timesheets', 'mine', month], queryFn: () => tsApi.myMonth(month), enabled: !isMonthly })
+  const mq = useQuery({ queryKey: ['timesheets', 'monthly', 'mine', month], queryFn: () => tsApi.myMonthly(month), enabled: isMonthly })
   const [open, setOpen] = useState<string | null>(null)
   return (
     <>
-      <PageHeader title="My timesheets" description="Log what you worked on each day and send it to HR for approval. You can fill in up to 30 days back."
-        actions={<Button onClick={() => setOpen(localDate())}><Plus aria-hidden className="size-[18px]" /> Fill in today</Button>} />
+      <PageHeader
+        title="My timesheets"
+        description={isMonthly
+          ? 'Log your daily activities and submit your monthly timesheet by the 3rd working day of the next month.'
+          : 'Log what you worked on each day and send it to HR for approval. You can fill in up to 30 days back.'}
+        actions={<Button onClick={() => setOpen(localDate())}><Plus aria-hidden className="size-[18px]" /> {isMonthly ? 'Add activity today' : 'Fill in today'}</Button>}
+      />
       <Card className="p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-[17px] font-bold">Days</h2>
+          <h2 className="text-[17px] font-bold">{isMonthly ? 'Monthly timesheet' : 'Days'}</h2>
           <MonthNav month={month} onChange={setMonth} />
         </div>
-        {q.isPending ? <Skeleton className="h-80" /> : q.isError ? <Banner kind="bad">{errText(q.error, 'Couldn’t load.')}</Banner> : <MonthList data={q.data} onOpen={setOpen} />}
+        {isMonthly ? (
+          mq.isPending ? <Skeleton className="h-80" /> : mq.isError ? <Banner kind="bad">{errText(mq.error, 'Couldn’t load.')}</Banner> : (
+            <MonthlySheetBody data={mq.data} onOpenDay={setOpen} />
+          )
+        ) : (
+          q.isPending ? <Skeleton className="h-80" /> : q.isError ? <Banner kind="bad">{errText(q.error, 'Couldn’t load.')}</Banner> : <MonthList data={q.data} onOpen={setOpen} />
+        )}
       </Card>
       <DayDrawer day={open} onClose={() => setOpen(null)} />
     </>
@@ -44,20 +58,33 @@ export function MyTimesheetsPage() {
 /* ---------------------------------------------------------------- review, report */
 
 export function TimesheetReview({ hrOnly = false }: { hrOnly?: boolean }) {
+  const [mode, setMode] = useState<'monthly' | 'daily'>(thisMonth() >= '2027-01' ? 'monthly' : 'daily')
   const [status, setStatus] = useParam('status', 'submitted')
-  const q = useQuery({ queryKey: ['timesheets', 'queue', status, hrOnly], queryFn: () => tsApi.queue(status as 'submitted', undefined, hrOnly) })
+  const q = useQuery({ queryKey: ['timesheets', 'queue', status, hrOnly], queryFn: () => tsApi.queue(status as 'submitted', undefined, hrOnly), enabled: mode === 'daily' })
   const [open, setOpen] = useState<Timesheet | null>(null)
   return (
     <Card className="p-5">
-      <div className="mb-4">
-        <Segmented label="Status" value={status} onChange={setStatus} options={[
-          { value: 'submitted', label: 'Waiting' }, { value: 'approved', label: 'Approved' }, { value: 'rejected', label: 'Sent back' },
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Segmented label="View" value={mode} onChange={(v) => setMode(v as 'monthly' | 'daily')} options={[
+          { value: 'monthly', label: 'Monthly (2027+)' },
+          { value: 'daily', label: 'Daily (pre-2027)' },
         ]} />
       </div>
-      {q.isPending ? <Skeleton className="h-40" /> : q.isError ? <Banner kind="bad">{errText(q.error, 'Couldn’t load.')}</Banner>
-        : !q.data.length && status === 'submitted' ? <p className="py-6 text-center text-[14px] text-ink-3">Nothing waiting for you.</p>
-          : <ReviewQueue items={q.data} onOpen={setOpen} />}
-      <DayDrawer day={open?.work_date ?? null} employeeId={open?.employee.id} onClose={() => setOpen(null)} />
+      {mode === 'monthly' ? (
+        <MonthlyReviewPanel />
+      ) : (
+        <>
+          <div className="mb-4">
+            <Segmented label="Status" value={status} onChange={setStatus} options={[
+              { value: 'submitted', label: 'Waiting' }, { value: 'approved', label: 'Approved' }, { value: 'rejected', label: 'Sent back' },
+            ]} />
+          </div>
+          {q.isPending ? <Skeleton className="h-40" /> : q.isError ? <Banner kind="bad">{errText(q.error, 'Couldn’t load.')}</Banner>
+            : !q.data.length && status === 'submitted' ? <p className="py-6 text-center text-[14px] text-ink-3">Nothing waiting for you.</p>
+              : <ReviewQueue items={q.data} onOpen={setOpen} />}
+          <DayDrawer day={open?.work_date ?? null} employeeId={open?.employee.id} onClose={() => setOpen(null)} />
+        </>
+      )}
     </Card>
   )
 }

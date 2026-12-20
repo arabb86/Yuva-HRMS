@@ -19,13 +19,15 @@ const COLORS: { hex: string; name: string }[] = [
 
 export function describeType(t: LeaveType): string[] {
   const out: string[] = []
-  out.push(t.credit_method === 'none' ? 'HR grants days when needed' : `${num(t.annual_days)} days a year, ${t.credit_method === 'monthly' ? 'credited monthly' : 'credited at the start of the year'}`)
+  out.push(t.credit_method === 'none' ? 'HR grants days when needed' : `${num(t.annual_days)} days a year, ${t.credit_method === 'monthly' ? 'credited monthly' : t.credit_method === 'quarterly' ? 'credited quarterly' : 'credited at the start of the year'}`)
+  if (t.next_credit_method && t.next_credit_from_year) out.push(`switching to ${t.next_credit_method} from ${t.next_credit_from_year}`)
   if (t.credit_method !== 'none') out.push(t.prorate_on_joining ? 'pro-rated for new joiners' : 'full amount for new joiners')
   out.push(t.carry_forward === 'none' ? 'no carry forward' : t.carry_forward === 'all' ? 'all unused days carry forward' : `up to ${num(t.carry_forward_cap)} days carry forward`)
   if (!t.allow_half_day) out.push('full days only')
   if (t.count_non_working_days) out.push('weekly offs and holidays count')
   if (t.allow_negative) out.push('can go below zero')
   if (t.backdate_days) out.push(`can be applied up to ${t.backdate_days} days later`)
+  if (t.min_notice_days) out.push(`apply at least ${t.min_notice_days} ${t.min_notice_days === 1 ? 'day' : 'days'} before`)
   if (t.document_after_days !== null) out.push(`document needed over ${num(t.document_after_days)} days`)
   if (t.employment_types?.length) out.push(`only ${t.employment_types.map((e) => EMPLOYMENT_TYPES[e as keyof typeof EMPLOYMENT_TYPES] ?? e).join(', ')}`)
   if (!t.is_paid) out.push('unpaid')
@@ -107,20 +109,20 @@ function LeaveYear() {
 
 type Draft = {
   name: string; color: string; description: string; is_paid: boolean
-  credit_method: CreditMethod; annual_days: string; prorate_on_joining: boolean
+  credit_method: CreditMethod; credit_from_next_year: boolean; annual_days: string; prorate_on_joining: boolean
   carry_forward: CarryForward; carry_forward_cap: string
   allow_half_day: boolean; count_non_working_days: boolean; allow_negative: boolean
-  backdate_days: string; document: boolean; document_after_days: string
+  backdate_days: string; min_notice_days: string; document: boolean; document_after_days: string
   limit_types: boolean; employment_types: string[]; is_active: boolean
 }
 
 function toDraft(t: LeaveType | null, used: string[] = []): Draft {
   return {
     name: t?.name ?? '', color: t?.color ?? (COLORS.find((c) => !used.includes(c.hex)) ?? COLORS[used.length % COLORS.length]).hex, description: t?.description ?? '', is_paid: t?.is_paid ?? true,
-    credit_method: t?.credit_method ?? 'yearly', annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
+    credit_method: t?.credit_method ?? 'yearly', credit_from_next_year: false, annual_days: t?.annual_days ? num(t.annual_days) : '', prorate_on_joining: t?.prorate_on_joining ?? true,
     carry_forward: t?.carry_forward ?? 'none', carry_forward_cap: t?.carry_forward_cap ? num(t.carry_forward_cap) : '',
     allow_half_day: t?.allow_half_day ?? true, count_non_working_days: t?.count_non_working_days ?? false, allow_negative: t?.allow_negative ?? false,
-    backdate_days: String(t?.backdate_days ?? 0), document: t ? t.document_after_days !== null : false,
+    backdate_days: String(t?.backdate_days ?? 0), min_notice_days: String(t?.min_notice_days ?? 0), document: t ? t.document_after_days !== null : false,
     document_after_days: t?.document_after_days ? num(t.document_after_days) : '2',
     limit_types: !!t?.employment_types?.length, employment_types: t?.employment_types ?? [], is_active: t?.is_active ?? true,
   }
@@ -172,10 +174,10 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
         prorate_on_joining: d.prorate_on_joining, carry_forward: d.carry_forward,
         carry_forward_cap: d.carry_forward === 'capped' ? Number(d.carry_forward_cap) : null,
         allow_half_day: d.allow_half_day, count_non_working_days: d.count_non_working_days, allow_negative: d.allow_negative,
-        backdate_days: Number(d.backdate_days) || 0, document_after_days: d.document ? Number(d.document_after_days) : null,
+        backdate_days: Number(d.backdate_days) || 0, min_notice_days: Number(d.min_notice_days) || 0, document_after_days: d.document ? Number(d.document_after_days) : null,
         employment_types: d.limit_types && d.employment_types.length ? d.employment_types : null,
       }
-      return isNew ? leaveApi.addType(body) : leaveApi.updateType(value.id, { ...body, is_active: d.is_active })
+      return isNew ? leaveApi.addType(body) : leaveApi.updateType(value.id, { ...body, is_active: d.is_active, credit_method_from_next_year: d.credit_from_next_year })
     },
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['leave'] }); toast('good', isNew ? 'Leave type added. Balances are credited now.' : 'Leave type saved.'); onClose() },
     onError: (e) => setError(errText(e, 'Couldn’t save.')),
@@ -211,9 +213,16 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
         <Group title="Balance">
           <Choice name="credit" value={d.credit_method} onChange={(v) => set('credit_method', v)} options={[
             ['yearly', 'A fixed number of days, all at the start of the leave year'],
+            ['quarterly', 'A fixed number of days a year, credited quarterly', 'A quarter on 1 Jan, 1 Apr, 1 Jul and 1 Oct.'],
             ['monthly', 'A fixed number of days a year, credited monthly', 'A twelfth on the first of each month.'],
             ['none', 'No fixed balance: HR grants days when needed', 'For maternity, bereavement and similar leave.'],
           ]} />
+          {!isNew && d.credit_method !== value.credit_method && (
+            <Choice name="credit_when" value={d.credit_from_next_year ? 'next' : 'now'} onChange={(v) => set('credit_from_next_year', v === 'next')} options={[
+              ['now', 'Apply now', 'New credits from today use the new method.'],
+              ['next', 'Apply from the next leave year', 'This year’s credits stay; the new method starts on the first day of the next leave year.'],
+            ]} />
+          )}
           {d.credit_method !== 'none' && (
             <>
               <TextField label="Days per year" type="number" min={0} step={0.5} value={d.annual_days} onChange={(e) => set('annual_days', e.target.value)} />
@@ -237,6 +246,8 @@ function TypeDrawer({ value, used, onClose }: { value: LeaveType | 'new'; used: 
           <Check checked={d.allow_negative} onChange={(v) => set('allow_negative', v)} label="Allow going below zero" hint="Otherwise people can’t apply for more than they have." />
           <TextField label="Can apply up to this many days after the date" type="number" min={0} max={365} value={d.backdate_days}
             onChange={(e) => set('backdate_days', e.target.value)} hint="0 means today or later only. Sick leave is often 7." />
+          <TextField label="Apply at least this many days before" type="number" min={0} max={365} value={d.min_notice_days}
+            onChange={(e) => set('min_notice_days', e.target.value)} hint="0 means same day is allowed (Sick leave is 0; Casual leave is 1)." />
           <Check checked={d.document} onChange={(v) => set('document', v)} label="Require a supporting document for longer leave" />
           {d.document && <TextField label="Needed when the leave is longer than (days)" type="number" min={0} step={0.5} value={d.document_after_days} onChange={(e) => set('document_after_days', e.target.value)} />}
         </Group>

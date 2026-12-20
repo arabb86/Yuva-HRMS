@@ -311,7 +311,7 @@ def test_absent_unpaid_by_default_and_hr_removal(client):
     # Record full attendance for all working days except one weekday for Esha (1 absent day).
     workdays = [LAST + timedelta(days=i) for i in range((LAST_END - LAST).days + 1) if (LAST + timedelta(days=i)).weekday() < 6]
     for d in workdays[1:]:
-        _put_day(emp_id, d, "10:00", "19:00" if d.weekday() < 5 else "14:00")
+        _put_day(emp_id, d, "10:00", "19:00")
     # Also ensure HR has at least 1 absent day (no AttendanceDay rows).
 
     # Default setting must be absent_as_unpaid=True.
@@ -340,3 +340,92 @@ def test_absent_unpaid_by_default_and_hr_removal(client):
     assert D(emp_after["net"]) > net_reduced
     with SessionLocal() as db:
         assert db.query(AuditLog).filter(AuditLog.action == "payroll.line.auto_unpaid_removed").count() == 1
+
+
+def test_absent_days_only_after_correction_deadline(client, monkeypatch):
+    """A4: Absences are deducted only after the 3rd working day of the next month."""
+    from app.services import attendance as att_svc
+    from app.services import payroll as pay_svc
+    from tests.test_attendance import _put_day
+
+    s = _setup(client)
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    emp_id = s["ids"]["emp"]
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+    workdays = [LAST + timedelta(days=i) for i in range((LAST_END - LAST).days + 1) if (LAST + timedelta(days=i)).weekday() < 6]
+    for d in workdays[1:]:
+        _put_day(emp_id, d, "10:00", "19:00")
+
+    cur_month = (LAST.replace(day=28) + timedelta(days=4)).replace(day=1)
+    deadline = pay_svc.third_working_day(cur_month, set())
+
+    # Before the 3rd working day: absence is shown as "Absent, still correctable" and NOT deducted.
+    monkeypatch.setattr(att_svc, "org_today", lambda: deadline - timedelta(days=1))
+    r = client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"])
+    assert r.status_code == 201, r.text
+    run = r.json()
+    emp_line = next(x for x in run["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(emp_line["auto_unpaid_days"]) == D("0.00")
+    assert D(emp_line["leave_unpaid_days"]) == D("0.00")
+    assert any("Absent, still correctable" in e["message"] for e in emp_line["exceptions"])
+
+    # After the 3rd working day: recalculating deducts the absence.
+    monkeypatch.setattr(att_svc, "org_today", lambda: deadline + timedelta(days=1))
+    recalc = client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"]).json()
+    emp_after = next(x for x in recalc["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(emp_after["auto_unpaid_days"]) == D("1.00")
+    assert D(emp_after["leave_unpaid_days"]) == D("1.00")
+    assert not any("Absent, still correctable" in e["message"] for e in emp_after["exceptions"])
+
+
+def test_a4_absent_and_b4_lwp_together_in_payroll(client, monkeypatch):
+    """A4 + B4: LWP from beyond-balance leave counts immediately; absent day counts only after 3rd working day."""
+    from app.services import attendance as att_svc
+    from app.services import payroll as pay_svc
+    from tests.test_attendance import _put_day
+
+    s = _setup(client)
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    emp_id = s["ids"]["emp"]
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+        lt = LeaveType(name="Sick Leave", code="SL", credit_method="yearly", annual_days=1, is_paid=True)
+        db.add(lt)
+        db.flush()
+        # 3-day approved leave in LAST (1 day SL + 2 days LWP), leaving workdays[3] absent.
+        workdays = [LAST + timedelta(days=i) for i in range((LAST_END - LAST).days + 1) if (LAST + timedelta(days=i)).weekday() < 6]
+        db.add(LeaveRequest(
+            employee_id=emp_id, leave_type_id=lt.id, leave_year=LAST.year,
+            start_date=workdays[0], end_date=workdays[2], days=D("3.00"), unpaid_days=D("2.00"),
+            reason="Sick", status=LeaveStatus.approved,
+        ))
+        db.commit()
+
+    # Fill attendance for all other working days except workdays[3] (which stays absent).
+    for d in workdays[4:]:
+        _put_day(emp_id, d, "10:00", "19:00")
+
+    cur_month = (LAST.replace(day=28) + timedelta(days=4)).replace(day=1)
+    deadline = pay_svc.third_working_day(cur_month, set())
+
+    # Before deadline: 2 days LWP counted, 1 absent day is "Absent, still correctable" (not deducted).
+    monkeypatch.setattr(att_svc, "org_today", lambda: deadline - timedelta(days=1))
+    run = client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"]).json()
+    emp_line = next(x for x in run["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(emp_line["auto_unpaid_days"]) == D("0.00")
+    assert D(emp_line["leave_unpaid_days"]) == D("2.00")
+    assert any("Absent, still correctable" in e["message"] for e in emp_line["exceptions"])
+
+    # After deadline: 2 days LWP + 1 absent day = 3.00 unpaid days.
+    monkeypatch.setattr(att_svc, "org_today", lambda: deadline + timedelta(days=1))
+    recalc = client.post(f"/api/v1/payroll/runs/{MONTH}/recalculate", headers=s["hr"]).json()
+    emp_after = next(x for x in recalc["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(emp_after["auto_unpaid_days"]) == D("1.00")
+    assert D(emp_after["leave_unpaid_days"]) == D("3.00")
+    assert not any("Absent, still correctable" in e["message"] for e in emp_after["exceptions"])

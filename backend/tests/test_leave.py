@@ -156,7 +156,6 @@ def test_apply_count_approve_and_attendance(client):
 
     assert _apply(client, s["emp"], cl["id"], sun + timedelta(days=7)).json()["code"] == "no_working_days"
     assert _apply(client, s["emp"], cl["id"], mon + timedelta(days=1)).json()["code"] == "overlaps"
-    assert _apply(client, s["emp"], cl["id"], mon + timedelta(days=7), mon + timedelta(days=13)).json()["code"] == "insufficient_balance"
     assert _apply(client, s["emp"], no_half["id"], mon + timedelta(days=8), half="first").json()["code"] == "no_half_days"
     assert _apply(client, s["emp"], cl["id"], TODAY - timedelta(days=1)).json()["code"] == "too_late"
 
@@ -390,7 +389,7 @@ def _outbox():
 # ---------------------------------------------------------------- 25 Nov 2026 rules
 
 def test_monthly_credit_starts_the_month_after_joining(client):
-    s = _setup(client, year_from_month=False)  # January to December
+    s = _setup(client)  # January to December
     sick = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="monthly", annual_days=18)
     with SessionLocal() as db:
         lt = db.get(LeaveType, sick["id"])
@@ -543,3 +542,304 @@ def test_half_day_leave_is_not_refunded_by_checking_in(client, monkeypatch):
         assert office.post("/api/v1/me/attendance/check-in", headers=s["emp"]).status_code == 200
     bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"])
     assert bal["balance"] == "11.50"
+
+
+def test_quarterly_credit_and_new_joiners(client):
+    """B1: Quarterly credit posts 1/4 on quarter starts, pro-rates new joiners by 15th, and is idempotent."""
+    s = _setup(client, year_from_month=False)
+    q_lt = _type(client, s["hr"], name="Quarterly Sick", credit_method="quarterly", annual_days=12, carry_forward="none")
+    next_y = att.org_today().year + 1
+
+    with SessionLocal() as db:
+        from app.models import Employee, LeaveType
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        lt = db.get(LeaveType, q_lt["id"])
+
+        # 1. On 1 Jan of next_y, existing employee gets 3; second run adds nothing.
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1), types=[lt])
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")
+        notes = [x.note for x in svc.ledger(db, emp, next_y)]
+        assert f"Quarterly credit · Q1 {next_y}" in notes
+
+        # 2. New joiners: 10 Feb -> 2, 20 Feb -> 1, 1 Mar -> 1, 20 Mar -> 0, then 3 on 1 Apr.
+        for j_date, expected_q1, expected_apr in [
+            (date(next_y, 2, 10), Decimal("2.00"), Decimal("5.00")),
+            (date(next_y, 2, 20), Decimal("1.00"), Decimal("4.00")),
+            (date(next_y, 3, 1), Decimal("1.00"), Decimal("4.00")),
+            (date(next_y, 3, 20), Decimal("0.00"), Decimal("3.00")),
+        ]:
+            code, _, uid = make_user(["employee"], f"Joiner {j_date}", f"j{j_date.month}{j_date.day}@example.com")
+            j_emp = db.get(User, uid).employee
+            j_emp.date_of_joining = j_date
+            db.commit()
+            svc.ensure_credits(db, j_emp, today=date(next_y, 3, 31), types=[lt])
+            db.commit()
+            assert svc.balance_for(db, j_emp, lt, next_y).balance == expected_q1
+            svc.ensure_credits(db, j_emp, today=date(next_y, 4, 1), types=[lt])
+            db.commit()
+            assert svc.balance_for(db, j_emp, lt, next_y).balance == expected_apr
+
+
+def test_switch_credit_method_from_next_year(client):
+    """B2: Switching credit method from next leave year keeps current year credits, lapses, and starts quarterly in new year."""
+    s = _setup(client, year_from_month=False)
+    cur_y = att.org_today().year
+    next_y = cur_y + 1
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="monthly", annual_days=12, carry_forward="none")
+
+    # Switch to quarterly from next leave year.
+    r = client.put(f"/api/v1/leave/types/{sl['id']}", headers=s["hr"], json={
+        "name": "Sick Leave", "code": "SL", "credit_method": "quarterly", "annual_days": 12,
+        "carry_forward": "none", "is_active": True, "credit_method_from_next_year": True,
+    })
+    assert r.status_code == 200
+    body = r.json()
+    assert body["credit_method"] == "monthly"
+    assert body["next_credit_method"] == "quarterly"
+    assert body["next_credit_from_year"] == next_y
+
+    with SessionLocal() as db:
+        from app.models import Employee, LeaveType
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        lt = db.get(LeaveType, sl["id"])
+        # Current year still gets monthly credits (e.g., Dec).
+        svc.ensure_credits(db, emp, today=date(cur_y, 12, 15), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, cur_y).balance == Decimal("12.00")
+
+        # On 1 Jan of next year: current year balance lapses, 3 days credited for Q1, no monthly credit on 1 Feb.
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, cur_y).balance == Decimal("0.00")
+        assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")
+
+        svc.ensure_credits(db, emp, today=date(next_y, 2, 1), types=[lt])
+        db.commit()
+        assert svc.balance_for(db, emp, lt, next_y).balance == Decimal("3.00")
+
+
+def test_manager_approves_ordinary_leave_alone(client):
+    """B3: Manager's approval of ordinary leave is final and deducts days immediately."""
+    s = _setup(client)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    cl = _type(client, s["hr"], annual_days=12)
+    day = _weekday(TODAY + timedelta(days=3), 1)
+    req = _apply(client, s["emp"], cl["id"], day).json()
+
+    res = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=rm_hdr, json={})
+    assert res.status_code == 200
+    assert res.json()["status"] == "approved"
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == cl["id"])
+    assert bal["balance"] == "11.00"
+
+
+def test_leave_exception_beyond_balance_and_lwp_in_payroll(client):
+    """B4: Exceptions go to manager then HR; extra days become Leave Without Pay and count as unpaid in payroll."""
+    s = _setup(client, year_from_month=False)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="yearly", annual_days=1, backdate_days=5)
+    # 3 working days in last month (Mon-Wed) so payroll for last month can be tested cleanly.
+    last_end = TODAY.replace(day=1) - timedelta(days=1)
+    last_start = last_end.replace(day=1)
+    mon = _weekday(last_start, 0)
+    wed = mon + timedelta(days=2)
+
+    # Backdated beyond limit (backdate_days=5) is still refused.
+    too_old = TODAY - timedelta(days=10)
+    assert _apply(client, s["emp"], sl["id"], too_old).status_code == 400
+
+    # Ask for 3 days in future week with only 1 day available -> Needs HR approval: beyond balance.
+    fut_mon = _weekday(TODAY + timedelta(days=3), 0)
+    fut_wed = fut_mon + timedelta(days=2)
+    req = _apply(client, s["emp"], sl["id"], fut_mon, fut_wed).json()
+    assert req["exception_reason"] == "Needs HR approval: beyond balance"
+
+    # Manager approves -> waits for HR (manager_approved).
+    m_res = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=rm_hdr, json={}).json()
+    assert m_res["status"] == "manager_approved"
+
+    # HR approves -> 1 day Sick Leave deducted (balance 0), 2 days Leave Without Pay recorded.
+    h_res = client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["hr"], json={}).json()
+    assert h_res["status"] == "approved" and Decimal(h_res["unpaid_days"]) == Decimal("2.00")
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl["id"])
+    assert bal["balance"] == "0.00"
+
+    # Verify payroll counts unpaid_days from an approved exception leave in last month.
+    with SessionLocal() as db:
+        from app.models import LeaveRequest, LeaveStatus
+        from app.services import payroll as pay_svc
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        db.add(LeaveRequest(
+            employee_id=emp.id, leave_type_id=sl["id"], leave_year=last_start.year,
+            start_date=mon, end_date=wed, days=Decimal("3.00"), unpaid_days=Decimal("2.00"),
+            reason="Test LWP", status=LeaveStatus.approved,
+        ))
+        db.commit()
+        inputs = pay_svc._inputs(db, emp, last_start, last_end, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
+        assert inputs["unpaid"] == Decimal("2.00")
+
+
+def test_minimum_notice_per_leave_type(client, monkeypatch):
+    """B5: min_notice_days enforces advance notice per leave type."""
+    s = _setup(client)
+    day = _on_a_weekday(monkeypatch)  # sets att.org_today() to a Monday
+    cl = _type(client, s["hr"], name="Casual Leave", code="CL", min_notice_days=1)
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", min_notice_days=0)
+
+    r_today_cl = _apply(client, s["emp"], cl["id"], day)
+    assert r_today_cl.status_code == 400
+    assert r_today_cl.json()["message"] == "Casual Leave must be applied at least 1 day before."
+
+    next_wd = day + timedelta(days=1)
+    if next_wd.weekday() == 6:
+        next_wd += timedelta(days=1)
+    assert _apply(client, s["emp"], cl["id"], next_wd).status_code == 201
+    assert _apply(client, s["emp"], sl["id"], day).status_code == 201
+
+
+def test_manager_can_cancel_approved_leave(client):
+    """B6: Direct reporting manager can cancel approved leave with a reason; another team's manager gets 403."""
+    s = _setup(client)
+    rm1_code, _, rm1_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    rm2_code, _, rm2_uid = make_user(["manager"], "Meera Nair", "meera@example.com")
+    with SessionLocal() as db:
+        for uid in (rm1_uid, rm2_uid):
+            db.get(User, uid).employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = db.get(User, rm1_uid).employee_id
+        db.commit()
+    rm1_hdr = auth(login(client, rm1_code)["access_token"])
+    rm2_hdr = auth(login(client, rm2_code)["access_token"])
+
+    cl = _type(client, s["hr"], annual_days=12)
+    day = _weekday(TODAY + timedelta(days=3), 1)
+    req = _apply(client, s["emp"], cl["id"], day).json()
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=rm1_hdr, json={}).json()["status"] == "approved"
+
+    # Another team's manager gets 403.
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/cancel", headers=rm2_hdr, json={"note": "Wrong team"}).status_code == 403
+
+    # Reason is required.
+    assert client.post(f"/api/v1/leave/requests/{req['id']}/cancel", headers=rm1_hdr, json={}).json()["code"] == "note_required"
+
+    # Direct manager cancels with reason -> days refunded and employee notified.
+    email_service.OUTBOX.clear()
+    c_res = client.post(f"/api/v1/leave/requests/{req['id']}/cancel", headers=rm1_hdr, json={"note": "Project postponed"})
+    assert c_res.status_code == 200 and c_res.json()["status"] == "cancelled"
+    bal = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == cl["id"])
+    assert bal["balance"] == "12.00"
+    assert [m["To"] for m in email_service.OUTBOX] == ["esha@example.com"]
+
+
+def test_cross_month_lwp_and_partial_cancel(client, monkeypatch):
+    """B4 fix: LWP counts only in months containing the last unpaid days; partial cancel removes unpaid first."""
+    s = _setup(client, year_from_month=False)
+    next_y = TODAY.year + 1
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", credit_method="yearly", annual_days=5)
+
+    # Mon 25 Jan to Fri 5 Feb (Sat 30 Jan is working day -> 11 working days; mark Sat 30 Jan as holiday so 10 working days: 5 in Jan, 5 in Feb).
+    jan_25 = date(next_y, 1, 25)
+    while jan_25.weekday() != 0:
+        jan_25 += timedelta(days=1)
+    sat_in_between = jan_25 + timedelta(days=5)
+    feb_end = jan_25 + timedelta(days=11)
+    client.post("/api/v1/attendance/holidays", headers=s["hr"], json={"date": sat_in_between.isoformat(), "name": "Holiday"})
+
+    with SessionLocal() as db:
+        from app.models import LeaveRequest, LeaveStatus
+        from app.services import payroll as pay_svc
+
+        emp = db.get(Employee, s["ids"]["emp"])
+        svc.ensure_credits(db, emp, today=date(next_y, 1, 1))
+        db.commit()
+
+        # 10 working days (5 in Jan, 5 in Feb), 5 paid + 5 unpaid (the last 5 days, all in Feb).
+        lr = LeaveRequest(
+            employee_id=emp.id, leave_type_id=sl["id"], leave_year=next_y,
+            start_date=jan_25, end_date=feb_end, days=Decimal("10.00"), unpaid_days=Decimal("5.00"),
+            reason="Cross-month", status=LeaveStatus.approved,
+        )
+        db.add(lr)
+        db.commit()
+
+        jan_start = jan_25.replace(day=1)
+        jan_last = (jan_start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        feb_start = jan_last + timedelta(days=1)
+        feb_last = (feb_start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+        jan_in = pay_svc._inputs(db, emp, jan_start, jan_last, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
+        feb_in = pay_svc._inputs(db, emp, feb_start, feb_last, {"lop_basis": "calendar", "absent_as_unpaid": False}, Decimal("0"))
+        assert jan_in["unpaid"] == Decimal("0.00")
+        assert feb_in["unpaid"] == Decimal("5.00")
+
+    # Partial cancel test: 3 days total (1 paid + 2 unpaid) -> cancel last 2 days -> 2 unpaid removed, 0 paid refunded.
+    day = _on_a_weekday(monkeypatch)
+    # Find 3 consecutive working days starting on a Monday.
+    mon = day
+    while mon.weekday() != 0:
+        mon += timedelta(days=1)
+    sl_small = _type(client, s["hr"], name="Small Leave", code="SM", credit_method="yearly", annual_days=1)
+    monkeypatch.setattr(att, "org_today", lambda: mon)
+    req = _apply(client, s["emp"], sl_small["id"], mon, mon + timedelta(days=2)).json()
+    client.post(f"/api/v1/leave/requests/{req['id']}/approve", headers=s["hr"], json={})
+    bal_before = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl_small["id"])
+    assert bal_before["balance"] == "0.00"
+
+    # Cancel remaining 2 days (from mon + 1): removes 2 unpaid days first, balance stays 0.00.
+    c_res = client.post(
+        f"/api/v1/leave/requests/{req['id']}/cancel",
+        headers=s["hr"],
+        json={"from_date": (mon + timedelta(days=1)).isoformat(), "note": "Returned early"},
+    ).json()
+    assert Decimal(c_res["days"]) == Decimal("1.00")
+    assert Decimal(c_res["unpaid_days"]) == Decimal("0.00")
+    bal_after = next(b for b in client.get("/api/v1/me/leave", headers=s["emp"]).json()["balances"] if b["leave_type"]["id"] == sl_small["id"])
+    assert bal_after["balance"] == "0.00"
+
+
+def test_hr_leave_summary_excludes_manager_only_ordinary_leave(client):
+    """B3 should-fix: /leave/summary for HR excludes ordinary leave waiting on an active manager."""
+    s = _setup(client)
+    rm_code, _, rm_uid = make_user(["manager"], "Ravi Menon", "ravi@example.com")
+    with SessionLocal() as db:
+        rm_user = db.get(User, rm_uid)
+        rm_user.employee.date_of_joining = date(2024, 1, 1)
+        db.get(Employee, s["ids"]["emp"]).reporting_manager_id = rm_user.employee_id
+        db.commit()
+    rm_hdr = auth(login(client, rm_code)["access_token"])
+
+    cl = _type(client, s["hr"], annual_days=12)
+    day = _weekday(TODAY + timedelta(days=3), 1)
+
+    # 1. Ordinary leave from emp (has active manager): NOT counted in HR's summary.
+    _apply(client, s["emp"], cl["id"], day)
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 0
+
+    # 2. Ordinary leave from solo (no manager): counted in HR's summary (1).
+    _apply(client, s["solo"], cl["id"], day)
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 1
+
+    # 3. Exception leave from emp after manager approves (manager_approved): counted in HR's summary (2).
+    sl = _type(client, s["hr"], name="Sick Leave", code="SL", annual_days=1)
+    exc = _apply(client, s["emp"], sl["id"], day + timedelta(days=1), day + timedelta(days=3)).json()
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 1
+    client.post(f"/api/v1/leave/requests/{exc['id']}/approve", headers=rm_hdr, json={})
+    assert client.get("/api/v1/leave/summary", headers=s["hr"]).json()["pending"] == 2

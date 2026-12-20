@@ -155,6 +155,7 @@ class AttendanceRequest(UUIDPk, Timestamps, Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[RequestStatus] = mapped_column(Enum(RequestStatus, name="attendance_request_status"), nullable=False,
                                                   default=RequestStatus.pending)
+    approver_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="either")
     reviewer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_note: Mapped[str | None] = mapped_column(String(500))

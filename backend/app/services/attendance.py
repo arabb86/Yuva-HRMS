@@ -748,9 +748,36 @@ def check_out(db: Session, user: User, ip: IPAddress | None, meta: RequestMeta) 
 
 # ---------------------------------------------------------------- requests
 
+def _active_manager(db: Session, emp: Employee) -> User | None:
+    if not emp.reporting_manager_id:
+        return None
+    mgr = db.scalar(select(User).where(User.employee_id == emp.reporting_manager_id, User.is_active.is_(True)))
+    if (
+        mgr
+        and mgr.employee
+        and mgr.employee.employment_status == EmploymentStatus.active
+        and "team.approve" in mgr.permission_codes
+        and mgr.employee_id != emp.id
+    ):
+        return mgr
+    return None
+
+
 def can_review(db: Session, viewer: User, req: AttendanceRequest) -> bool:
     if req.status not in (RequestStatus.pending, RequestStatus.manager_approved):
         return False
+    if viewer.employee_id == req.employee_id:
+        return False
+    if approvals.goes_to_named(db, req.employee, MANAGE):
+        return approvals.is_hr_request_approver(db, viewer)
+    mode = getattr(req, "approver_mode", "either") or "either"
+    if mode == "manager_only":
+        mgr = _active_manager(db, req.employee)
+        if mgr is not None:
+            return viewer.id == mgr.id
+        return MANAGE in viewer.permission_codes
+    if mode == "hr_only":
+        return MANAGE in viewer.permission_codes
     return approvals.can_decide(db, viewer, req.employee, MANAGE, status=req.status.value)
 
 
@@ -786,19 +813,41 @@ def _parallel_deciders(db: Session, emp: Employee) -> list[User]:
     if approvals.goes_to_named(db, emp, MANAGE):
         return approvals.hr_deciders(db, emp, MANAGE)
     seen: dict[uuid.UUID, User] = {}
-    if emp.reporting_manager_id:
-        mgr = db.scalar(select(User).where(User.employee_id == emp.reporting_manager_id, User.is_active.is_(True)))
-        if mgr and "team.approve" in mgr.permission_codes and mgr.employee_id != emp.id:
-            seen[mgr.id] = mgr
+    mgr = _active_manager(db, emp)
+    if mgr:
+        seen[mgr.id] = mgr
     for u in approvals.hr_deciders(db, emp, MANAGE):
         seen.setdefault(u.id, u)
     return list(seen.values())
+
+
+def _request_deciders(db: Session, emp: Employee, mode: str) -> list[User]:
+    """Who to notify/email for a request based on its approver_mode."""
+    if approvals.goes_to_named(db, emp, MANAGE):
+        return approvals.hr_deciders(db, emp, MANAGE)
+    if mode == "manager_only":
+        mgr = _active_manager(db, emp)
+        return [mgr] if mgr else approvals.hr_deciders(db, emp, MANAGE)
+    if mode == "hr_only":
+        return approvals.hr_deciders(db, emp, MANAGE)
+    return _parallel_deciders(db, emp)
 
 
 def _contact(emp: Employee | None) -> str | None:
     if emp is None:
         return None
     return emp.work_email or emp.personal_email
+
+
+def timesheet_locked(db: Session, employee: Employee, day: date) -> bool:
+    """True when corrections for this day are locked by an approved timesheet (monthly from Jan 2027)."""
+    from app.services import monthly_timesheets as mts
+
+    if day >= mts.SWITCHOVER_DATE:
+        return mts.is_month_approved(db, employee.id, day.replace(day=1))
+    return db.scalar(select(Timesheet.id).where(
+        Timesheet.employee_id == employee.id, Timesheet.work_date == day,
+        Timesheet.status == TimesheetStatus.approved).limit(1)) is not None
 
 
 def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) -> tuple[AttendanceRequest, list[OutgoingEmail]]:
@@ -812,11 +861,8 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
         if data.start_date < _prev_month_start(today):
             raise bad_request("invalid_date", "Corrections are allowed for the current or previous month only. Ask HR for older days.",
                               {"start_date": "Current or previous month only."})
-        ts_approved = db.scalar(select(Timesheet.id).where(
-            Timesheet.employee_id == emp.id, Timesheet.work_date == data.start_date,
-            Timesheet.status == TimesheetStatus.approved).limit(1))
-        if ts_approved is not None:
-            raise conflict("timesheet_approved", "This day's timesheet is approved. Ask HR to correct it.",
+        if timesheet_locked(db, emp, data.start_date):
+            raise conflict("timesheet_approved", "This month’s timesheet is approved. Ask HR to correct it.",
                            {"start_date": "Timesheet is approved."})
         row = db.scalar(select(AttendanceDay).where(AttendanceDay.employee_id == emp.id, AttendanceDay.work_date == data.start_date))
         if data.check_in_time is None and (row is None or row.check_in_at is None):
@@ -842,8 +888,10 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
             AttendanceRequest.start_date <= data.end_date, AttendanceRequest.end_date >= data.start_date))
     if clash:
         raise conflict("request_exists", "You already have a request covering that date.", {"start_date": "Already requested."})
+    approver_mode = settings_service.get(db, "attendance").get("request_approver", "either")
     req = AttendanceRequest(employee_id=emp.id, kind=data.kind, start_date=data.start_date, end_date=data.end_date,
-                            check_in_time=data.check_in_time, check_out_time=data.check_out_time, reason=data.reason)
+                            check_in_time=data.check_in_time, check_out_time=data.check_out_time, reason=data.reason,
+                            approver_mode=approver_mode)
     db.add(req)
     db.flush()
     audit.record(db, "attendance.request.created", actor_id=user.id, meta=meta, entity_type="attendance", entity_id=emp.id,
@@ -854,7 +902,7 @@ def create_request(db: Session, user: User, data: RequestIn, meta: RequestMeta) 
     named = approvals.goes_to_named(db, emp, MANAGE)
     emails: list[OutgoingEmail] = []
     seen_addrs: set[str] = set()
-    for approver_user in _parallel_deciders(db, emp):
+    for approver_user in _request_deciders(db, emp, approver_mode):
         if named:
             link = "/approvals"
         elif approver_user.employee_id == emp.reporting_manager_id and MANAGE not in approver_user.permission_codes:
@@ -980,7 +1028,7 @@ def review(db: Session, viewer: User, req: AttendanceRequest, approve: bool, not
     )
     named = approvals.goes_to_named(db, req.employee, MANAGE)
     verb = "approved" if approve else "rejected"
-    for other in _parallel_deciders(db, req.employee):
+    for other in _request_deciders(db, req.employee, getattr(req, "approver_mode", "either") or "either"):
         if other.id == viewer.id:
             continue
         link = "/approvals" if named else (

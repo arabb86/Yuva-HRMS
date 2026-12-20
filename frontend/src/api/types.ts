@@ -544,7 +544,7 @@ export type Holiday = { id: string; date: string; name: string }
 
 /* ---------------- Leave ---------------- */
 
-export type CreditMethod = 'yearly' | 'monthly' | 'none'
+export type CreditMethod = 'yearly' | 'quarterly' | 'monthly' | 'none'
 export type CarryForward = 'none' | 'all' | 'capped'
 export type LeaveStatus = 'pending' | 'manager_approved' | 'approved' | 'rejected' | 'cancelled'
 export type HalfDay = 'first' | 'second'
@@ -557,6 +557,8 @@ export type LeaveType = {
   description: string | null
   is_paid: boolean
   credit_method: CreditMethod
+  next_credit_method?: CreditMethod | null
+  next_credit_from_year?: number | null
   annual_days: string | null
   prorate_on_joining: boolean
   carry_forward: CarryForward
@@ -565,6 +567,7 @@ export type LeaveType = {
   count_non_working_days: boolean
   allow_negative: boolean
   backdate_days: number
+  min_notice_days?: number
   document_after_days: string | null
   employment_types: string[] | null
   is_active: boolean
@@ -588,6 +591,8 @@ export type LeaveRequest = {
   end_date: string
   half_day: HalfDay | null
   days: string
+  unpaid_days?: string
+  exception_reason?: string | null
   reason: string
   status: LeaveStatus
   created_at: string
@@ -669,6 +674,81 @@ export type TsReport = {
   by_project: { project: string; client: string | null; minutes: number; people: number }[]
   by_category: { project: string; client: string | null; minutes: number; people: number }[]
   by_person: { employee: EmployeeListItem; logged_minutes: number; approved_minutes: number; office_minutes: number; submitted_days: number; missing_days: number; flagged_days: number }[]
+}
+
+export type MonthlyTimesheetStatus = 'draft' | 'submitted' | 'manager_approved' | 'returned' | 'approved'
+
+export type MonthlyDayRow = {
+  date: string
+  day_type: string
+  status: string
+  late: boolean
+  remote: string | null
+  check_in: string | null
+  check_out: string | null
+  office_minutes: number | null
+  is_corrected: boolean
+  has_pending_request: boolean
+  leave_name: string | null
+  holiday_name: string | null
+  activity_minutes: number
+  entries: { id: string; project: Project | null; category: TaskCategory; minutes: number; description: string }[]
+  flag: { kind: string; message: string } | null
+  no_activities: boolean
+}
+
+export type MonthlyWarning = {
+  kind: 'missed_checkout' | 'pending_correction' | 'no_activities' | 'discrepancy'
+  date: string
+  message: string
+}
+
+export type MonthlyTimesheet = {
+  id: string | null
+  month: string
+  employee: EmployeeListItem
+  status: MonthlyTimesheetStatus
+  deadline: string
+  can_submit: boolean
+  can_hr_submit?: boolean
+  can_edit: boolean
+  can_review: boolean
+  can_reopen: boolean
+  submitted_at: string | null
+  manager_name: string | null
+  manager_action_at: string | null
+  manager_note: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  reopened_by: string | null
+  reopened_at: string | null
+  reopen_reason: string | null
+  office_minutes_total: number
+  activity_minutes_total: number
+  days: MonthlyDayRow[]
+  warnings: MonthlyWarning[]
+  history: { action: string; by: string | null; note: string | null; at: string }[]
+}
+
+export type MonthlyQueueItem = {
+  id: string
+  month: string
+  employee: EmployeeListItem
+  status: MonthlyTimesheetStatus
+  deadline: string
+  submitted_at: string | null
+  office_minutes_total: number
+  activity_minutes_total: number
+  warning_count: number
+  can_review: boolean
+}
+
+export type LateTimesheetItem = {
+  month: string
+  deadline: string
+  employee: EmployeeListItem
+  status: MonthlyTimesheetStatus
 }
 
 /* ---------------- Payroll ---------------- */
