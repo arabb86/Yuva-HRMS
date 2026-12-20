@@ -666,3 +666,47 @@ def test_d4_salary_approval_and_not_paid_through_payroll(client):
     assert not any(x["id"] == dir_emp_id for x in recalc3["not_included"])
     _complete_run(client, MONTH, s["hr"], fin_h, dir_h)
     assert client.get(f"/api/v1/payroll/payslips/{dir_emp_id}/{MONTH}/pdf", headers=s["hr"]).status_code == 404
+
+
+def test_d5_lop_working_days_default_and_holidays(client):
+    from app.models import Holiday
+    from app.services import payroll as pay_svc
+    from tests.test_attendance import _put_day
+
+    s = _setup(client)
+    _, dir_h = _finance_and_director(client, s["admin"])
+    assert client.get("/api/v1/payroll/settings", headers=s["hr"]).json()["lop_basis"] == "working"
+
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    emp_id = s["ids"]["emp"]
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                json={"annual_ctc": 624000, "effective_from": "2024-01-01"})  # 52,000/month -> 2,000/day on 26 working days
+    _approve_all_salaries(client, emp_id, dir_h)
+
+    oct_start, oct_end = date(2026, 10, 1), date(2026, 10, 31)
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+        # Oct 2026 has 27 Mon-Sat days; add 1 holiday -> 26 working days
+        workdays = [oct_start + timedelta(days=i) for i in range((oct_end - oct_start).days + 1) if (oct_start + timedelta(days=i)).weekday() < 6]
+        while len(workdays) > 26:
+            hd = workdays.pop()
+            db.add(Holiday(name=f"Holiday {hd}", date=hd))
+        db.commit()
+
+    # Mark all 26 working days present (holidays and Sundays are never loss of pay).
+    client.put("/api/v1/payroll/settings", headers=s["hr"], json={"lop_basis": "working", "absent_as_unpaid": False})
+    for d in workdays:
+        _put_day(emp_id, d, "10:00", "19:00")
+
+    run = client.post("/api/v1/payroll/runs/2026-10", headers=s["hr"]).json()
+    line = next(x for x in run["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(line["period_days"]) == D(26)
+    assert D(line["paid_days"]) == D(26)
+    full_gross = D(line["gross"])
+
+    # Add 1 extra unpaid day -> deducts 1/26 of prorated earnings
+    upd = client.put(f"/api/v1/payroll/runs/2026-10/lines/{line['id']}", headers=s["hr"], json={"extra_unpaid_days": 1}).json()
+    line2 = next(x for x in upd["lines"] if x["employee"]["id"] == str(emp_id))
+    assert D(line2["paid_days"]) == D(25)
+    assert abs(D(line2["gross"]) - (full_gross * D(25) / D(26))) <= D("1.00")
+    assert pay_svc.calculate is not None

@@ -24,7 +24,7 @@ DEFAULTS: dict[str, dict] = {
     "timesheets": {"discrepancy_minutes": 60},
     # Unpaid days: "calendar" = monthly pay / days in the month; "working" = / working days in the month.
     # Absences in attendance are unpaid by default (12 Dec 2026); HR can switch that off or remove auto-counted days per person.
-    "payroll": {"lop_basis": "calendar", "absent_as_unpaid": True},
+    "payroll": {"lop_basis": "working", "absent_as_unpaid": True},
     # Who decides HR's own leave, timesheets and attendance requests. None = the System Admins.
     "approvals": {"hr_requests_approver": None},
     # Standard notice period in calendar days (5 Dec 2026).
