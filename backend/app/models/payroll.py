@@ -129,6 +129,35 @@ class PayrollRun(UUIDPk, Timestamps, Base):
     settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)  # the payroll settings used
 
     lines: Mapped[list["PayrollLine"]] = relationship(back_populates="run", cascade="all, delete-orphan", lazy="selectin")
+    reopen_requests: Mapped[list["PayrollReopenRequest"]] = relationship(
+        back_populates="run",
+        cascade="all, delete-orphan",
+        order_by="PayrollReopenRequest.created_at.desc()",
+        lazy="selectin",
+    )
+
+
+class ReopenStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    refused = "refused"
+
+
+class PayrollReopenRequest(UUIDPk, Timestamps, Base):
+    __tablename__ = "payroll_reopen_requests"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[ReopenStatus] = mapped_column(Enum(ReopenStatus, name="payroll_reopen_status"), nullable=False, default=ReopenStatus.pending)
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(String(500))
+    changed_employees: Mapped[list[dict] | None] = mapped_column(JSONB)
+
+    run: Mapped["PayrollRun"] = relationship(back_populates="reopen_requests")
 
 
 class PayrollLine(UUIDPk, Base):

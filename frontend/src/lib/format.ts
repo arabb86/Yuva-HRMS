@@ -132,6 +132,8 @@ const ACTION_LABELS: Record<string, string> = {
   'payroll.run.approved': 'Payroll approved',
   'payroll.run.returned': 'Payroll returned to HR',
   'payroll.run.paid': 'Payroll paid',
+  'payroll.run.reopen_requested': 'Payroll reopen requested',
+  'payroll.run.reopen_refused': 'Payroll reopen refused',
   'payroll.run.finalized': 'Payroll finalised',
   'payroll.run.reopened': 'Payroll reopened',
   'payroll.run.deleted': 'Payroll draft deleted',

@@ -251,16 +251,23 @@ def test_monthly_run_finalise_reopen_and_payslips(client):
     assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["new"]).status_code == 404  # on hold: nothing released
     assert client.get(f"/api/v1/payroll/payslips/{s['ids']['emp']}/{MONTH}/pdf", headers=s["admin"]).status_code == 403
 
-    # Reopen needs a reason; the released payslip stays until a corrected one replaces it.
-    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={}).status_code == 422
-    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen", headers=s["hr"], json={"reason": "Bonus was wrong"}).json()["status"] == "returned"
+    # Reopen needs a reason and Finance/Director approval; the released payslip stays until a corrected one replaces it.
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-request", headers=s["hr"], json={}).status_code == 422
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-request", headers=s["hr"], json={"reason": "Bonus was wrong"}).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-approve", headers=s["hr"], json={}).status_code == 403
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-approve", headers=fin_h, json={}).json()["status"] == "returned"
     assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()["version"] == 1
     client.put(f"{lurl}/{esha['id']}", headers=s["hr"], json={"manual": {ids["BONUS"]: 3000}})
     r = _complete_run(client, MONTH, s["hr"], fin_h, dir_h).json()
     assert r["version"] == 2 and [e["action"] for e in r["events"]] == [
-        "started", "recalculated", "submitted", "verified", "approved", "paid", "reopened",
+        "started", "recalculated", "submitted", "verified", "approved", "paid",
+        "reopen_requested", "reopened",
         "submitted", "verified", "approved", "paid",
     ]
+    assert len(r["reopen_requests"]) == 1
+    adj = r["reopen_requests"][0]
+    assert adj["reason"] == "Bonus was wrong" and adj["status"] == "approved"
+    assert [c["full_name"] for c in adj["changed_employees"]] == ["Esha Nair"]  # Hema Rao was unchanged
     slip = client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()
     assert slip["version"] == 2 and any(b["code"] == "BONUS" and b["amount"] == "3000" for b in slip["breakdown"])
     assert len(client.get("/api/v1/me/payslips", headers=s["emp"]).json()) == 1
@@ -540,3 +547,37 @@ def test_d2_payroll_workflow_returns_separation_and_emails(client):
     for msg in email_service.OUTBOX:
         body = msg.get("Text", "") + msg.get("Html", "") + msg.get("Subject", "")
         assert "600000" not in body and "50000" not in body and "₹" not in body
+
+
+def test_d3_reopen_approval_refusal_and_adjustment_record(client):
+    s = _setup(client)
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
+                json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+
+    combo_role = client.post("/api/v1/roles", headers=s["admin"],
+                             json={"name": "HR+Fin", "permissions": ["payroll.read", "payroll.manage", "payroll.verify"]}).json()
+    combo_code, combo_pw, _ = make_user([combo_role["code"]], name="Combo HR Fin", email="combo.hrfin@example.com")
+    combo_h = auth(login(client, combo_code, combo_pw)["access_token"])
+
+    client.post(f"/api/v1/payroll/runs/{MONTH}", headers=s["hr"])
+    _complete_run(client, MONTH, s["hr"], fin_h, dir_h)
+
+    # Combo asks to reopen -> cannot approve their own reopen request (403)
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-request", headers=combo_h,
+                       json={"reason": "Wrong deduction"}).status_code == 200
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-approve", headers=combo_h, json={}).status_code == 403
+
+    # Director refuses with a note -> run stays paid
+    ref = client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-refuse", headers=dir_h,
+                      json={"note": "Use next month instead"})
+    assert ref.status_code == 200 and ref.json()["status"] == "paid"
+    assert ref.json()["reopen_requests"][0]["status"] == "refused"
+
+    # HR asks again, Director approves -> returned, old payslip remains v1
+    assert client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-request", headers=s["hr"],
+                       json={"reason": "Correcting bonus"}).status_code == 200
+    app = client.post(f"/api/v1/payroll/runs/{MONTH}/reopen-approve", headers=dir_h, json={})
+    assert app.status_code == 200 and app.json()["status"] == "returned"
+    assert client.get(f"/api/v1/me/payslips/{MONTH}", headers=s["emp"]).json()["version"] == 1

@@ -44,6 +44,8 @@ export const pay = (month: string, body: { transfer_date: string; bank_reference
   api<RunDetail>(`/payroll/runs/${month}/pay`, { method: 'POST', body })
 export const returnRun = (month: string, note: string) =>
   api<RunDetail>(`/payroll/runs/${month}/return`, { method: 'POST', body: { note } })
-export const reopen = (month: string, reason: string) => api<RunDetail>(`/payroll/runs/${month}/reopen`, { method: 'POST', body: { reason } })
+export const askReopen = (month: string, reason: string) => api<RunDetail>(`/payroll/runs/${month}/reopen-request`, { method: 'POST', body: { reason } })
+export const approveReopen = (month: string, note?: string) => api<RunDetail>(`/payroll/runs/${month}/reopen-approve`, { method: 'POST', body: { note: note || null } })
+export const refuseReopen = (month: string, note: string) => api<RunDetail>(`/payroll/runs/${month}/reopen-refuse`, { method: 'POST', body: { note } })
 export const registerPath = (month: string) => `/payroll/runs/${month}/register.csv`
 export const bankPath = (month: string) => `/payroll/runs/${month}/bank.csv`

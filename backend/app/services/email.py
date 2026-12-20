@@ -268,6 +268,22 @@ PAYROLL_EMAILS = {
          f"Note: {c['note']}",
          "Sign in to Payroll to review and resubmit it."],
     ),
+    "payroll_reopen_requested": lambda c, s: (
+        f"Reopen requested for {c['month']} payroll",
+        [f"{c['by']} asked to reopen the {c['month']} payroll run.",
+         f"Reason: {c['reason']}",
+         "Sign in to Payroll to approve or refuse the request."],
+    ),
+    "payroll_reopen_approved": lambda c, s: (
+        f"Payroll reopen approved: {c['month']}",
+        [f"{c['by']} approved reopening the {c['month']} payroll run.",
+         "Sign in to Payroll to edit and resubmit it."],
+    ),
+    "payroll_reopen_refused": lambda c, s: (
+        f"Payroll reopen refused: {c['month']}",
+        [f"{c['by']} refused reopening the {c['month']} payroll run.",
+         f"Note: {c['note']}"],
+    ),
     "payslip_ready": lambda c, s: (
         f"Your payslip for {c['month']}" + (" (corrected)" if c.get("corrected") else ""),
         [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else

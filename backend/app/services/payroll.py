@@ -38,7 +38,7 @@ from app.models import (
     SalaryComponent,
     User,
 )
-from app.models.payroll import EDITABLE_RUN_STATUSES, LOCKED_RUN_STATUSES
+from app.models.payroll import EDITABLE_RUN_STATUSES, LOCKED_RUN_STATUSES, PayrollReopenRequest, ReopenStatus
 from app.schemas.payroll import (
     ComponentIn,
     ComponentOut,
@@ -50,6 +50,7 @@ from app.schemas.payroll import (
     PayslipOut,
     PayslipSummary,
     PreviewOut,
+    ReopenRequestOut,
     RunDetail,
     RunSummary,
     SalaryDetail,
@@ -820,6 +821,46 @@ def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: dat
                                       context={"full_name": emp.full_name, "month": month_label,
                                                "corrected": run.version > 1}))
             recipient_ids.append(emp.user.id)
+    if run.version > 1:
+        adj_req = next(
+            (req for req in run.reopen_requests if req.status == ReopenStatus.approved and req.changed_employees is None),
+            None,
+        )
+        if adj_req is not None:
+            prev_slips = {
+                p.employee_id: p.data
+                for p in db.scalars(
+                    select(Payslip).where(Payslip.run_id == run.id, Payslip.version == run.version - 1)
+                ).all()
+            }
+            changed: list[dict] = []
+            seen_ids: set[uuid.UUID] = set()
+            for line in paid:
+                seen_ids.add(line.employee_id)
+                cur_data = _line_data(line)
+                prev = prev_slips.get(line.employee_id)
+                if prev is None or (
+                    prev.get("net") != cur_data["net"]
+                    or prev.get("gross") != cur_data["gross"]
+                    or prev.get("deductions") != cur_data["deductions"]
+                    or prev.get("paid_days") != cur_data["paid_days"]
+                    or prev.get("breakdown") != cur_data["breakdown"]
+                ):
+                    changed.append({
+                        "employee_id": str(line.employee_id),
+                        "employee_code": line.employee.employee_code,
+                        "full_name": line.employee.full_name,
+                    })
+            for emp_id_prev in prev_slips:
+                if emp_id_prev not in seen_ids:
+                    line_obj = next((x for x in run.lines if x.employee_id == emp_id_prev), None)
+                    if line_obj is not None:
+                        changed.append({
+                            "employee_id": str(emp_id_prev),
+                            "employee_code": line_obj.employee.employee_code,
+                            "full_name": line_obj.employee.full_name,
+                        })
+            adj_req.changed_employees = changed
     notif_text = (
         f"Your corrected payslip for {month_label} is ready"
         if run.version > 1
@@ -843,17 +884,104 @@ def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: dat
     return emails
 
 
-def reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: RequestMeta) -> None:
+def ask_reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: RequestMeta) -> list[OutgoingEmail]:
     if run.status != RunStatus.paid:
         raise conflict("not_paid", "Only a paid month can be reopened.")
     later = db.scalar(select(PayrollRun.month).where(PayrollRun.month > run.month, PayrollRun.status.in_(LOCKED_RUN_STATUSES)).limit(1))
     if later:
         raise conflict("later_locked", f"{later.strftime('%B %Y')} is already locked. Reopen it first.")
-    run.status = RunStatus.returned
-    _event(db, run, "reopened", actor, reason)
-    audit.record(db, "payroll.run.reopened", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+    if any(req.status == ReopenStatus.pending for req in run.reopen_requests):
+        raise conflict("already_pending", "A reopen request is already waiting for Finance or the Director.")
+    req = PayrollReopenRequest(
+        run_id=run.id,
+        version_before=run.version,
+        reason=reason,
+        requested_by_id=actor.id,
+        requested_at=_now(),
+    )
+    db.add(req)
+    month_label = run.month.strftime("%B %Y")
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    excl = {actor.employee_id} if actor.employee_id else set()
+    emails = _notify_perm(
+        db,
+        "payroll.verify",
+        actor=actor,
+        kind="payroll_reopen_requested",
+        text=f"{actor_name} asked to reopen {month_label} payroll",
+        run=run,
+        email_template="payroll_reopen_requested",
+        email_context={"month": month_label, "by": actor_name, "reason": reason},
+        exclude_employee_ids=excl,
+    )
+    emails += _notify_perm(
+        db,
+        "payroll.approve",
+        actor=actor,
+        kind="payroll_reopen_requested",
+        text=f"{actor_name} asked to reopen {month_label} payroll",
+        run=run,
+        email_template="payroll_reopen_requested",
+        email_context={"month": month_label, "by": actor_name, "reason": reason},
+        exclude_employee_ids=excl,
+    )
+    _event(db, run, "reopen_requested", actor, reason)
+    audit.record(db, "payroll.run.reopen_requested", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat(), "note": reason})
     db.commit()
+    return emails
+
+
+def decide_reopen(db: Session, actor: User, run: PayrollRun, approve_req: bool, note: str | None,
+                  meta: RequestMeta) -> list[OutgoingEmail]:
+    req = next((r for r in run.reopen_requests if r.status == ReopenStatus.pending), None)
+    if req is None:
+        raise conflict("no_pending_reopen", "No pending reopen request for this run.")
+    if req.requested_by_id == actor.id:
+        raise forbidden("same_person", "Nobody can approve their own reopen request.")
+    if not approve_req and (not note or len(note.strip()) < 3):
+        raise bad_request("note_required", "Add a short reason for refusing.", {"note": "Required when refusing."})
+    req.decided_by_id = actor.id
+    req.decided_at = _now()
+    req.decision_note = note
+    month_label = run.month.strftime("%B %Y")
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    excl = {actor.employee_id} if actor.employee_id else set()
+    if approve_req:
+        req.status = ReopenStatus.approved
+        run.status = RunStatus.returned
+        emails = _notify_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            kind="payroll_reopen_approved",
+            text=f"Reopen approved for {month_label} payroll",
+            run=run,
+            email_template="payroll_reopen_approved",
+            email_context={"month": month_label, "by": actor_name},
+            exclude_employee_ids=excl,
+        )
+        _event(db, run, "reopened", actor, req.reason)
+        audit.record(db, "payroll.run.reopened", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                     details={"month": run.month.isoformat(), "note": req.reason})
+    else:
+        req.status = ReopenStatus.refused
+        emails = _notify_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            kind="payroll_reopen_refused",
+            text=f"Reopen refused for {month_label} payroll",
+            run=run,
+            email_template="payroll_reopen_refused",
+            email_context={"month": month_label, "by": actor_name, "note": note},
+            exclude_employee_ids=excl,
+        )
+        _event(db, run, "reopen_refused", actor, note)
+        audit.record(db, "payroll.run.reopen_refused", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                     details={"month": run.month.isoformat(), "note": note})
+    db.commit()
+    return emails
 
 
 def delete_run(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
@@ -918,9 +1046,11 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
     start, end = _month_range(run.month)
     _, missing = _people_for(db, start, end)
     events = db.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.created_at)).all()
-    names = _names(db, {e.actor_id for e in events})
+    reopen_reqs = list(run.reopen_requests)
+    names = _names(db, {e.actor_id for e in events} | {r.requested_by_id for r in reopen_reqs} | {r.decided_by_id for r in reopen_reqs})
     editable = run.status in EDITABLE_RUN_STATUSES
     perms = actor.permission_codes
+    pending_reopen = next((r for r in reopen_reqs if r.status == ReopenStatus.pending), None)
     lines = sorted(run.lines, key=lambda x: x.employee.full_name)
     s = run_summary(db, run)
     ready = s.totals.blocking == 0 and s.totals.people > 0
@@ -938,6 +1068,21 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
         not_included=[emp_service.to_list_item(p) for p in missing],
         manual_components=[component_out(c) for c in _active_components(db) if c.method == ComponentMethod.manual],
         events=[EventOut(action=e.action, note=e.note, by=names.get(e.actor_id), at=e.created_at) for e in events],
+        reopen_requests=[
+            ReopenRequestOut(
+                id=rq.id,
+                version_before=rq.version_before,
+                reason=rq.reason,
+                requested_by=names.get(rq.requested_by_id),
+                requested_at=rq.requested_at,
+                status=rq.status.value,
+                decided_by=names.get(rq.decided_by_id),
+                decided_at=rq.decided_at,
+                decision_note=rq.decision_note,
+                changed_employees=rq.changed_employees,
+            )
+            for rq in reopen_reqs
+        ],
         settings=run.settings,
         can_edit=editable and "payroll.manage" in perms,
         can_submit=editable and "payroll.manage" in perms and ready,
@@ -949,7 +1094,12 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
             or (run.status == RunStatus.verified and "payroll.approve" in perms)
             or (run.status == RunStatus.approved and ("payroll.verify" in perms or "payroll.approve" in perms))
         ),
-        can_reopen=run.status == RunStatus.paid,
+        can_reopen=run.status == RunStatus.paid and "payroll.manage" in perms and pending_reopen is None,
+        can_decide_reopen=(
+            pending_reopen is not None
+            and pending_reopen.requested_by_id != actor.id
+            and ("payroll.verify" in perms or "payroll.approve" in perms)
+        ),
         can_download_bank=run.status in (RunStatus.approved, RunStatus.paid) and ("payroll.manage" in perms or "payroll.verify" in perms),
     )
 

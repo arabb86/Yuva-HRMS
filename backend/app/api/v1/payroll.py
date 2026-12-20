@@ -22,6 +22,7 @@ from app.schemas.payroll import (
     PreviewOut,
     ReasonIn,
     RemoveAutoUnpaidIn,
+    ReopenDecisionIn,
     ReturnRunIn,
     RunDetail,
     RunSummary,
@@ -244,10 +245,30 @@ def return_run(month: str, body: ReturnRunIn, request: Request, background: Back
     return svc.run_detail(db, user, r)
 
 
-@router.post("/payroll/runs/{month}/reopen", response_model=RunDetail)
-def reopen(month: str, body: ReasonIn, request: Request, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+@router.post("/payroll/runs/{month}/reopen-request", response_model=RunDetail)
+def ask_reopen(month: str, body: ReasonIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(manage_dep), db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
-    svc.reopen(db, user, r, body.reason, RequestMeta.from_request(request))
+    for e in svc.ask_reopen(db, user, r, body.reason, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/reopen-approve", response_model=RunDetail)
+def approve_reopen(month: str, body: ReopenDecisionIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(return_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.decide_reopen(db, user, r, True, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/reopen-refuse", response_model=RunDetail)
+def refuse_reopen(month: str, body: ReturnRunIn, request: Request, background: BackgroundTasks,
+                  user: User = Depends(return_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.decide_reopen(db, user, r, False, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     return svc.run_detail(db, user, r)
 
 

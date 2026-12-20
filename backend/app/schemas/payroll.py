@@ -248,11 +248,25 @@ class EventOut(BaseModel):
     at: datetime
 
 
+class ReopenRequestOut(BaseModel):
+    id: uuid.UUID
+    version_before: int
+    reason: str
+    requested_by: str | None
+    requested_at: datetime
+    status: str
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    decision_note: str | None = None
+    changed_employees: list[dict] | None = None
+
+
 class RunDetail(RunSummary):
     lines: list[LineOut]
     not_included: list[EmployeeListItem]  # employed this month but no salary set
     manual_components: list[ComponentOut]
     events: list[EventOut]
+    reopen_requests: list[ReopenRequestOut] = []
     settings: dict
     can_edit: bool
     can_submit: bool
@@ -261,6 +275,7 @@ class RunDetail(RunSummary):
     can_pay: bool
     can_return: bool
     can_reopen: bool
+    can_decide_reopen: bool = False
     can_download_bank: bool
 
 
@@ -303,6 +318,12 @@ class ReasonIn(BaseModel):
 
 class ReturnRunIn(BaseModel):
     note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
+class ReopenDecisionIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
 
     clean = field_validator("note")(classmethod(_strip))
 
