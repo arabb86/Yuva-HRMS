@@ -147,6 +147,7 @@ def _assignment_out(a: TrainingAssignment, names: dict, today: date, viewer: Use
         quiz_locked=quiz_locked,
         extra_attempts=a.extra_attempts or 0,
         evidence_name=a.evidence_name if rel == "hr" else None,
+        refresher_reason=a.refresher_reason,
         **extra,
     )
 
@@ -1022,3 +1023,56 @@ def decide_recommendation(db: Session, rec_id: uuid.UUID, status_str: str, note:
     db.commit()
     names = _names(db, {r.manager_id, r.decided_by_id})
     return _rec_out(r, names)
+
+
+def assign_refresher(db: Session, a: TrainingAssignment, due_date: date | None, reason: str, actor: User,
+                     meta: RequestMeta) -> tuple[TrainingAssignment, OutgoingEmail | None]:
+    if a.program.status != ProgramStatus.published:
+        raise conflict("not_published", "Publish this training before assigning a refresher.")
+    open_exists = db.scalar(
+        select(TrainingAssignment.id).where(
+            TrainingAssignment.program_id == a.program_id,
+            TrainingAssignment.employee_id == a.employee_id,
+            TrainingAssignment.completed_at.is_(None),
+        ).limit(1)
+    ) is not None
+    if open_exists:
+        raise conflict("already_open", "This person still has this course open.")
+    today = org_today()
+    due = _due(a.program, due_date, today)
+    new_a = TrainingAssignment(
+        program_id=a.program_id,
+        employee_id=a.employee_id,
+        source=AssignSource.person,
+        assigned_by_id=actor.id,
+        due_date=due,
+        refresher_reason=reason,
+    )
+    db.add(new_a)
+    db.flush()
+    new_a.events.append(TrainingAssignmentEvent(action="refresher_assigned", note=reason, actor_id=actor.id))
+    emp = a.employee
+    due_part = f", due {notif.short_date(due)}" if due else ""
+    notif.notify(
+        db,
+        notif.active_user_id(emp),
+        "training_assigned",
+        "training",
+        f"Refresher training: {a.program.title}{due_part}",
+        link=f"/me/training/{new_a.id}",
+        entity=("training_assignment", new_a.id),
+        actor_id=actor.id,
+    )
+    email = _assign_email(db, emp, [a.program.title], due)
+    audit.record(
+        db,
+        "training.refresher_assigned",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="training_program",
+        entity_id=a.program_id,
+        details={"title": a.program.title, "employee_id": emp.employee_code, "reason": reason},
+    )
+    db.commit()
+    db.refresh(new_a)
+    return new_a, email

@@ -7,7 +7,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import * as empApi from '@/api/employees'
 import * as trApi from '@/api/training'
-import type { EmployeeListItem, Program, ProgramListItem, ProgramStatus, TrainingStep } from '@/api/types'
+import type { EmployeeListItem, Program, ProgramListItem, ProgramStatus, StepKind, TrainingStep } from '@/api/types'
 import { Avatar, Banner, Button, Card, Dialog, EmptyState, Menu, PageHeader, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { NotFound } from '@/features/shell/StatusPages'
@@ -321,13 +321,11 @@ export function ProgramPage() {
 
 /* ---------------------------------------------------------------- add / edit a step */
 
-type NewKind = 'text' | 'link' | 'document'
-
 function StepDialog({ program, step, onClose, onSaved }: {
   program: Program; step: TrainingStep | 'new' | null; onClose: () => void; onSaved: (p: Program, msg?: string) => Promise<void>
 }) {
   const editing = step && step !== 'new' ? step : null
-  const [kind, setKind] = useState<NewKind>('document')
+  const [kind, setKind] = useState<StepKind>('document')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [url, setUrl] = useState('')
@@ -342,7 +340,7 @@ function StepDialog({ program, step, onClose, onSaved }: {
     mutationFn: () => {
       if (editing) return trApi.updateStep(program.id, editing.id, { title, body: body.trim() || null, url: editing.kind === 'link' ? url : null })
       if (kind === 'document') return trApi.addDocument(program.id, file!, title, body)
-      return trApi.addStep(program.id, { kind, title, body: body.trim() || null, url: kind === 'link' ? url : null })
+      return trApi.addStep(program.id, { kind: kind as 'text' | 'link' | 'quiz', title, body: body.trim() || null, url: kind === 'link' ? url : null })
     },
     onSuccess: async (p) => { onClose(); await onSaved(p, editing ? 'Step saved.' : 'Step added.') },
     onError: (e) => setErrors({ ...(e as { details?: Record<string, string> }).details, _: errText(e) }),
@@ -355,7 +353,7 @@ function StepDialog({ program, step, onClose, onSaved }: {
         if (!editing && kind === 'document' && !file) { setErrors({ file: 'Choose a file.' }); return }
         m.mutate()
       }}>
-        {!editing && <Segmented<NewKind> label="Kind of step" value={kind} onChange={(v) => { setKind(v); setErrors({}) }}
+        {!editing && <Segmented<StepKind> label="Kind of step" value={kind} onChange={(v) => { setKind(v); setErrors({}) }}
           options={[{ value: 'document', label: 'Document' }, { value: 'link', label: 'Link' }, { value: 'text', label: 'Text' }]} />}
         {k === 'document' && !editing && (
           <div className="flex flex-col gap-1.5">

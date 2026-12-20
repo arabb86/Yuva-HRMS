@@ -841,13 +841,15 @@ export type ReimbursementClaim = {
 export type ProgramStatus = 'draft' | 'published' | 'archived'
 export type StepKind = 'document' | 'link' | 'text' | 'quiz'
 export type TrainingState = 'not_started' | 'in_progress' | 'completed'
+export type QuizQuestion = { question: string; options: string[]; correct_index?: number }
 export type TrainingStep = {
   id: string; position: number; kind: StepKind; title: string; body: string | null; url: string | null
-  file_name: string | null; file_type: string | null; file_size: number | null
+  file_name: string | null; file_type: string | null; file_size: number | null; quiz_questions?: QuizQuestion[] | null
 }
 export type TrainingCounts = { assigned: number; not_started: number; in_progress: number; completed: number; overdue: number }
 export type ProgramListItem = {
   id: string; title: string; description: string | null; status: ProgramStatus; for_new_joiners: boolean; is_mandatory?: boolean; due_days: number | null
+  pass_mark_percent?: number; max_attempts?: number
   step_count: number; counts: TrainingCounts; updated_at: string
 }
 export type Program = ProgramListItem & { steps: TrainingStep[]; created_by: string | null; created_at: string }
@@ -856,9 +858,21 @@ export type TrainingAssignment = {
   source: 'person' | 'department' | 'new_joiner'; assigned_at: string; assigned_by: string | null; due_date: string | null
   started_at: string | null; completed_at: string | null; completed_by: string | null; completed_by_hr: boolean; completion_note: string | null
   steps_done: number; steps_total: number; state: TrainingState; overdue: boolean; can_unassign: boolean; can_complete: boolean
+  attempts_used?: number; attempts_allowed?: number; best_score?: number | null; quiz_passed?: boolean; quiz_locked?: boolean; extra_attempts?: number
+  evidence_name?: string | null; refresher_reason?: string | null
 }
 export type TrainingStepProgress = TrainingStep & { done: boolean; done_at: string | null }
-export type TrainingDetail = TrainingAssignment & { description: string | null; steps: TrainingStepProgress[]; can_tick: boolean }
+export type TrainingDetail = TrainingAssignment & {
+  description: string | null; steps: TrainingStepProgress[]
+  quiz_attempts?: { id: string; step_id: string; attempt_number: number; score_percent: number; passed: boolean; submitted_at: string }[]
+  events?: { action: string; note: string | null; by: string | null; at: string }[]
+  can_tick: boolean
+}
+export type TrainingRecommendation = {
+  id: string; employee: EmployeeListItem; topic: string; reason: string
+  status: 'pending' | 'assigned' | 'not_now'; manager_name: string | null
+  decided_by: string | null; decided_at: string | null; decision_note: string | null; created_at: string
+}
 
 /* Dashboard (Phase 10) */
 export type Count = { label: string; count: number }

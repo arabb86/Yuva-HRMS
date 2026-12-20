@@ -35,6 +35,7 @@ export const KIND: Record<StepKind, { label: string; icon: typeof FileText }> = 
   document: { label: 'Document', icon: FileText },
   link: { label: 'Link', icon: Link2 },
   text: { label: 'Reading', icon: Type },
+  quiz: { label: 'Quiz', icon: CheckCircle2 },
 }
 
 export const areaCls = 'min-h-24 w-full rounded-[10px] border border-line-2 bg-surface px-3.5 py-2.5 text-[14.5px] outline-none hover:border-ink-3 focus:border-brand focus:ring-4 focus:ring-brand/15'
@@ -235,6 +236,18 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
               {formatDateTime(a.completed_at)}{a.completed_by_hr && ` · marked complete by ${a.completed_by}`}</dd></div>}
           </dl>
           {a.completion_note && <Banner kind="info" title="HR note">{a.completion_note}</Banner>}
+          {a.evidence_name && (
+            <Button size="sm" variant="secondary" className="self-start"
+              onClick={async () => { try { await downloadFile(trApi.evidencePath(a.id), a.evidence_name!) } catch { toast('bad', 'Download failed.') } }}>
+              <Download aria-hidden className="size-4" /> Evidence: {a.evidence_name}
+            </Button>
+          )}
+          {(a.quiz_attempts?.length ?? 0) > 0 && (
+            <div className="rounded-xl border border-line p-3 text-[13px]">
+              <p className="font-semibold">Quiz: {a.attempts_used ?? 0}/{a.attempts_allowed ?? 3} attempts · Best {a.best_score ?? 0}%</p>
+              {a.quiz_locked && <p className="text-bad">Locked after failed attempts.</p>}
+            </div>
+          )}
           <div>
             <h3 className="mb-2 text-[13px] font-bold tracking-wide text-ink-3 uppercase">Steps</h3>
             <ol className="flex flex-col divide-y divide-line rounded-xl border border-line">
@@ -272,22 +285,27 @@ export function AssignmentDrawer({ id, onClose }: { id: string | null; onClose: 
 
 function CompleteDialog({ open, a, onClose, onDone }: { open: boolean; a: TrainingDetail; onClose: () => void; onDone: () => Promise<void> }) {
   const [note, setNote] = useState('')
+  const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState('')
   const toast = useToast()
   const m = useMutation({
-    mutationFn: () => trApi.complete(a.id, note),
-    onSuccess: async () => { toast('good', 'Marked complete.'); onClose(); setNote(''); await onDone() },
+    mutationFn: () => trApi.complete(a.id, note, file!),
+    onSuccess: async () => { toast('good', 'Marked complete.'); onClose(); setNote(''); setFile(null); await onDone() },
     onError: (e) => setError(errText(e)),
   })
   return (
     <Dialog open={open} onClose={onClose} title="Mark as complete?"
-      description={`For when ${a.employee.full_name} finished this another way, such as an in-person session. This can’t be undone.`}>
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); setError(''); m.mutate() }}>
-        <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Attended the session on 12 Nov"
+      description={`Requires both a reason and an evidence file (for example a certificate).`}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (!file) return; setError(''); m.mutate() }}>
+        <TextField label="Reason" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Attended the session on 12 Nov"
           required minLength={3} maxLength={500} error={error || undefined} />
+        <label className="flex flex-col gap-1 text-[13.5px] font-medium">
+          <span>Evidence file (PDF, Office, JPG, PNG)</span>
+          <input type="file" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-[13.5px]" />
+        </label>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" busy={m.isPending}>Mark complete</Button>
+          <Button type="submit" busy={m.isPending} disabled={!file || note.trim().length < 3}>Mark complete</Button>
         </div>
       </form>
     </Dialog>

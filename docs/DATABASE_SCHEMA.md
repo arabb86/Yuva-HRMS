@@ -1,9 +1,9 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0046** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0052** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
-**53 tables, 30 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
+**56 tables, 31 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
 
 Key: **PK** primary key · **FK** foreign key (with what happens when the referenced row is deleted) · **UQ** unique · **NN** not null.
 
@@ -20,7 +20,7 @@ Regenerate after any migration: `cd backend && PYTHONPATH=. python scripts/schem
 - **Leave:** [`leave_ledger`](#leave_ledger), [`leave_requests`](#leave_requests), [`leave_types`](#leave_types)
 - **Timesheets:** [`projects`](#projects), [`task_categories`](#task_categories), [`timesheet_entries`](#timesheet_entries), [`timesheets`](#timesheets)
 - **Payroll:** [`employee_salaries`](#employee_salaries), [`payroll_adjustments`](#payroll_adjustments), [`payroll_lines`](#payroll_lines), [`payroll_reopen_requests`](#payroll_reopen_requests), [`payroll_run_events`](#payroll_run_events), [`payroll_runs`](#payroll_runs), [`payslips`](#payslips), [`salary_components`](#salary_components)
-- **Training:** [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
+- **Training:** [`training_assignment_events`](#training_assignment_events), [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_quiz_attempts`](#training_quiz_attempts), [`training_recommendations`](#training_recommendations), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
 - **Notifications:** [`notifications`](#notifications)
 - **Settings, email and audit:** [`app_settings`](#app_settings), [`audit_logs`](#audit_logs), [`email_logs`](#email_logs)
 - **Other:** [`document_requests`](#document_requests), [`letter_texts`](#letter_texts), [`monthly_timesheet_events`](#monthly_timesheet_events), [`monthly_timesheets`](#monthly_timesheets), [`offer_letter_drafts`](#offer_letter_drafts), [`reimbursement_claims`](#reimbursement_claims), [`reimbursement_receipts`](#reimbursement_receipts)
@@ -836,6 +836,19 @@ What was released to the employee when a run was finalised. A correction adds a 
 
 ## Training
 
+### training_assignment_events
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `assignment_id` | uuid | yes |  | FK → `training_assignments(id)`, on delete cascade |
+| `action` | character varying(40) | yes |  |  |
+| `note` | character varying(500) |  |  |  |
+| `actor_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+- Index `ix_training_assignment_events_assignment_id`: `btree (assignment_id)`
+
 ### training_assignments
 
 | Column | Type | NN | Default | Keys and notes |
@@ -851,8 +864,15 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `completed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `completion_note` | character varying(500) |  |  |  |
 | `id` | uuid | yes |  | **PK** |
+| `extra_attempts` | integer | yes | `0` |  |
+| `overdue_reminded_at` | timestamp with time zone |  |  |  |
+| `overdue_escalated_at` | timestamp with time zone |  |  |  |
+| `evidence_key` | character varying(300) |  |  |  |
+| `evidence_name` | character varying(255) |  |  |  |
+| `evidence_type` | character varying(120) |  |  |  |
+| `evidence_size` | bigint |  |  |  |
+| `refresher_reason` | character varying(500) |  |  |  |
 
-- Unique `uq_training_assignment`: `UNIQUE (program_id, employee_id)`
 - Index `ix_training_assignments_employee_id`: `btree (employee_id)`
 - Index `ix_training_assignments_program_id`: `btree (program_id)`
 
@@ -869,6 +889,41 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `is_mandatory` | boolean | yes | `false` |  |
+| `pass_mark_percent` | integer | yes | `80` |  |
+| `max_attempts` | integer | yes | `3` |  |
+
+### training_quiz_attempts
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `assignment_id` | uuid | yes |  | FK → `training_assignments(id)`, on delete cascade |
+| `step_id` | uuid | yes |  | FK → `training_steps(id)`, on delete cascade |
+| `attempt_number` | integer | yes |  |  |
+| `score_percent` | integer | yes |  |  |
+| `passed` | boolean | yes |  |  |
+| `submitted_at` | timestamp with time zone | yes | `now()` |  |
+
+- Index `ix_training_quiz_attempts_assignment_id`: `btree (assignment_id)`
+
+### training_recommendations
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `manager_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
+| `topic` | character varying(200) | yes |  |  |
+| `reason` | character varying(500) | yes |  |  |
+| `status` | training_recommendation_status | yes | `'pending'::training_recommendation_status` | enum [`training_recommendation_status`](#enum-training_recommendation_status) |
+| `decided_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `decided_at` | timestamp with time zone |  |  |  |
+| `decision_note` | character varying(500) |  |  |  |
+
+- Index `ix_training_recommendations_employee_id`: `btree (employee_id)`
 
 ### training_step_progress
 
@@ -900,6 +955,7 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `quiz_questions` | jsonb |  |  |  |
 
 - Index `ix_training_steps_program_id`: `btree (program_id)`
 
@@ -1295,9 +1351,15 @@ Values, in order: `draft`, `published`, `archived`
 
 Used by: `training_programs.status`
 
+### enum training_recommendation_status
+
+Values, in order: `pending`, `assigned`, `not_now`
+
+Used by: `training_recommendations.status`
+
 ### enum training_step_kind
 
-Values, in order: `document`, `link`, `text`
+Values, in order: `document`, `link`, `text`, `quiz`
 
 Used by: `training_steps.kind`
 

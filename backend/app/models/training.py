@@ -73,7 +73,6 @@ class TrainingStep(UUIDPk, Timestamps, Base):
 
 class TrainingAssignment(UUIDPk, Base):
     __tablename__ = "training_assignments"
-    __table_args__ = (UniqueConstraint("program_id", "employee_id", name="uq_training_assignment"),)
 
     program_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("training_programs.id", ondelete="RESTRICT"), index=True)
     employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="RESTRICT"), index=True)
@@ -92,6 +91,7 @@ class TrainingAssignment(UUIDPk, Base):
     evidence_name: Mapped[str | None] = mapped_column(String(255))
     evidence_type: Mapped[str | None] = mapped_column(String(120))
     evidence_size: Mapped[int | None] = mapped_column(BigInteger)
+    refresher_reason: Mapped[str | None] = mapped_column(String(500))
 
     program: Mapped[TrainingProgram] = relationship(lazy="joined")
     employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

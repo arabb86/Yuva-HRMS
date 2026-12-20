@@ -171,6 +171,13 @@ class DueDateIn(BaseModel):
     clean = field_validator("note")(classmethod(_strip))
 
 
+class RefresherIn(BaseModel):
+    due_date: date | None = None
+    note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
 class RecommendIn(BaseModel):
     employee_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
     topic: str = Field(min_length=3, max_length=200)
@@ -234,6 +241,7 @@ class AssignmentOut(BaseModel):
     quiz_locked: bool = False
     extra_attempts: int = 0
     evidence_name: str | None = None
+    refresher_reason: str | None = None
 
 
 class StepProgressOut(StepOut):

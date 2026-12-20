@@ -520,3 +520,35 @@ def test_f6_manager_recommends_training(client):
                       json={"status": "assigned", "note": "Assigned InfoSec course"}).json()
     assert dec["status"] == "assigned"
     assert client.get("/api/v1/team/training/recommendations", headers=mgr_h).json()[0]["status"] == "assigned"
+
+
+def test_f7_assign_refresher_history_and_open_course_refused(client):
+    s = _setup(client)
+    h = s["hr"]
+    p = _steps(client, h, _program(client, h, title="Annual Compliance")["id"])
+    _publish(client, h, p)
+    client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={"employee_ids": [s["ids"]["emp"]]})
+    aid1 = client.get("/api/v1/me/training", headers=s["emp"]).json()[0]["id"]
+
+    # Refused while course is still open (409)
+    assert client.post(f"/api/v1/training/assignments/{aid1}/refresher", headers=h,
+                       json={"note": "Annual refresher"}).status_code == 409
+
+    # Complete first assignment
+    client.post(
+        f"/api/v1/training/assignments/{aid1}/complete",
+        headers=h,
+        data={"note": "Completed initial"},
+        files={"file": ("cert.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+    )
+
+    # Assign refresher -> creates new assignment, old record stays
+    ref = client.post(f"/api/v1/training/assignments/{aid1}/refresher", headers=h,
+                      json={"note": "2027 annual refresher"})
+    assert ref.status_code == 201 and ref.json()["id"] != aid1 and ref.json()["refresher_reason"] == "2027 annual refresher"
+    mine = client.get("/api/v1/me/training", headers=s["emp"]).json()
+    assert len(mine) == 2 and {x["id"] for x in mine} == {aid1, ref.json()["id"]}
+
+    # Refused again while new refresher is open
+    assert client.post(f"/api/v1/training/assignments/{aid1}/refresher", headers=h,
+                       json={"note": "Duplicate refresher"}).status_code == 409

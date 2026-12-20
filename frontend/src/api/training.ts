@@ -1,8 +1,14 @@
 import { api } from './client'
-import type { Program, ProgramListItem, ProgramStatus, TrainingAssignment, TrainingDetail } from './types'
+import type { Program, ProgramListItem, ProgramStatus, TrainingAssignment, TrainingDetail, TrainingRecommendation } from './types'
 
-export type ProgramBody = { title: string; description: string | null; for_new_joiners: boolean; due_days: number | null }
-export type StepBody = { kind: 'text' | 'link'; title: string; body: string | null; url: string | null }
+export type ProgramBody = {
+  title: string; description: string | null; for_new_joiners: boolean; is_mandatory?: boolean; due_days: number | null
+  pass_mark_percent?: number; max_attempts?: number
+}
+export type StepBody = {
+  kind: 'text' | 'link' | 'quiz'; title: string; body: string | null; url: string | null
+  quiz_questions?: { question: string; options: string[]; correct_index: number }[] | null
+}
 export type TrackQuery = { program_id?: string; department_id?: string; state?: string; q?: string }
 
 /* The employee */
@@ -10,6 +16,8 @@ export const mine = () => api<TrainingAssignment[]>('/me/training')
 export const myOne = (id: string) => api<TrainingDetail>(`/me/training/${id}`)
 export const tick = (id: string, stepId: string, done: boolean) =>
   api<TrainingDetail>(`/me/training/${id}/steps/${stepId}`, { method: 'PUT', body: { done } })
+export const submitQuiz = (id: string, stepId: string, answers: number[]) =>
+  api<TrainingDetail>(`/me/training/${id}/steps/${stepId}/quiz`, { method: 'POST', body: { answers } })
 export const myFilePath = (id: string, stepId: string) => `/me/training/${id}/steps/${stepId}/file`
 
 /* Programs (HR) */
@@ -38,5 +46,25 @@ export const assign = (id: string, body: { employee_ids: string[]; department_id
 /* Progress */
 export const track = (query: TrackQuery) => api<TrainingAssignment[]>('/training/assignments', { query })
 export const assignment = (id: string) => api<TrainingDetail>(`/training/assignments/${id}`)
-export const complete = (id: string, note: string) => api<TrainingDetail>(`/training/assignments/${id}/complete`, { method: 'POST', body: { note } })
+export const complete = (id: string, note: string, file: File) => {
+  const form = new FormData()
+  form.append('note', note)
+  form.append('file', file)
+  return api<TrainingDetail>(`/training/assignments/${id}/complete`, { method: 'POST', body: form })
+}
+export const evidencePath = (id: string) => `/training/assignments/${id}/evidence`
+export const allowAttempt = (id: string, note: string) => api<TrainingDetail>(`/training/assignments/${id}/allow-attempt`, { method: 'POST', body: { note } })
+export const changeDueDate = (id: string, due_date: string, note: string) => api<TrainingDetail>(`/training/assignments/${id}/due-date`, { method: 'POST', body: { due_date, note } })
+export const requireRetake = (id: string, note: string) => api<TrainingDetail>(`/training/assignments/${id}/retake`, { method: 'POST', body: { note } })
+export const escalate = (id: string, note: string) => api<TrainingDetail>(`/training/assignments/${id}/escalate`, { method: 'POST', body: { note } })
+export const assignRefresher = (id: string, body: { due_date: string | null; note: string }) =>
+  api<TrainingDetail>(`/training/assignments/${id}/refresher`, { method: 'POST', body })
 export const unassign = (id: string) => api<void>(`/training/assignments/${id}`, { method: 'DELETE' })
+
+/* Recommendations */
+export const teamRecommendations = () => api<TrainingRecommendation[]>('/team/training/recommendations')
+export const recommendTraining = (body: { employee_ids: string[]; topic: string; reason: string }) =>
+  api<TrainingRecommendation[]>('/team/training/recommendations', { method: 'POST', body })
+export const hrRecommendations = () => api<TrainingRecommendation[]>('/training/recommendations')
+export const decideRecommendation = (id: string, body: { status: 'assigned' | 'not_now'; note: string }) =>
+  api<TrainingRecommendation>(`/training/recommendations/${id}/decide`, { method: 'POST', body })

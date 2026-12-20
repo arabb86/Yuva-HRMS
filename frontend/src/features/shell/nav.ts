@@ -122,6 +122,7 @@ export const MODULES: NavModule[] = [
   {
     id: 'training', label: 'Training', icon: BookOpen, items: [
       { to: '/me/training', label: 'My training', alone: 'Training', icon: BookOpen, permission: 'me.training' },
+      { to: '/team/training/recommend', label: 'Recommend training', icon: BookOpen, permission: 'team.approve' },
       { to: '/hr/training', label: 'Trainings', icon: Library, permission: 'training.manage' },
       { to: '/hr/training?view=progress', label: 'Progress', icon: BarChart3, permission: 'training.manage' },
     ],

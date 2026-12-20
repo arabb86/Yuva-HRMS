@@ -24,6 +24,7 @@ from app.schemas.training import (
     RecommendationOut,
     RecommendDecideIn,
     RecommendIn,
+    RefresherIn,
     ReorderIn,
     StepIn,
     StepPatch,
@@ -244,6 +245,16 @@ def escalate(aid: uuid.UUID, body: CompleteIn, request: Request, background: Bac
     for e in svc.escalate_to_director(db, a, body.note, user, RequestMeta.from_request(request)):
         background.add_task(deliver, e)
     return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/refresher", response_model=AssignmentDetail, status_code=status.HTTP_201_CREATED)
+def assign_refresher(aid: uuid.UUID, body: RefresherIn, request: Request, background: BackgroundTasks,
+                     user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    new_a, email = svc.assign_refresher(db, a, body.due_date, body.note, user, RequestMeta.from_request(request))
+    if email:
+        background.add_task(deliver, email)
+    return svc.detail(db, new_a, user)
 
 
 @router.delete("/training/assignments/{aid}", status_code=status.HTTP_204_NO_CONTENT)

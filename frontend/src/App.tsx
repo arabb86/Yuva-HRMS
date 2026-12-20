@@ -21,6 +21,7 @@ import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offb
 import { MyPayslipsPage, PayrollPage } from '@/features/payroll/pages'
 import { FinanceClaimsPage, HrClaimsPage, MyClaimsPage, TeamClaimsPage } from '@/features/reimbursements/ReimbursementsPages'
 import { HrTrainingPage, ProgramPage } from '@/features/training/Hr'
+import { RecommendTrainingPage } from '@/features/training/RecommendPage'
 import { MyTrainingDetailPage, MyTrainingPage } from '@/features/training/pages'
 import { HrRequestsPage } from '@/features/approvals/HrRequestsPage'
 import { RunPage } from '@/features/payroll/Runs'
@@ -123,6 +124,7 @@ export default function App() {
                 <Route path="/hr/reimbursements" element={<RequirePermission permission="reimbursements.manage"><HrClaimsPage /></RequirePermission>} />
                 <Route path="/hr/training" element={<RequirePermission permission="training.manage"><HrTrainingPage /></RequirePermission>} />
                 <Route path="/hr/training/:id" element={<RequirePermission permission="training.manage"><ProgramPage /></RequirePermission>} />
+                <Route path="/team/training/recommend" element={<RequirePermission permission="team.approve"><RecommendTrainingPage /></RequirePermission>} />
                 <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/approvals" element={<RequirePermission permission="approvals.hr_requests"><HrRequestsPage /></RequirePermission>} />
