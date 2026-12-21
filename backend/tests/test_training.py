@@ -416,10 +416,15 @@ def test_f3_overdue_reminder_and_escalation_job(client, monkeypatch):
     with SessionLocal() as db:
         assert tr_svc.send_overdue_reminders_and_escalations(db) == []
 
-    # Without active manager: HR only
+    # Manager without the Manager role: manager gets no email, HR still does
     with SessionLocal() as db:
+        from app.models import User
         emp2 = db.get(Employee, s["ids"]["eng2"])
-        emp2.reporting_manager_id = None
+        emp2.reporting_manager_id = mgr_id
+        mgr_user = db.get(User, mgr_id)
+        if mgr_user is None:
+            mgr_user = db.scalar(select(User).where(User.employee_id == mgr_id))
+        mgr_user.roles = []
         db.commit()
     r_asg = client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={
         "employee_ids": [s["ids"]["eng2"]],

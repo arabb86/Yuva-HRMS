@@ -57,6 +57,7 @@ from app.schemas.training import (
     StepProgressOut,
     TrainingEventOut,
 )
+from app.services import attendance as att
 from app.services import audit
 from app.services import employees as emp_service
 from app.services import notifications as notif
@@ -895,21 +896,21 @@ def send_overdue_reminders_and_escalations(db: Session) -> list[OutgoingEmail]:
             rem_date = (a.overdue_reminded_at + timedelta(minutes=get_settings().org_utc_offset_minutes)).date()
             if today >= max(a.due_date + timedelta(days=8), rem_date + timedelta(days=7)):
                 a.overdue_escalated_at = now
-                if emp.reporting_manager_id:
-                    mgr = db.get(Employee, emp.reporting_manager_id)
-                    if mgr and mgr.employment_status == EmploymentStatus.active and mgr.user and mgr.user.is_active:
-                        m_addr = mgr.work_email or mgr.personal_email
-                        if m_addr:
-                            emails.append(
-                                queue_email(
-                                    db,
-                                    to=m_addr,
-                                    template="training_overdue_escalation_manager",
-                                    related_user_id=mgr.user.id,
-                                    context={"full_name": mgr.full_name, "employee_name": emp.full_name,
-                                             "title": a.program.title, "due_date": due_str},
-                                )
+                mgr_user = att._active_manager(db, emp)
+                if mgr_user and mgr_user.employee:
+                    mgr = mgr_user.employee
+                    m_addr = mgr.work_email or mgr.personal_email
+                    if m_addr:
+                        emails.append(
+                            queue_email(
+                                db,
+                                to=m_addr,
+                                template="training_overdue_escalation_manager",
+                                related_user_id=mgr_user.id,
+                                context={"full_name": mgr.full_name, "employee_name": emp.full_name,
+                                         "title": a.program.title, "due_date": due_str},
                             )
+                        )
                 for hu in hr_users:
                     if hu.employee_id == emp.id:
                         continue
