@@ -761,13 +761,16 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
             ReimbursementClaim.payroll_month == run.month,
         )
     ).all()
+    included_claims: dict[str, list[str]] = {}
     for rc in reimb_claims:
         if rc.payroll_component_id:
             cid = str(rc.payroll_component_id)
             manual[cid] = manual.get(cid, ZERO) + Decimal(rc.amount)
+            included_claims.setdefault(cid, []).append(str(rc.id))
     adjs = _waiting_adjustments_for(db, emp.id, run.month)
     adj_items = [
         {
+            "id": str(a.id),
             "code": f"ADJ_{a.source_month.strftime('%Y_%m')}",
             "name": f"Adjustment for {a.source_month.strftime('%B %Y')}: {_fmt_days(a.days)} day(s)",
             "amount": a.amount,
@@ -775,6 +778,11 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
         for a in adjs
     ]
     r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual, adjustments=adj_items)
+    if included_claims:
+        for item in r.lines:
+            cids = included_claims.get(str(item.get("component_id")))
+            if cids:
+                item["claim_ids"] = cids
     issues = list(r.exceptions)
     if not emp.bank_account_encrypted or not emp.bank_ifsc:
         issues.append({"level": "warn", "message": "No bank account on file."})
@@ -1009,10 +1017,51 @@ def _validate_run_ready(run: PayrollRun) -> list[PayrollLine]:
     return paid
 
 
+def _line_adjustment_ids(line: PayrollLine) -> set[uuid.UUID]:
+    ids: set[uuid.UUID] = set()
+    for item in (line.breakdown or []):
+        raw = item.get("adjustment_id")
+        if raw:
+            ids.add(uuid.UUID(str(raw)))
+    return ids
+
+
+def _line_claim_ids(line: PayrollLine) -> set[uuid.UUID]:
+    ids: set[uuid.UUID] = set()
+    for item in (line.breakdown or []):
+        for raw in (item.get("claim_ids") or []):
+            ids.add(uuid.UUID(str(raw)))
+    return ids
+
+
+def _check_run_not_stale(db: Session, run: PayrollRun, paid: list[PayrollLine]) -> None:
+    from app.models.reimbursement import ReimbursementClaim, ReimbursementPayoutMode, ReimbursementStatus
+
+    included_claims: set[uuid.UUID] = set()
+    for line in paid:
+        waiting_ids = {a.id for a in _waiting_adjustments_for(db, line.employee_id, run.month)}
+        if waiting_ids - _line_adjustment_ids(line):
+            raise conflict("stale_calculation", "Something changed since this run was calculated. Recalculate first.")
+        included_claims |= _line_claim_ids(line)
+
+    on_hold_ids = {line.employee_id for line in run.lines if line.on_hold}
+    verified_claims = db.scalars(
+        select(ReimbursementClaim.id).where(
+            ReimbursementClaim.status == ReimbursementStatus.verified,
+            ReimbursementClaim.payout_mode == ReimbursementPayoutMode.payroll,
+            ReimbursementClaim.payroll_month == run.month,
+            ReimbursementClaim.employee_id.notin_(on_hold_ids) if on_hold_ids else True,
+        )
+    ).all()
+    if set(verified_claims) - included_claims:
+        raise conflict("stale_calculation", "Something changed since this run was calculated. Recalculate first.")
+
+
 def submit(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
     if run.status not in EDITABLE_RUN_STATUSES:
         raise conflict("locked", "Only a draft or returned run can be sent for verification.")
-    _validate_run_ready(run)
+    paid = _validate_run_ready(run)
+    _check_run_not_stale(db, run, paid)
     run.status = RunStatus.submitted
     run.submitted_by_id = actor.id
     run.submitted_at = _now()
@@ -1146,22 +1195,31 @@ def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: dat
     month_label = run.month.strftime("%B %Y")
     for line in paid:
         db.add(Payslip(run_id=run.id, employee_id=line.employee_id, month=run.month, version=run.version, data=_line_data(line)))
-        for adj in _waiting_adjustments_for(db, line.employee_id, run.month):
-            adj.settled_run_id = run.id
-            adj.settled_at = now
-        from app.models.reimbursement import ReimbursementClaim, ReimbursementPayoutMode, ReimbursementStatus
-        for rc in db.scalars(
-            select(ReimbursementClaim).where(
-                ReimbursementClaim.employee_id == line.employee_id,
-                ReimbursementClaim.status == ReimbursementStatus.verified,
-                ReimbursementClaim.payout_mode == ReimbursementPayoutMode.payroll,
-                ReimbursementClaim.payroll_month == run.month,
-            )
-        ).all():
-            rc.status = ReimbursementStatus.paid
-            rc.payroll_run_id = run.id
-            rc.paid_at = now
-            rc.paid_by_id = actor.id
+        adj_ids = _line_adjustment_ids(line)
+        if adj_ids:
+            for adj in db.scalars(
+                select(PayrollAdjustment).where(
+                    PayrollAdjustment.id.in_(adj_ids),
+                    PayrollAdjustment.settled_run_id.is_(None),
+                    PayrollAdjustment.settled_by_hand.is_(False),
+                )
+            ).all():
+                adj.settled_run_id = run.id
+                adj.settled_at = now
+        claim_ids = _line_claim_ids(line)
+        if claim_ids:
+            from app.models.reimbursement import ReimbursementClaim, ReimbursementPayoutMode, ReimbursementStatus
+            for rc in db.scalars(
+                select(ReimbursementClaim).where(
+                    ReimbursementClaim.id.in_(claim_ids),
+                    ReimbursementClaim.status == ReimbursementStatus.verified,
+                    ReimbursementClaim.payout_mode == ReimbursementPayoutMode.payroll,
+                )
+            ).all():
+                rc.status = ReimbursementStatus.paid
+                rc.payroll_run_id = run.id
+                rc.paid_at = now
+                rc.paid_by_id = actor.id
         emp = line.employee
         if emp.user is not None and emp.user.is_active:
             emails.append(queue_email(db, to=emp.work_email or emp.personal_email, template="payslip_ready",

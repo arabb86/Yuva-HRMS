@@ -51,6 +51,17 @@ def _names(db: Session, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
     return {uid: name or "User" for uid, name in rows}
 
 
+def _can_manager_decide(db: Session, viewer: User, emp: Employee) -> bool:
+    if viewer.employee_id == emp.id:
+        return False
+    if approvals.goes_to_named(db, emp, MANAGE_PERM):
+        return approvals.is_hr_request_approver(db, viewer)
+    mgr = att._active_manager(db, emp)
+    if mgr is not None:
+        return viewer.id == mgr.id
+    return MANAGE_PERM in viewer.permission_codes
+
+
 def _to_out(db: Session, c: ReimbursementClaim, viewer: User | None = None) -> ClaimOut:
     names = _names(db, {c.manager_reviewer_id, c.finance_reviewer_id})
     comp_name = None
@@ -62,7 +73,7 @@ def _to_out(db: Session, c: ReimbursementClaim, viewer: User | None = None) -> C
     can_mgr = (
         viewer is not None
         and c.status == ReimbursementStatus.submitted
-        and approvals.can_decide(db, viewer, c.employee, MANAGE_PERM, c.status.value)
+        and _can_manager_decide(db, viewer, c.employee)
     )
     can_fin = (
         viewer is not None
@@ -403,7 +414,7 @@ def manager_decide(
     is_named = approvals.is_hr_request_approver(db, viewer) and approvals.goes_to_named(db, claim.employee, MANAGE_PERM)
     if not is_hr and not is_named and claim.employee.reporting_manager_id != viewer.employee_id:
         raise not_found("Reimbursement claim not found.")
-    if not approvals.can_decide(db, viewer, claim.employee, MANAGE_PERM, claim.status.value):
+    if not _can_manager_decide(db, viewer, claim.employee):
         raise forbidden("cannot_review", "You can’t review this claim.")
     if claim.status != ReimbursementStatus.submitted:
         raise conflict("already_reviewed", "This claim has already been reviewed.")
