@@ -82,6 +82,7 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
         or template in TRAINING_EMAILS
         or template in ATTENDANCE_EMAILS
         or template in TIMESHEET_EMAILS
+        or template in REIMBURSEMENT_EMAILS
     ):
         subject, paragraphs = (
             ONBOARDING_EMAILS.get(template)
@@ -89,7 +90,8 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             or PAYROLL_EMAILS.get(template)
             or TRAINING_EMAILS.get(template)
             or ATTENDANCE_EMAILS.get(template)
-            or TIMESHEET_EMAILS[template]
+            or TIMESHEET_EMAILS.get(template)
+            or REIMBURSEMENT_EMAILS[template]
         )(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
@@ -303,6 +305,39 @@ PAYROLL_EMAILS = {
         [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else
          f"HR has corrected payroll for {c['month']}. Your updated payslip is ready.",
          "Sign in and open My payslips to view or download it."],
+    ),
+}
+
+REIMBURSEMENT_EMAILS = {
+    "reimbursement_submitted": lambda c, s: (
+        f"Reimbursement claim submitted: {c['employee_name']}",
+        [f"{c['employee_name']} ({c['employee_code']}) submitted a reimbursement claim for {c['claim_type']} ({c['expense_date']}).",
+         "Sign in to review it."],
+    ),
+    "reimbursement_manager_approved": lambda c, s: (
+        f"Reimbursement claim approved by manager: {c['employee_name']}",
+        [f"{c['by']} approved {c['employee_name']} ({c['employee_code']})'s reimbursement claim.",
+         "Sign in to Finance to verify and arrange payment."],
+    ),
+    "reimbursement_returned": lambda c, s: (
+        f"Reimbursement claim returned: {c['expense_date']}",
+        [f"{c['by']} returned your reimbursement claim ({c['claim_type']}).",
+         f"Note: {c['note']}",
+         "Sign in to fix and resend it."],
+    ),
+    "reimbursement_rejected": lambda c, s: (
+        f"Reimbursement claim not approved: {c['expense_date']}",
+        [f"{c['by']} did not approve your reimbursement claim ({c['claim_type']}).",
+         f"Note: {c['note']}"],
+    ),
+    "reimbursement_verified": lambda c, s: (
+        f"Reimbursement claim verified: {c['expense_date']}",
+        [f"Finance ({c['by']}) verified your reimbursement claim ({c['claim_type']}).",
+         f"Payout: {c['payout_info']}."],
+    ),
+    "reimbursement_paid": lambda c, s: (
+        f"Reimbursement paid: {c['expense_date']}",
+        [f"Your reimbursement claim ({c['claim_type']}) has been paid."],
     ),
 }
 

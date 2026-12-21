@@ -1,9 +1,9 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0045** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0046** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
-**51 tables, 27 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
+**53 tables, 30 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
 
 Key: **PK** primary key · **FK** foreign key (with what happens when the referenced row is deleted) · **UQ** unique · **NN** not null.
 
@@ -23,7 +23,7 @@ Regenerate after any migration: `cd backend && PYTHONPATH=. python scripts/schem
 - **Training:** [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
 - **Notifications:** [`notifications`](#notifications)
 - **Settings, email and audit:** [`app_settings`](#app_settings), [`audit_logs`](#audit_logs), [`email_logs`](#email_logs)
-- **Other:** [`document_requests`](#document_requests), [`letter_texts`](#letter_texts), [`monthly_timesheet_events`](#monthly_timesheet_events), [`monthly_timesheets`](#monthly_timesheets), [`offer_letter_drafts`](#offer_letter_drafts)
+- **Other:** [`document_requests`](#document_requests), [`letter_texts`](#letter_texts), [`monthly_timesheet_events`](#monthly_timesheet_events), [`monthly_timesheets`](#monthly_timesheets), [`offer_letter_drafts`](#offer_letter_drafts), [`reimbursement_claims`](#reimbursement_claims), [`reimbursement_receipts`](#reimbursement_receipts)
 
 ## Accounts and access
 
@@ -1070,6 +1070,55 @@ The offer letter HR is writing for one new hire; saved as HR works so they can l
 | `updated_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
 
+### reimbursement_claims
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
+| `claim_type` | reimbursement_type | yes |  | enum [`reimbursement_type`](#enum-reimbursement_type) |
+| `expense_date` | date | yes |  |  |
+| `amount` | numeric(12,2) | yes |  |  |
+| `business_purpose` | character varying(500) | yes |  |  |
+| `project_client` | character varying(200) | yes |  |  |
+| `pre_approved_by` | character varying(120) |  |  |  |
+| `pre_approved_on` | date |  |  |  |
+| `status` | reimbursement_status | yes | `'submitted'::reimbursement_status` | enum [`reimbursement_status`](#enum-reimbursement_status) |
+| `manager_reviewer_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `manager_reviewed_at` | timestamp with time zone |  |  |  |
+| `manager_note` | character varying(500) |  |  |  |
+| `finance_reviewer_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `finance_reviewed_at` | timestamp with time zone |  |  |  |
+| `finance_note` | character varying(500) |  |  |  |
+| `payout_mode` | reimbursement_payout_mode |  |  | enum [`reimbursement_payout_mode`](#enum-reimbursement_payout_mode) |
+| `payroll_month` | date |  |  |  |
+| `payroll_component_id` | uuid |  |  | FK → `salary_components(id)`, on delete set null |
+| `payroll_run_id` | uuid |  |  | FK → `payroll_runs(id)`, on delete set null |
+| `paid_at` | timestamp with time zone |  |  |  |
+| `paid_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `payment_date` | date |  |  |  |
+| `bank_reference` | character varying(100) |  |  |  |
+
+- Check `ck_reimbursement_claims_reimbursement_amount_positive`: `CHECK ((amount > (0)::numeric))`
+- Index `ix_reimbursement_claims_employee_id`: `btree (employee_id)`
+- Index `ix_reimbursement_claims_status`: `btree (status)`
+
+### reimbursement_receipts
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `claim_id` | uuid | yes |  | FK → `reimbursement_claims(id)`, on delete cascade |
+| `file_key` | character varying(300) | yes |  |  |
+| `file_name` | character varying(200) | yes |  |  |
+| `file_type` | character varying(80) | yes |  |  |
+| `file_size` | integer | yes |  |  |
+
+- Index `ix_reimbursement_receipts_claim_id`: `btree (claim_id)`
+
 ## Enum types
 
 ### enum attendance_mode
@@ -1185,6 +1234,24 @@ Used by: `payroll_reopen_requests.status`
 Values, in order: `draft`, `finalized`, `submitted`, `verified`, `approved`, `paid`, `returned`
 
 Used by: `payroll_runs.status`
+
+### enum reimbursement_payout_mode
+
+Values, in order: `payroll`, `separate`
+
+Used by: `reimbursement_claims.payout_mode`
+
+### enum reimbursement_status
+
+Values, in order: `submitted`, `manager_approved`, `returned`, `rejected`, `verified`, `paid`, `withdrawn`
+
+Used by: `reimbursement_claims.status`
+
+### enum reimbursement_type
+
+Values, in order: `mobile_internet`, `business_travel`, `client_meeting`, `other_pre_approved`
+
+Used by: `reimbursement_claims.claim_type`
 
 ### enum review_status
 
