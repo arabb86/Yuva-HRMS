@@ -141,6 +141,7 @@ class Employee(UUIDPk, Timestamps, Base):
     employment_status: Mapped[EmploymentStatus] = mapped_column(
         Enum(EmploymentStatus, name="employment_status"), nullable=False, default=EmploymentStatus.active
     )
+    not_paid_through_payroll: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Planned or actual last working day, set by offboarding (Phase 4).
     date_of_exit: Mapped[date | None] = mapped_column(Date)

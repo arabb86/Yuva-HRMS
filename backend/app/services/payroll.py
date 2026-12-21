@@ -38,7 +38,16 @@ from app.models import (
     SalaryComponent,
     User,
 )
+from app.models.payroll import (
+    EDITABLE_RUN_STATUSES,
+    LOCKED_RUN_STATUSES,
+    PayrollAdjustment,
+    PayrollReopenRequest,
+    ReopenStatus,
+    SalaryApprovalStatus,
+)
 from app.schemas.payroll import (
+    AdjustmentOut,
     ComponentIn,
     ComponentOut,
     ComponentPatch,
@@ -49,6 +58,7 @@ from app.schemas.payroll import (
     PayslipOut,
     PayslipSummary,
     PreviewOut,
+    ReopenRequestOut,
     RunDetail,
     RunSummary,
     SalaryDetail,
@@ -64,7 +74,7 @@ from app.services import notifications as notif
 from app.services import settings as settings_service
 from app.services.audit import RequestMeta
 from app.services.email import OutgoingEmail, queue_email
-from app.services.payroll_calc import Comp, basis_text, calculate
+from app.services.payroll_calc import Comp, basis_text, calculate, rupees
 from app.services.staff import staff
 
 ZERO = Decimal(0)
@@ -248,16 +258,43 @@ def preview(db: Session, annual_ctc: Decimal, overrides: dict) -> PreviewOut:
 
 # ---------------------------------------------------------------- salaries
 
-def _salary_out(db: Session, s: EmployeeSalary, names: dict) -> SalaryOut:
+def _salary_out(db: Session, s: EmployeeSalary, names: dict, actor: User | None = None) -> SalaryOut:
     used = db.scalar(select(PayrollLine.id).where(PayrollLine.salary_id == s.id).limit(1)) is not None
-    return SalaryOut(id=s.id, effective_from=s.effective_from, annual_ctc=s.annual_ctc, monthly_ctc=(s.annual_ctc / 12).quantize(Decimal("1")),
-                     overrides={k: Override(**v) for k, v in (s.overrides or {}).items()}, note=s.note,
-                     created_by=names.get(s.created_by_id), created_at=s.created_at, can_delete=not used)
+    can_app = (
+        actor is not None
+        and "payroll.approve" in actor.permission_codes
+        and actor.employee_id != s.employee_id
+        and s.approval_status == SalaryApprovalStatus.waiting
+    )
+    return SalaryOut(
+        id=s.id,
+        effective_from=s.effective_from,
+        annual_ctc=s.annual_ctc,
+        monthly_ctc=(s.annual_ctc / 12).quantize(Decimal("1")),
+        overrides={k: Override(**v) for k, v in (s.overrides or {}).items()},
+        note=s.note,
+        approval_status=s.approval_status.value,
+        reviewed_by=names.get(s.reviewed_by_id),
+        reviewed_at=s.reviewed_at,
+        review_note=s.review_note,
+        can_approve=can_app,
+        created_by=names.get(s.created_by_id),
+        created_at=s.created_at,
+        can_delete=not used,
+    )
 
 
 def salary_on(db: Session, emp_id: uuid.UUID, d: date) -> EmployeeSalary | None:
-    return db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp_id, EmployeeSalary.effective_from <= d)
-                     .order_by(EmployeeSalary.effective_from.desc()).limit(1))
+    return db.scalar(
+        select(EmployeeSalary)
+        .where(
+            EmployeeSalary.employee_id == emp_id,
+            EmployeeSalary.effective_from <= d,
+            EmployeeSalary.approval_status == SalaryApprovalStatus.approved,
+        )
+        .order_by(EmployeeSalary.effective_from.desc())
+        .limit(1)
+    )
 
 
 def list_salaries(db: Session) -> list[SalaryRow]:
@@ -268,32 +305,104 @@ def list_salaries(db: Session) -> list[SalaryRow]:
     rows = []
     for p in people:
         cur = salary_on(db, p.id, today)
-        nxt = db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == p.id, EmployeeSalary.effective_from > today)
-                        .order_by(EmployeeSalary.effective_from).limit(1))
-        names = _names(db, {cur.created_by_id if cur else None, nxt.created_by_id if nxt else None})
+        nxt = db.scalar(
+            select(EmployeeSalary)
+            .where(
+                EmployeeSalary.employee_id == p.id,
+                EmployeeSalary.effective_from > today,
+                EmployeeSalary.approval_status == SalaryApprovalStatus.approved,
+            )
+            .order_by(EmployeeSalary.effective_from)
+            .limit(1)
+        )
+        waiting = db.scalar(
+            select(EmployeeSalary.id)
+            .where(EmployeeSalary.employee_id == p.id, EmployeeSalary.approval_status == SalaryApprovalStatus.waiting)
+            .limit(1)
+        ) is not None
+        names = _names(db, {
+            cur.created_by_id if cur else None,
+            cur.reviewed_by_id if cur else None,
+            nxt.created_by_id if nxt else None,
+            nxt.reviewed_by_id if nxt else None,
+        })
         gross = net = None
         if cur:
             r = calculate(comps_for(comps, cur.overrides), cur.annual_ctc)
             gross, net = r.gross, r.net
-        rows.append(SalaryRow(employee=emp_service.to_list_item(p), current=_salary_out(db, cur, names) if cur else None,
-                              upcoming=_salary_out(db, nxt, names) if nxt else None, monthly_gross=gross, monthly_net=net))
+        rows.append(SalaryRow(
+            employee=emp_service.to_list_item(p),
+            current=_salary_out(db, cur, names) if cur else None,
+            upcoming=_salary_out(db, nxt, names) if nxt else None,
+            monthly_gross=gross,
+            monthly_net=net,
+            not_paid_through_payroll=bool(p.not_paid_through_payroll),
+            waiting_approval=waiting,
+        ))
     return rows
 
 
 def salary_detail(db: Session, actor: User, emp: Employee) -> SalaryDetail:
     history = db.scalars(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp.id)
                          .order_by(EmployeeSalary.effective_from.desc())).all()
-    names = _names(db, {h.created_by_id for h in history})
+    names = _names(db, {h.created_by_id for h in history} | {h.reviewed_by_id for h in history})
     cur = salary_on(db, emp.id, att.org_today()) or (history[-1] if history else None)
-    return SalaryDetail(employee=emp_service.to_list_item(emp), history=[_salary_out(db, h, names) for h in history],
-                        preview=preview(db, cur.annual_ctc, cur.overrides) if cur else None, can_edit=actor.employee_id != emp.id)
+    return SalaryDetail(
+        employee=emp_service.to_list_item(emp),
+        history=[_salary_out(db, h, names, actor) for h in history],
+        preview=preview(db, cur.annual_ctc, cur.overrides) if cur else None,
+        can_edit=actor.employee_id != emp.id,
+        not_paid_through_payroll=bool(emp.not_paid_through_payroll),
+    )
 
 
 def _finalized_month_covering(db: Session, d: date) -> PayrollRun | None:
-    return db.scalar(select(PayrollRun).where(PayrollRun.status == RunStatus.finalized, PayrollRun.month >= d.replace(day=1)).limit(1))
+    return db.scalar(select(PayrollRun).where(
+        PayrollRun.status.in_(LOCKED_RUN_STATUSES),
+        PayrollRun.month >= d.replace(day=1),
+    ).limit(1))
 
 
-def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: RequestMeta) -> None:
+def _notify_salary_perm(
+    db: Session,
+    permission: str,
+    *,
+    actor: User,
+    emp: Employee,
+    kind: str,
+    text: str,
+    email_template: str,
+    email_context: dict,
+) -> list[OutgoingEmail]:
+    holders = notif.users_with_permission(db, permission)
+    excluded = {uid for uid in (actor.employee_id, emp.id) if uid}
+    targets = [u for u in holders if u.employee_id not in excluded]
+    if not targets:
+        targets = [u for u in holders if u.employee_id != emp.id]
+    emails: list[OutgoingEmail] = []
+    recipient_ids: list[uuid.UUID] = []
+    for u in targets:
+        u_emp = u.employee
+        addr = (u_emp.work_email or u_emp.personal_email) if u_emp else u.email
+        if addr:
+            ctx = {**email_context, "full_name": u_emp.full_name if u_emp else u.email}
+            emails.append(queue_email(db, to=addr, template=email_template, related_user_id=u.id, context=ctx))
+        recipient_ids.append(u.id)
+    if recipient_ids:
+        notif.notify_many(
+            db,
+            recipient_ids,
+            kind,
+            "payroll",
+            text,
+            link=f"/hr/payroll/salaries?employee={emp.id}",
+            entity=("employee", emp.id),
+            actor_id=actor.id,
+        )
+    return emails
+
+
+def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: RequestMeta) -> list[OutgoingEmail]:
     _not_self(actor, emp.id, "salary")
     locked = _finalized_month_covering(db, data.effective_from)
     if locked:
@@ -304,8 +413,15 @@ def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: Re
     known = {str(i) for i in db.scalars(select(SalaryComponent.id)).all()}
     overrides = {str(k): v.model_dump(mode="json", exclude_none=True) for k, v in data.overrides.items()
                  if str(k) in known and (v.enabled is not None or v.value is not None)}
-    s = EmployeeSalary(employee_id=emp.id, effective_from=data.effective_from, annual_ctc=data.annual_ctc, overrides=overrides,
-                       note=data.note, created_by_id=actor.id)
+    s = EmployeeSalary(
+        employee_id=emp.id,
+        effective_from=data.effective_from,
+        annual_ctc=data.annual_ctc,
+        overrides=overrides,
+        note=data.note,
+        approval_status=SalaryApprovalStatus.waiting,
+        created_by_id=actor.id,
+    )
     db.add(s)
     try:
         db.flush()
@@ -315,10 +431,91 @@ def add_salary(db: Session, actor: User, emp: Employee, data: SalaryIn, meta: Re
                        {"effective_from": "Already has a salary."}) from None
     prev = db.scalar(select(EmployeeSalary).where(EmployeeSalary.employee_id == emp.id, EmployeeSalary.effective_from < data.effective_from)
                      .order_by(EmployeeSalary.effective_from.desc()).limit(1))
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    emails = _notify_salary_perm(
+        db,
+        "payroll.approve",
+        actor=actor,
+        emp=emp,
+        kind="salary_change_submitted",
+        text=f"Pay change for {emp.full_name} ({emp.employee_code}) is waiting for approval",
+        email_template="salary_change_submitted",
+        email_context={
+            "employee_name": emp.full_name,
+            "employee_code": emp.employee_code,
+            "effective_from": data.effective_from.isoformat(),
+            "by": actor_name,
+        },
+    )
     audit.record(db, "payroll.salary.set", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
                  details={"employee_id": emp.employee_code, "effective_from": data.effective_from.isoformat(),
                           "annual_ctc": str(data.annual_ctc), "previous_ctc": str(prev.annual_ctc) if prev else None,
                           "overrides": len(overrides)})
+    db.commit()
+    return emails
+
+
+def review_salary(db: Session, actor: User, emp: Employee, salary_id: uuid.UUID, approve_sal: bool, note: str | None,
+                  meta: RequestMeta) -> list[OutgoingEmail]:
+    _not_self(actor, emp.id, "salary")
+    s = db.get(EmployeeSalary, salary_id)
+    if s is None or s.employee_id != emp.id:
+        raise not_found("Salary not found.")
+    if s.approval_status != SalaryApprovalStatus.waiting:
+        raise conflict("already_reviewed", "This salary change has already been reviewed.")
+    if not approve_sal and (not note or len(note.strip()) < 3):
+        raise bad_request("note_required", "Add a short reason for returning this salary.", {"note": "Required when returning."})
+    s.approval_status = SalaryApprovalStatus.approved if approve_sal else SalaryApprovalStatus.returned
+    s.reviewed_by_id = actor.id
+    s.reviewed_at = _now()
+    s.review_note = note
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    if approve_sal:
+        emails = _notify_salary_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            emp=emp,
+            kind="salary_change_approved",
+            text=f"Pay change for {emp.full_name} ({emp.employee_code}) was approved",
+            email_template="salary_change_approved",
+            email_context={
+                "employee_name": emp.full_name,
+                "employee_code": emp.employee_code,
+                "effective_from": s.effective_from.isoformat(),
+                "by": actor_name,
+            },
+        )
+        audit.record(db, "payroll.salary.approved", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "effective_from": s.effective_from.isoformat()})
+    else:
+        emails = _notify_salary_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            emp=emp,
+            kind="salary_change_returned",
+            text=f"Pay change for {emp.full_name} ({emp.employee_code}) was returned",
+            email_template="salary_change_returned",
+            email_context={
+                "employee_name": emp.full_name,
+                "employee_code": emp.employee_code,
+                "effective_from": s.effective_from.isoformat(),
+                "by": actor_name,
+                "note": note,
+            },
+        )
+        audit.record(db, "payroll.salary.returned", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                     details={"employee_id": emp.employee_code, "effective_from": s.effective_from.isoformat(), "note": note})
+    db.commit()
+    return emails
+
+
+def set_not_paid_through_payroll(db: Session, actor: User, emp: Employee, value: bool, meta: RequestMeta) -> None:
+    _not_self(actor, emp.id, "salary")
+    emp.not_paid_through_payroll = value
+    audit.record(db, "payroll.employee.not_paid_toggled", actor_id=actor.id, meta=meta, entity_type="employee", entity_id=emp.id,
+                 details={"employee_id": emp.employee_code, "not_paid_through_payroll": value})
     db.commit()
 
 
@@ -442,6 +639,111 @@ def _snapshot(emp: Employee) -> dict:
     }
 
 
+def _fmt_days(days: Decimal) -> str:
+    d = Decimal(days)
+    if d == d.to_integral_value():
+        return str(int(d))
+    return str(d.normalize())
+
+
+def _locked_month_per_day(db: Session, line: PayrollLine, run: PayrollRun) -> Decimal:
+    """Per-day rate for prorated earnings in the locked month, using the same calculation as the run."""
+    period = Decimal(line.period_days or 0)
+    if period <= ZERO or not line.annual_ctc:
+        return ZERO
+    _, end = _month_range(run.month)
+    sal = db.get(EmployeeSalary, line.salary_id) if line.salary_id else salary_on(db, line.employee_id, end)
+    all_comps = _active_components(db)
+    prorated_ids = {str(c.id) for c in all_comps if c.kind == ComponentKind.earning and c.prorate}
+    comps = comps_for(all_comps, sal.overrides if sal else {})
+    full = calculate(comps, line.annual_ctc, Decimal(1))
+    prorated_total = sum((Decimal(item["amount"]) for item in full.lines if item["component_id"] in prorated_ids), ZERO)
+    return prorated_total / period
+
+
+def record_locked_month_adjustment(
+    db: Session,
+    emp: Employee,
+    target_date: date,
+    *,
+    cause_type: str,
+    cause_id: uuid.UUID | None,
+    reason: str,
+    actor: User,
+) -> PayrollAdjustment | None:
+    """Record a next-month payroll adjustment when an attendance or leave change alters unpaid days in a locked month."""
+    month = target_date.replace(day=1)
+    run = db.scalar(select(PayrollRun).where(PayrollRun.month == month, PayrollRun.status.in_(LOCKED_RUN_STATUSES)).limit(1))
+    if run is None:
+        return None
+    line = next((x for x in run.lines if x.employee_id == emp.id), None)
+    if line is None:
+        return None
+    start, end = _month_range(month)
+    cur_inputs = _inputs(
+        db,
+        emp,
+        start,
+        end,
+        run.settings,
+        Decimal(line.extra_unpaid_days or 0),
+        Decimal(line.auto_unpaid_removed_days or 0),
+    )
+    existing_days = Decimal(
+        db.scalar(
+            select(func.coalesce(func.sum(PayrollAdjustment.days), 0)).where(
+                PayrollAdjustment.employee_id == emp.id,
+                PayrollAdjustment.source_month == month,
+            )
+        )
+        or 0
+    )
+    delta = cur_inputs["paid"] - (Decimal(line.paid_days) + existing_days)
+    if delta == ZERO:
+        return None
+    per_day = _locked_month_per_day(db, line, run)
+    amount = rupees(per_day * delta)
+    adj = PayrollAdjustment(
+        employee_id=emp.id,
+        source_month=month,
+        days=delta,
+        amount=amount,
+        cause_type=cause_type,
+        cause_id=cause_id,
+        reason=reason[:300],
+    )
+    db.add(adj)
+    audit.record(
+        db,
+        "payroll.adjustment.created",
+        actor_id=actor.id,
+        entity_type="payroll_run",
+        entity_id=run.id,
+        details={
+            "employee_id": emp.employee_code,
+            "source_month": month.isoformat(),
+            "days": str(delta),
+            "cause_type": cause_type,
+        },
+    )
+    return adj
+
+
+def _waiting_adjustments_for(db: Session, emp_id: uuid.UUID, before_month: date) -> list[PayrollAdjustment]:
+    return list(
+        db.scalars(
+            select(PayrollAdjustment)
+            .where(
+                PayrollAdjustment.employee_id == emp_id,
+                PayrollAdjustment.settled_run_id.is_(None),
+                PayrollAdjustment.settled_by_hand.is_(False),
+                PayrollAdjustment.source_month < before_month,
+            )
+            .order_by(PayrollAdjustment.source_month, PayrollAdjustment.created_at)
+        ).all()
+    )
+
+
 def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list[SalaryComponent]) -> None:
     start, end = _month_range(run.month)
     emp = line.employee
@@ -450,15 +752,36 @@ def _calc_line(db: Session, line: PayrollLine, run: PayrollRun, components: list
                      Decimal(line.auto_unpaid_removed_days or 0))
     comps = comps_for(components, sal.overrides if sal else {})
     manual = {k: Decimal(str(v)) for k, v in (line.manual or {}).items()}
-    r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual)
+    adjs = _waiting_adjustments_for(db, emp.id, run.month)
+    adj_items = [
+        {
+            "id": str(a.id),
+            "code": f"ADJ_{a.source_month.strftime('%Y_%m')}",
+            "name": f"Adjustment for {a.source_month.strftime('%B %Y')}: {_fmt_days(a.days)} day(s)",
+            "amount": a.amount,
+        }
+        for a in adjs
+    ]
+    r = calculate(comps, sal.annual_ctc if sal else ZERO, inputs["factor"], manual, adjustments=adj_items)
     issues = list(r.exceptions)
     if not emp.bank_account_encrypted or not emp.bank_ifsc:
         issues.append({"level": "warn", "message": "No bank account on file."})
     changed = db.scalar(select(EmployeeSalary.effective_from).where(
-        EmployeeSalary.employee_id == emp.id, EmployeeSalary.effective_from > start, EmployeeSalary.effective_from <= end))
+        EmployeeSalary.employee_id == emp.id,
+        EmployeeSalary.effective_from > start,
+        EmployeeSalary.effective_from <= end,
+        EmployeeSalary.approval_status == SalaryApprovalStatus.approved,
+    ))
     if changed:
         issues.append({"level": "warn", "message": f"Salary changed on {changed.strftime('%d %b')}; the whole month uses the new "
                                                    "salary. Add a manual amount if part of the month should differ."})
+    waiting_sal = db.scalar(select(EmployeeSalary.id).where(
+        EmployeeSalary.employee_id == emp.id,
+        EmployeeSalary.effective_from <= end,
+        EmployeeSalary.approval_status == SalaryApprovalStatus.waiting,
+    ).limit(1)) is not None
+    if waiting_sal:
+        issues.append({"level": "warn", "message": "Salary change waiting for Director approval."})
     if inputs["correctable_absent_days"] > 0:
         issues.append({"level": "warn", "message": f"Absent, still correctable ({inputs['correctable_absent_days']} d)"})
     from app.services import monthly_timesheets as mts
@@ -488,6 +811,8 @@ def _people_for(db: Session, start: date, end: date) -> tuple[list[Employee], li
     ).order_by(Employee.full_name)).unique().all()
     paid, missing = [], []
     for p in people:
+        if p.not_paid_through_payroll:
+            continue
         (paid if salary_on(db, p.id, min(end, p.date_of_exit) if p.date_of_exit else end) else missing).append(p)
     return paid, missing
 
@@ -542,8 +867,8 @@ def _default_manual(db: Session, emp_id: uuid.UUID, end: date) -> dict:
 
 
 def recalculate(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
-    if run.status != RunStatus.draft:
-        raise conflict("finalized", "Reopen the month before recalculating.")
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "This run is locked. Return or reopen it before recalculating.")
     components = _active_components(db)
     start, end = _month_range(run.month)
     people, _ = _people_for(db, start, end)
@@ -569,8 +894,8 @@ def recalculate(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) ->
 
 
 def update_line(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, data: LineIn, meta: RequestMeta) -> PayrollLine:
-    if run.status != RunStatus.draft:
-        raise conflict("finalized", "Reopen the month before changing it.")
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "This run is locked. Return or reopen it before changing it.")
     line = next((x for x in run.lines if x.id == line_id), None)
     if line is None:
         raise not_found("Line not found.")
@@ -592,8 +917,8 @@ def update_line(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, d
 
 def remove_auto_unpaid(db: Session, actor: User, run: PayrollRun, line_id: uuid.UUID, days: Decimal | None,
                        reason: str, meta: RequestMeta) -> PayrollLine:
-    if run.status != RunStatus.draft:
-        raise conflict("not_draft", "Reopen the run before changing it.")
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "This run is locked. Return or reopen it before changing it.")
     line = next((x for x in run.lines if x.id == line_id), None)
     if line is None:
         raise not_found("Payroll line not found.")
@@ -614,9 +939,53 @@ def remove_auto_unpaid(db: Session, actor: User, run: PayrollRun, line_id: uuid.
     return line
 
 
-def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
-    if run.status != RunStatus.draft:
-        raise conflict("finalized", "This month is already finalised.")
+def _due_date(month: date) -> date:
+    if month.month == 12:
+        return date(month.year + 1, 1, 5)
+    return date(month.year, month.month + 1, 5)
+
+
+def _notify_perm(
+    db: Session,
+    permission: str,
+    *,
+    actor: User,
+    kind: str,
+    text: str,
+    run: PayrollRun,
+    email_template: str,
+    email_context: dict,
+    exclude_employee_ids: set[uuid.UUID] | None = None,
+) -> list[OutgoingEmail]:
+    holders = notif.users_with_permission(db, permission)
+    excluded = exclude_employee_ids or set()
+    targets = [u for u in holders if u.employee_id not in excluded]
+    if not targets:
+        targets = holders
+    emails: list[OutgoingEmail] = []
+    recipient_ids: list[uuid.UUID] = []
+    for u in targets:
+        emp = u.employee
+        addr = (emp.work_email or emp.personal_email) if emp else u.email
+        if addr:
+            ctx = {**email_context, "full_name": emp.full_name if emp else u.email}
+            emails.append(queue_email(db, to=addr, template=email_template, related_user_id=u.id, context=ctx))
+        recipient_ids.append(u.id)
+    if recipient_ids:
+        notif.notify_many(
+            db,
+            recipient_ids,
+            kind,
+            "payroll",
+            text,
+            link=f"/hr/payroll/{run.month.strftime('%Y-%m')}",
+            entity=("payroll_run", run.id),
+            actor_id=actor.id,
+        )
+    return emails
+
+
+def _validate_run_ready(run: PayrollRun) -> list[PayrollLine]:
     paid = [line for line in run.lines if not line.on_hold]
     blocked = [line for line in paid if any(e["level"] == "block" for e in line.exceptions)]
     if blocked:
@@ -625,15 +994,174 @@ def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> li
                        "or put them on hold.")
     if not paid:
         raise conflict("nobody", "Nobody is being paid in this run.")
+    return paid
+
+
+def _line_adjustment_ids(line: PayrollLine) -> set[uuid.UUID]:
+    ids: set[uuid.UUID] = set()
+    for item in (line.breakdown or []):
+        raw = item.get("adjustment_id")
+        if raw:
+            ids.add(uuid.UUID(str(raw)))
+    return ids
+
+
+def _check_run_not_stale(db: Session, run: PayrollRun, paid: list[PayrollLine]) -> None:
+    for line in paid:
+        waiting_ids = {a.id for a in _waiting_adjustments_for(db, line.employee_id, run.month)}
+        if waiting_ids - _line_adjustment_ids(line):
+            raise conflict("stale_calculation", "Something changed since this run was calculated. Recalculate first.")
+
+
+def submit(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status not in EDITABLE_RUN_STATUSES:
+        raise conflict("locked", "Only a draft or returned run can be sent for verification.")
+    paid = _validate_run_ready(run)
+    _check_run_not_stale(db, run, paid)
+    run.status = RunStatus.submitted
+    run.submitted_by_id = actor.id
+    run.submitted_at = _now()
+    run.verified_by_id = None
+    run.verified_at = None
+    run.approved_by_id = None
+    run.approved_at = None
+    month_label = run.month.strftime("%B %Y")
+    emails = _notify_perm(
+        db,
+        "payroll.verify",
+        actor=actor,
+        kind="payroll_submitted",
+        text=f"Payroll for {month_label} is waiting for verification",
+        run=run,
+        email_template="payroll_submitted",
+        email_context={"month": month_label},
+        exclude_employee_ids={actor.employee_id} if actor.employee_id else None,
+    )
+    _event(db, run, "submitted", actor)
+    audit.record(db, "payroll.run.submitted", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return emails
+
+
+def verify(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.submitted:
+        raise conflict("not_submitted", "Only a submitted run can be verified.")
+    if run.submitted_by_id == actor.id:
+        raise forbidden("same_person", "A different person must verify the run you prepared.")
+    run.status = RunStatus.verified
+    run.verified_by_id = actor.id
+    run.verified_at = _now()
+    month_label = run.month.strftime("%B %Y")
+    excluded = {uid for uid in (actor.employee_id,) if uid}
+    if run.submitted_by_id:
+        sub_user = db.get(User, run.submitted_by_id)
+        if sub_user and sub_user.employee_id:
+            excluded.add(sub_user.employee_id)
+    emails = _notify_perm(
+        db,
+        "payroll.approve",
+        actor=actor,
+        kind="payroll_verified",
+        text=f"Payroll for {month_label} is waiting for your approval",
+        run=run,
+        email_template="payroll_verified",
+        email_context={"month": month_label},
+        exclude_employee_ids=excluded,
+    )
+    _event(db, run, "verified", actor)
+    audit.record(db, "payroll.run.verified", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return emails
+
+
+def approve(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.verified:
+        raise conflict("not_verified", "Only a verified run can be approved.")
+    if actor.id in (run.submitted_by_id, run.verified_by_id):
+        raise forbidden("same_person", "Prepare, verify, and approve must be done by three different people.")
+    run.status = RunStatus.approved
+    run.approved_by_id = actor.id
+    run.approved_at = _now()
+    month_label = run.month.strftime("%B %Y")
+    emails = _notify_perm(
+        db,
+        "payroll.verify",
+        actor=actor,
+        kind="payroll_approved",
+        text=f"Payroll for {month_label} is approved and waiting for payment",
+        run=run,
+        email_template="payroll_approved",
+        email_context={"month": month_label},
+    )
+    _event(db, run, "approved", actor)
+    audit.record(db, "payroll.run.approved", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat()})
+    db.commit()
+    return emails
+
+
+def return_run(db: Session, actor: User, run: PayrollRun, note: str, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status not in (RunStatus.submitted, RunStatus.verified, RunStatus.approved):
+        raise conflict("cannot_return", "Only a submitted, verified, or approved run can be returned.")
+    if run.status == RunStatus.submitted and "payroll.verify" not in actor.permission_codes:
+        raise forbidden("forbidden", "Finance must return a submitted run.")
+    if run.status == RunStatus.verified and "payroll.approve" not in actor.permission_codes:
+        raise forbidden("forbidden", "The Director must return a verified run.")
+    run.status = RunStatus.returned
+    month_label = run.month.strftime("%B %Y")
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    emails = _notify_perm(
+        db,
+        "payroll.manage",
+        actor=actor,
+        kind="payroll_returned",
+        text=f"Payroll for {month_label} was returned to HR",
+        run=run,
+        email_template="payroll_returned",
+        email_context={"month": month_label, "by": actor_name, "note": note},
+        exclude_employee_ids={actor.employee_id} if actor.employee_id else None,
+    )
+    _event(db, run, "returned", actor, note)
+    audit.record(db, "payroll.run.returned", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                 details={"month": run.month.isoformat(), "note": note})
+    db.commit()
+    return emails
+
+
+def record_payment(db: Session, actor: User, run: PayrollRun, transfer_date: date, bank_reference: str,
+                   meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.approved:
+        raise conflict("not_approved", "The Director must approve the run before payment can be recorded.")
+    if transfer_date > att.org_today():
+        raise bad_request("invalid_date", "Transfer date must be today or earlier.", {"transfer_date": "Cannot be in the future."})
+    paid = _validate_run_ready(run)
+    now = _now()
     run.version += 1
-    run.status = RunStatus.finalized
+    run.status = RunStatus.paid
+    run.paid_by_id = actor.id
+    run.paid_at = now
+    run.transfer_date = transfer_date
+    run.bank_reference = bank_reference
     run.finalized_by_id = actor.id
-    run.finalized_at = _now()
+    run.finalized_at = now
     emails = []
     recipient_ids: list[uuid.UUID] = []
     month_label = run.month.strftime("%B %Y")
     for line in paid:
         db.add(Payslip(run_id=run.id, employee_id=line.employee_id, month=run.month, version=run.version, data=_line_data(line)))
+        adj_ids = _line_adjustment_ids(line)
+        if adj_ids:
+            for adj in db.scalars(
+                select(PayrollAdjustment).where(
+                    PayrollAdjustment.id.in_(adj_ids),
+                    PayrollAdjustment.settled_run_id.is_(None),
+                    PayrollAdjustment.settled_by_hand.is_(False),
+                )
+            ).all():
+                adj.settled_run_id = run.id
+                adj.settled_at = now
         emp = line.employee
         if emp.user is not None and emp.user.is_active:
             emails.append(queue_email(db, to=emp.work_email or emp.personal_email, template="payslip_ready",
@@ -641,6 +1169,46 @@ def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> li
                                       context={"full_name": emp.full_name, "month": month_label,
                                                "corrected": run.version > 1}))
             recipient_ids.append(emp.user.id)
+    if run.version > 1:
+        adj_req = next(
+            (req for req in run.reopen_requests if req.status == ReopenStatus.approved and req.changed_employees is None),
+            None,
+        )
+        if adj_req is not None:
+            prev_slips = {
+                p.employee_id: p.data
+                for p in db.scalars(
+                    select(Payslip).where(Payslip.run_id == run.id, Payslip.version == run.version - 1)
+                ).all()
+            }
+            changed: list[dict] = []
+            seen_ids: set[uuid.UUID] = set()
+            for line in paid:
+                seen_ids.add(line.employee_id)
+                cur_data = _line_data(line)
+                prev = prev_slips.get(line.employee_id)
+                if prev is None or (
+                    prev.get("net") != cur_data["net"]
+                    or prev.get("gross") != cur_data["gross"]
+                    or prev.get("deductions") != cur_data["deductions"]
+                    or prev.get("paid_days") != cur_data["paid_days"]
+                    or prev.get("breakdown") != cur_data["breakdown"]
+                ):
+                    changed.append({
+                        "employee_id": str(line.employee_id),
+                        "employee_code": line.employee.employee_code,
+                        "full_name": line.employee.full_name,
+                    })
+            for emp_id_prev in prev_slips:
+                if emp_id_prev not in seen_ids:
+                    line_obj = next((x for x in run.lines if x.employee_id == emp_id_prev), None)
+                    if line_obj is not None:
+                        changed.append({
+                            "employee_id": str(emp_id_prev),
+                            "employee_code": line_obj.employee.employee_code,
+                            "full_name": line_obj.employee.full_name,
+                        })
+            adj_req.changed_employees = changed
     notif_text = (
         f"Your corrected payslip for {month_label} is ready"
         if run.version > 1
@@ -656,30 +1224,117 @@ def finalize(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> li
         entity=("payroll_run", run.id),
         actor_id=actor.id,
     )
-    _event(db, run, "finalized", actor, f"Version {run.version}")
-    audit.record(db, "payroll.run.finalized", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+    _event(db, run, "paid", actor, f"Version {run.version} · Ref: {bank_reference}")
+    audit.record(db, "payroll.run.paid", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat(), "version": run.version, "people": len(paid),
-                          "net": str(sum((line.net for line in paid), ZERO))})
+                          "transfer_date": transfer_date.isoformat(), "bank_reference": bank_reference})
     db.commit()
     return emails
 
 
-def reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: RequestMeta) -> None:
-    if run.status != RunStatus.finalized:
-        raise conflict("not_finalized", "Only a finalised month can be reopened.")
-    later = db.scalar(select(PayrollRun.month).where(PayrollRun.month > run.month, PayrollRun.status == RunStatus.finalized).limit(1))
+def ask_reopen(db: Session, actor: User, run: PayrollRun, reason: str, meta: RequestMeta) -> list[OutgoingEmail]:
+    if run.status != RunStatus.paid:
+        raise conflict("not_paid", "Only a paid month can be reopened.")
+    later = db.scalar(select(PayrollRun.month).where(PayrollRun.month > run.month, PayrollRun.status.in_(LOCKED_RUN_STATUSES)).limit(1))
     if later:
-        raise conflict("later_finalized", f"{later.strftime('%B %Y')} is already finalised. Reopen it first.")
-    run.status = RunStatus.draft
-    _event(db, run, "reopened", actor, reason)
-    audit.record(db, "payroll.run.reopened", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+        raise conflict("later_locked", f"{later.strftime('%B %Y')} is already locked. Reopen it first.")
+    if any(req.status == ReopenStatus.pending for req in run.reopen_requests):
+        raise conflict("already_pending", "A reopen request is already waiting for Finance or the Director.")
+    req = PayrollReopenRequest(
+        run_id=run.id,
+        version_before=run.version,
+        reason=reason,
+        requested_by_id=actor.id,
+        requested_at=_now(),
+    )
+    db.add(req)
+    month_label = run.month.strftime("%B %Y")
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    excl = {actor.employee_id} if actor.employee_id else set()
+    emails = _notify_perm(
+        db,
+        "payroll.verify",
+        actor=actor,
+        kind="payroll_reopen_requested",
+        text=f"{actor_name} asked to reopen {month_label} payroll",
+        run=run,
+        email_template="payroll_reopen_requested",
+        email_context={"month": month_label, "by": actor_name, "reason": reason},
+        exclude_employee_ids=excl,
+    )
+    emails += _notify_perm(
+        db,
+        "payroll.approve",
+        actor=actor,
+        kind="payroll_reopen_requested",
+        text=f"{actor_name} asked to reopen {month_label} payroll",
+        run=run,
+        email_template="payroll_reopen_requested",
+        email_context={"month": month_label, "by": actor_name, "reason": reason},
+        exclude_employee_ids=excl,
+    )
+    _event(db, run, "reopen_requested", actor, reason)
+    audit.record(db, "payroll.run.reopen_requested", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat(), "note": reason})
     db.commit()
+    return emails
+
+
+def decide_reopen(db: Session, actor: User, run: PayrollRun, approve_req: bool, note: str | None,
+                  meta: RequestMeta) -> list[OutgoingEmail]:
+    req = next((r for r in run.reopen_requests if r.status == ReopenStatus.pending), None)
+    if req is None:
+        raise conflict("no_pending_reopen", "No pending reopen request for this run.")
+    if req.requested_by_id == actor.id:
+        raise forbidden("same_person", "Nobody can approve their own reopen request.")
+    if not approve_req and (not note or len(note.strip()) < 3):
+        raise bad_request("note_required", "Add a short reason for refusing.", {"note": "Required when refusing."})
+    req.decided_by_id = actor.id
+    req.decided_at = _now()
+    req.decision_note = note
+    month_label = run.month.strftime("%B %Y")
+    actor_name = actor.employee.full_name if actor.employee else actor.email
+    excl = {actor.employee_id} if actor.employee_id else set()
+    if approve_req:
+        req.status = ReopenStatus.approved
+        run.status = RunStatus.returned
+        emails = _notify_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            kind="payroll_reopen_approved",
+            text=f"Reopen approved for {month_label} payroll",
+            run=run,
+            email_template="payroll_reopen_approved",
+            email_context={"month": month_label, "by": actor_name},
+            exclude_employee_ids=excl,
+        )
+        _event(db, run, "reopened", actor, req.reason)
+        audit.record(db, "payroll.run.reopened", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                     details={"month": run.month.isoformat(), "note": req.reason})
+    else:
+        req.status = ReopenStatus.refused
+        emails = _notify_perm(
+            db,
+            "payroll.manage",
+            actor=actor,
+            kind="payroll_reopen_refused",
+            text=f"Reopen refused for {month_label} payroll",
+            run=run,
+            email_template="payroll_reopen_refused",
+            email_context={"month": month_label, "by": actor_name, "note": note},
+            exclude_employee_ids=excl,
+        )
+        _event(db, run, "reopen_refused", actor, note)
+        audit.record(db, "payroll.run.reopen_refused", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
+                     details={"month": run.month.isoformat(), "note": note})
+    db.commit()
+    return emails
 
 
 def delete_run(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> None:
-    if run.version > 0:
-        raise conflict("was_finalized", "A month that has been finalised is kept. Reopen it to make changes.")
+    if run.version > 0 or run.status in LOCKED_RUN_STATUSES:
+        raise conflict("was_finalized", "A run that has been submitted or paid is kept.")
     audit.record(db, "payroll.run.deleted", actor_id=actor.id, meta=meta, entity_type="payroll_run", entity_id=run.id,
                  details={"month": run.month.isoformat()})
     db.delete(run)
@@ -708,22 +1363,118 @@ def _totals(lines: list[PayrollLine]) -> Totals:
 
 
 def run_summary(db: Session, run: PayrollRun) -> RunSummary:
-    return RunSummary(id=run.id, month=run.month, status=run.status, version=run.version, finalized_at=run.finalized_at,
-                      finalized_by=_names(db, {run.finalized_by_id}).get(run.finalized_by_id), totals=_totals(run.lines))
+    names = _names(db, {run.submitted_by_id, run.verified_by_id, run.approved_by_id, run.paid_by_id, run.finalized_by_id})
+    return RunSummary(
+        id=run.id,
+        month=run.month,
+        status=run.status,
+        version=run.version,
+        due_date=_due_date(run.month),
+        submitted_at=run.submitted_at,
+        submitted_by=names.get(run.submitted_by_id),
+        verified_at=run.verified_at,
+        verified_by=names.get(run.verified_by_id),
+        approved_at=run.approved_at,
+        approved_by=names.get(run.approved_by_id),
+        paid_at=run.paid_at,
+        paid_by=names.get(run.paid_by_id),
+        transfer_date=run.transfer_date,
+        bank_reference=run.bank_reference,
+        finalized_at=run.finalized_at,
+        finalized_by=names.get(run.finalized_by_id),
+        totals=_totals(run.lines),
+    )
 
 
 def list_runs(db: Session) -> list[RunSummary]:
     return [run_summary(db, r) for r in db.scalars(select(PayrollRun).order_by(PayrollRun.month.desc())).all()]
 
 
+def _adj_out(a: PayrollAdjustment) -> AdjustmentOut:
+    return AdjustmentOut(
+        id=a.id,
+        employee=emp_service.to_list_item(a.employee),
+        source_month=a.source_month,
+        days=a.days,
+        amount=a.amount,
+        cause_type=a.cause_type,
+        cause_id=a.cause_id,
+        reason=a.reason,
+        created_at=a.created_at,
+        settled_run_id=a.settled_run_id,
+        settled_at=a.settled_at,
+        settled_by_hand=a.settled_by_hand,
+        settled_by_hand_note=a.settled_by_hand_note,
+    )
+
+
+def list_manual_settlement_adjustments(db: Session) -> list[AdjustmentOut]:
+    """Unsettled adjustments for employees who have left and have no open run to settle them."""
+    today = att.org_today()
+    rows = db.scalars(
+        select(PayrollAdjustment)
+        .where(PayrollAdjustment.settled_run_id.is_(None), PayrollAdjustment.settled_by_hand.is_(False))
+        .order_by(PayrollAdjustment.source_month, PayrollAdjustment.created_at)
+    ).all()
+    open_runs = db.scalars(select(PayrollRun).where(PayrollRun.status.in_(EDITABLE_RUN_STATUSES))).all()
+    open_emp_ids = {line.employee_id for r in open_runs for line in r.lines}
+    out = []
+    for a in rows:
+        emp = a.employee
+        has_left = emp.employment_status == EmploymentStatus.exited or (emp.date_of_exit is not None and emp.date_of_exit <= today)
+        if has_left and emp.id not in open_emp_ids:
+            out.append(_adj_out(a))
+    return out
+
+
+def settle_adjustment_by_hand(db: Session, actor: User, adj_id: uuid.UUID, note: str | None, meta: RequestMeta) -> AdjustmentOut:
+    adj = db.get(PayrollAdjustment, adj_id)
+    if adj is None:
+        raise not_found("Adjustment not found.")
+    if adj.settled_run_id is not None or adj.settled_by_hand:
+        raise conflict("already_settled", "This adjustment is already settled.")
+    adj.settled_by_hand = True
+    adj.settled_by_hand_at = _now()
+    adj.settled_by_hand_by_id = actor.id
+    adj.settled_by_hand_note = note
+    audit.record(
+        db,
+        "payroll.adjustment.settled_by_hand",
+        actor_id=actor.id,
+        meta=meta,
+        entity_type="payroll_adjustment",
+        entity_id=adj.id,
+        details={"employee_id": adj.employee.employee_code, "source_month": adj.source_month.isoformat(), "note": note},
+    )
+    db.commit()
+    return _adj_out(adj)
+
+
 def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
     start, end = _month_range(run.month)
     _, missing = _people_for(db, start, end)
     events = db.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.created_at)).all()
-    names = _names(db, {e.actor_id for e in events} | {run.finalized_by_id})
-    draft = run.status == RunStatus.draft
+    reopen_reqs = list(run.reopen_requests)
+    names = _names(db, {e.actor_id for e in events} | {r.requested_by_id for r in reopen_reqs} | {r.decided_by_id for r in reopen_reqs})
+    editable = run.status in EDITABLE_RUN_STATUSES
+    perms = actor.permission_codes
+    pending_reopen = next((r for r in reopen_reqs if r.status == ReopenStatus.pending), None)
+    waiting_adjs = [
+        _adj_out(a)
+        for a in db.scalars(
+            select(PayrollAdjustment)
+            .where(
+                PayrollAdjustment.settled_run_id.is_(None),
+                PayrollAdjustment.settled_by_hand.is_(False),
+                PayrollAdjustment.source_month < run.month,
+            )
+            .order_by(PayrollAdjustment.source_month, PayrollAdjustment.created_at)
+        ).all()
+        if any(line.employee_id == a.employee_id for line in run.lines)
+    ]
     lines = sorted(run.lines, key=lambda x: x.employee.full_name)
     s = run_summary(db, run)
+    ready = s.totals.blocking == 0 and s.totals.people > 0
     return RunDetail(
         **s.model_dump(),
         lines=[LineOut(id=x.id, employee=emp_service.to_list_item(x.employee), on_hold=x.on_hold,
@@ -734,12 +1485,44 @@ def run_detail(db: Session, actor: User, run: PayrollRun) -> RunDetail:
                        auto_unpaid_remove_reason=x.auto_unpaid_remove_reason,
                        paid_days=x.paid_days, gross=x.gross, employer_costs=x.employer_costs,
                        deductions=x.deductions, net=x.net, breakdown=x.breakdown, exceptions=x.exceptions,
-                       can_edit=draft and x.employee_id != actor.employee_id) for x in lines],
+                       can_edit=editable and "payroll.manage" in perms and x.employee_id != actor.employee_id) for x in lines],
         not_included=[emp_service.to_list_item(p) for p in missing],
         manual_components=[component_out(c) for c in _active_components(db) if c.method == ComponentMethod.manual],
         events=[EventOut(action=e.action, note=e.note, by=names.get(e.actor_id), at=e.created_at) for e in events],
-        settings=run.settings, can_edit=draft, can_finalize=draft and s.totals.blocking == 0 and s.totals.people > 0,
-        can_reopen=run.status == RunStatus.finalized,
+        reopen_requests=[
+            ReopenRequestOut(
+                id=rq.id,
+                version_before=rq.version_before,
+                reason=rq.reason,
+                requested_by=names.get(rq.requested_by_id),
+                requested_at=rq.requested_at,
+                status=rq.status.value,
+                decided_by=names.get(rq.decided_by_id),
+                decided_at=rq.decided_at,
+                decision_note=rq.decision_note,
+                changed_employees=rq.changed_employees,
+            )
+            for rq in reopen_reqs
+        ],
+        waiting_adjustments=waiting_adjs,
+        settings=run.settings,
+        can_edit=editable and "payroll.manage" in perms,
+        can_submit=editable and "payroll.manage" in perms and ready,
+        can_verify=run.status == RunStatus.submitted and "payroll.verify" in perms and run.submitted_by_id != actor.id,
+        can_approve=run.status == RunStatus.verified and "payroll.approve" in perms and actor.id not in (run.submitted_by_id, run.verified_by_id),
+        can_pay=run.status == RunStatus.approved and "payroll.verify" in perms,
+        can_return=(
+            (run.status == RunStatus.submitted and "payroll.verify" in perms)
+            or (run.status == RunStatus.verified and "payroll.approve" in perms)
+            or (run.status == RunStatus.approved and ("payroll.verify" in perms or "payroll.approve" in perms))
+        ),
+        can_reopen=run.status == RunStatus.paid and "payroll.manage" in perms and pending_reopen is None,
+        can_decide_reopen=(
+            pending_reopen is not None
+            and pending_reopen.requested_by_id != actor.id
+            and ("payroll.verify" in perms or "payroll.approve" in perms)
+        ),
+        can_download_bank=run.status in (RunStatus.approved, RunStatus.paid) and ("payroll.manage" in perms or "payroll.verify" in perms),
     )
 
 
@@ -765,8 +1548,8 @@ def register_csv(run: PayrollRun) -> str:
 
 
 def bank_csv(db: Session, actor: User, run: PayrollRun, meta: RequestMeta) -> str:
-    if run.status != RunStatus.finalized:
-        raise conflict("not_finalized", "Finalise the month first.")
+    if run.status not in (RunStatus.approved, RunStatus.paid):
+        raise conflict("not_approved", "Approve the month first.")
     out = io.StringIO()
     w = csv_safe.writer(out)
     w.writerow(["Employee ID", "Name", "Bank", "IFSC", "Account number", "Net pay"])

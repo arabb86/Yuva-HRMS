@@ -247,6 +247,57 @@ LEAVE_EMAILS = {
 
 
 PAYROLL_EMAILS = {
+    "payroll_submitted": lambda c, s: (
+        f"Payroll ready for verification: {c['month']}",
+        [f"HR has submitted the {c['month']} payroll run for Finance verification.",
+         "Sign in to Payroll to review and verify it."],
+    ),
+    "payroll_verified": lambda c, s: (
+        f"Payroll waiting for approval: {c['month']}",
+        [f"Finance has verified the {c['month']} payroll run.",
+         "Sign in to Payroll to review and approve it."],
+    ),
+    "payroll_approved": lambda c, s: (
+        f"Payroll approved for payment: {c['month']}",
+        [f"The Director has approved the {c['month']} payroll run.",
+         "Sign in to Payroll to download the bank-transfer file and record the payment."],
+    ),
+    "payroll_returned": lambda c, s: (
+        f"Payroll returned to HR: {c['month']}",
+        [f"{c['by']} returned the {c['month']} payroll run to HR.",
+         f"Note: {c['note']}",
+         "Sign in to Payroll to review and resubmit it."],
+    ),
+    "payroll_reopen_requested": lambda c, s: (
+        f"Reopen requested for {c['month']} payroll",
+        [f"{c['by']} asked to reopen the {c['month']} payroll run.",
+         f"Reason: {c['reason']}",
+         "Sign in to Payroll to approve or refuse the request."],
+    ),
+    "payroll_reopen_approved": lambda c, s: (
+        f"Payroll reopen approved: {c['month']}",
+        [f"{c['by']} approved reopening the {c['month']} payroll run.",
+         "Sign in to Payroll to edit and resubmit it."],
+    ),
+    "payroll_reopen_refused": lambda c, s: (
+        f"Payroll reopen refused: {c['month']}",
+        [f"{c['by']} refused reopening the {c['month']} payroll run.",
+         f"Note: {c['note']}"],
+    ),
+    "salary_change_submitted": lambda c, s: (
+        f"Pay change waiting for approval: {c['employee_name']}",
+        [f"{c['by']} added a salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}.",
+         "Sign in to Payroll to approve or return it."],
+    ),
+    "salary_change_approved": lambda c, s: (
+        f"Pay change approved: {c['employee_name']}",
+        [f"{c['by']} approved the salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}."],
+    ),
+    "salary_change_returned": lambda c, s: (
+        f"Pay change returned: {c['employee_name']}",
+        [f"{c['by']} returned the salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}.",
+         f"Note: {c['note']}"],
+    ),
     "payslip_ready": lambda c, s: (
         f"Your payslip for {c['month']}" + (" (corrected)" if c.get("corrected") else ""),
         [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else

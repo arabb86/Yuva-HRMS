@@ -73,6 +73,12 @@ class SalaryComponent(UUIDPk, Timestamps, Base):
     description: Mapped[str | None] = mapped_column(String(300))
 
 
+class SalaryApprovalStatus(str, enum.Enum):
+    waiting = "waiting"
+    approved = "approved"
+    returned = "returned"
+
+
 class EmployeeSalary(UUIDPk, Base):
     """A salary from a date. A revision is a new row; the old ones are the history."""
 
@@ -88,13 +94,28 @@ class EmployeeSalary(UUIDPk, Base):
     # Per-employee differences: {component_id: {"enabled": true/false, "value": "1234.00"}}
     overrides: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     note: Mapped[str | None] = mapped_column(String(300))
+    approval_status: Mapped[SalaryApprovalStatus] = mapped_column(
+        Enum(SalaryApprovalStatus, name="salary_approval_status"), nullable=False, default=SalaryApprovalStatus.waiting
+    )
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(String(500))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class RunStatus(str, enum.Enum):
     draft = "draft"  # being prepared; can be recalculated and edited
-    finalized = "finalized"  # locked; payslips released
+    submitted = "submitted"  # waiting for Finance to verify
+    verified = "verified"  # waiting for the Director to approve
+    approved = "approved"  # waiting for Finance to record payment
+    paid = "paid"  # salary transferred; payslips released
+    returned = "returned"  # sent back to HR; editable like draft
+    finalized = "finalized"  # legacy alias migrated to paid
+
+
+LOCKED_RUN_STATUSES = (RunStatus.submitted, RunStatus.verified, RunStatus.approved, RunStatus.paid)
+EDITABLE_RUN_STATUSES = (RunStatus.draft, RunStatus.returned)
 
 
 class PayrollRun(UUIDPk, Timestamps, Base):
@@ -102,14 +123,53 @@ class PayrollRun(UUIDPk, Timestamps, Base):
 
     month: Mapped[date] = mapped_column(Date, unique=True, nullable=False)  # the 1st of the month
     status: Mapped[RunStatus] = mapped_column(Enum(RunStatus, name="payroll_run_status"), nullable=False, default=RunStatus.draft)
-    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # times finalised
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # times paid
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    transfer_date: Mapped[date | None] = mapped_column(Date)
+    bank_reference: Mapped[str | None] = mapped_column(String(100))
     finalized_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     calculated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)  # the payroll settings used
 
     lines: Mapped[list["PayrollLine"]] = relationship(back_populates="run", cascade="all, delete-orphan", lazy="selectin")
+    reopen_requests: Mapped[list["PayrollReopenRequest"]] = relationship(
+        back_populates="run",
+        cascade="all, delete-orphan",
+        order_by="PayrollReopenRequest.created_at.desc()",
+        lazy="selectin",
+    )
+
+
+class ReopenStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    refused = "refused"
+
+
+class PayrollReopenRequest(UUIDPk, Timestamps, Base):
+    __tablename__ = "payroll_reopen_requests"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[ReopenStatus] = mapped_column(Enum(ReopenStatus, name="payroll_reopen_status"), nullable=False, default=ReopenStatus.pending)
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(String(500))
+    changed_employees: Mapped[list[dict] | None] = mapped_column(JSONB)
+
+    run: Mapped["PayrollRun"] = relationship(back_populates="reopen_requests")
 
 
 class PayrollLine(UUIDPk, Base):
@@ -173,3 +233,25 @@ class RunEvent(UUIDPk, Base):
     note: Mapped[str | None] = mapped_column(Text)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PayrollAdjustment(UUIDPk, Timestamps, Base):
+    """Late attendance/leave correction for a locked month, settled in the next open run or by hand."""
+
+    __tablename__ = "payroll_adjustments"
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_month: Mapped[date] = mapped_column(Date, nullable=False)
+    days: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money, nullable=False)
+    cause_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    cause_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    settled_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="SET NULL"), index=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    settled_by_hand: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    settled_by_hand_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    settled_by_hand_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    settled_by_hand_note: Mapped[str | None] = mapped_column(String(300))
+
+    employee: Mapped["Employee"] = relationship(lazy="joined")  # noqa: F821

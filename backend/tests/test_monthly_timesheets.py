@@ -192,8 +192,11 @@ def test_c5_c7_c8_reminders_counters_payroll_and_reports(client, monkeypatch):
 
     # C7: Attendance lock & payroll check item + absence deduction after Jan approval.
     client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    from tests.test_payroll import _approve_all_salaries, _finance_and_director
+    _, dir_h = _finance_and_director(client, s["admin"])
     client.post(f"/api/v1/payroll/salaries/{s['ids']['emp']}", headers=s["hr"],
                 json={"annual_ctc": 600000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, s["ids"]["emp"], dir_h)
     run = client.post(f"/api/v1/payroll/runs/{jan_str}", headers=s["hr"]).json()
     emp_line = next(x for x in run["lines"] if x["employee"]["id"] == s["ids"]["emp"])
     assert Decimal(emp_line["auto_unpaid_days"]) == Decimal("0.00")

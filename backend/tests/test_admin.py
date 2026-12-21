@@ -345,3 +345,23 @@ def test_access_review(client):
     assert client.get("/api/v1/admin/access-review", headers=t).json()["leavers_active"] == []
     hr = auth(login(client, "YIS0002")["access_token"])
     assert client.get("/api/v1/admin/access-review", headers=hr).status_code == 403
+
+
+def test_payroll_verify_and_approve_permissions(client):
+    """D1: payroll.verify and payroll.approve are assignable to custom roles and not in any built-in role."""
+    from app.core.permissions import ROLES
+
+    for role_data in ROLES.values():
+        assert "payroll.verify" not in role_data["permissions"]
+        assert "payroll.approve" not in role_data["permissions"]
+
+    make_user(["super_admin"], "Admin One", "admin@example.com")
+    t = auth(login(client, "YIS0001")["access_token"])
+    perms = {p["code"] for p in client.get("/api/v1/permissions", headers=t).json()}
+    assert {"payroll.verify", "payroll.approve"} <= perms
+
+    r = client.post("/api/v1/roles", headers=t, json={
+        "name": "Finance", "description": "Verifies and pays payroll",
+        "permissions": ["payroll.read", "payroll.verify"],
+    })
+    assert r.status_code == 201 and set(r.json()["permissions"]) == {"payroll.read", "payroll.verify"}

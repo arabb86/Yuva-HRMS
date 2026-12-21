@@ -5,27 +5,33 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, stat
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.deps import require
+from app.core.deps import require, require_any
 from app.core.errors import bad_request, not_found
 from app.models import Employee, User
 from app.schemas.payroll import (
+    AdjustmentOut,
     ComponentIn,
     ComponentOut,
     ComponentPatch,
     LineIn,
+    NotPaidIn,
     OrderIn,
     PayrollSettings,
+    PayRunIn,
     PayslipOut,
     PayslipSummary,
     PreviewIn,
     PreviewOut,
     ReasonIn,
     RemoveAutoUnpaidIn,
+    ReopenDecisionIn,
+    ReturnRunIn,
     RunDetail,
     RunSummary,
     SalaryDetail,
     SalaryIn,
     SalaryRow,
+    SettleByHandIn,
 )
 from app.services import audit, payslip_pdf
 from app.services import payroll as svc
@@ -36,6 +42,10 @@ from app.services.email import deliver
 router = APIRouter(tags=["payroll"])
 read_dep = require("payroll.read")
 manage_dep = require("payroll.manage")
+verify_dep = require("payroll.verify")
+approve_dep = require("payroll.approve")
+return_dep = require_any("payroll.verify", "payroll.approve")
+bank_dep = require_any("payroll.manage", "payroll.verify")
 me_dep = require("me.payslips")
 
 
@@ -136,9 +146,37 @@ def salary(employee_id: uuid.UUID, request: Request, user: User = Depends(read_d
 
 
 @router.post("/payroll/salaries/{employee_id}", response_model=SalaryDetail, status_code=status.HTTP_201_CREATED)
-def add_salary(employee_id: uuid.UUID, body: SalaryIn, request: Request, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+def add_salary(employee_id: uuid.UUID, body: SalaryIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(manage_dep), db: Session = Depends(get_db)):
     emp = _employee(db, employee_id)
-    svc.add_salary(db, user, emp, body, RequestMeta.from_request(request))
+    for e in svc.add_salary(db, user, emp, body, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.salary_detail(db, user, emp)
+
+
+@router.post("/payroll/salaries/{employee_id}/{salary_id}/approve", response_model=SalaryDetail)
+def approve_salary(employee_id: uuid.UUID, salary_id: uuid.UUID, request: Request, background: BackgroundTasks,
+                   user: User = Depends(approve_dep), db: Session = Depends(get_db)):
+    emp = _employee(db, employee_id)
+    for e in svc.review_salary(db, user, emp, salary_id, True, None, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.salary_detail(db, user, emp)
+
+
+@router.post("/payroll/salaries/{employee_id}/{salary_id}/return", response_model=SalaryDetail)
+def return_salary(employee_id: uuid.UUID, salary_id: uuid.UUID, body: ReturnRunIn, request: Request,
+                  background: BackgroundTasks, user: User = Depends(approve_dep), db: Session = Depends(get_db)):
+    emp = _employee(db, employee_id)
+    for e in svc.review_salary(db, user, emp, salary_id, False, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.salary_detail(db, user, emp)
+
+
+@router.put("/payroll/salaries/{employee_id}/not-paid", response_model=SalaryDetail)
+def set_not_paid(employee_id: uuid.UUID, body: NotPaidIn, request: Request, user: User = Depends(manage_dep),
+                 db: Session = Depends(get_db)):
+    emp = _employee(db, employee_id)
+    svc.set_not_paid_through_payroll(db, user, emp, body.not_paid_through_payroll, RequestMeta.from_request(request))
     return svc.salary_detail(db, user, emp)
 
 
@@ -196,18 +234,72 @@ def remove_auto_unpaid(month: str, line_id: uuid.UUID, body: RemoveAutoUnpaidIn,
     return svc.run_detail(db, user, r)
 
 
-@router.post("/payroll/runs/{month}/finalize", response_model=RunDetail)
-def finalize(month: str, request: Request, background: BackgroundTasks, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+@router.post("/payroll/runs/{month}/submit", response_model=RunDetail)
+def submit(month: str, request: Request, background: BackgroundTasks, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
-    for e in svc.finalize(db, user, r, RequestMeta.from_request(request)):
+    for e in svc.submit(db, user, r, RequestMeta.from_request(request)):
         background.add_task(deliver, e)
     return svc.run_detail(db, user, r)
 
 
-@router.post("/payroll/runs/{month}/reopen", response_model=RunDetail)
-def reopen(month: str, body: ReasonIn, request: Request, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+@router.post("/payroll/runs/{month}/verify", response_model=RunDetail)
+def verify(month: str, request: Request, background: BackgroundTasks, user: User = Depends(verify_dep), db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
-    svc.reopen(db, user, r, body.reason, RequestMeta.from_request(request))
+    for e in svc.verify(db, user, r, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/approve", response_model=RunDetail)
+def approve(month: str, request: Request, background: BackgroundTasks, user: User = Depends(approve_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.approve(db, user, r, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/pay", response_model=RunDetail)
+def record_payment(month: str, body: PayRunIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(verify_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.record_payment(db, user, r, body.transfer_date, body.bank_reference, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/return", response_model=RunDetail)
+def return_run(month: str, body: ReturnRunIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(return_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.return_run(db, user, r, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/reopen-request", response_model=RunDetail)
+def ask_reopen(month: str, body: ReasonIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.ask_reopen(db, user, r, body.reason, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/reopen-approve", response_model=RunDetail)
+def approve_reopen(month: str, body: ReopenDecisionIn, request: Request, background: BackgroundTasks,
+                   user: User = Depends(return_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.decide_reopen(db, user, r, True, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.run_detail(db, user, r)
+
+
+@router.post("/payroll/runs/{month}/reopen-refuse", response_model=RunDetail)
+def refuse_reopen(month: str, body: ReturnRunIn, request: Request, background: BackgroundTasks,
+                  user: User = Depends(return_dep), db: Session = Depends(get_db)):
+    r = svc.get_run(db, _month(month))
+    for e in svc.decide_reopen(db, user, r, False, body.note, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
     return svc.run_detail(db, user, r)
 
 
@@ -219,7 +311,7 @@ def register_csv(month: str, _: User = Depends(read_dep), db: Session = Depends(
 
 
 @router.get("/payroll/runs/{month}/bank.csv")
-def bank_csv(month: str, request: Request, user: User = Depends(manage_dep), db: Session = Depends(get_db)):
+def bank_csv(month: str, request: Request, user: User = Depends(bank_dep), db: Session = Depends(get_db)):
     r = svc.get_run(db, _month(month))
     return Response(content=svc.bank_csv(db, user, r, RequestMeta.from_request(request)), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="bank-transfer-{month}.csv"'})
@@ -228,3 +320,14 @@ def bank_csv(month: str, request: Request, user: User = Depends(manage_dep), db:
 @router.get("/payroll/payslips/{employee_id}/{month}/pdf")
 def employee_payslip_pdf(employee_id: uuid.UUID, month: str, _: User = Depends(read_dep), db: Session = Depends(get_db)):
     return _pdf(svc.payslip(db, employee_id, _month(month)))
+
+
+@router.get("/payroll/adjustments/settle-by-hand", response_model=list[AdjustmentOut])
+def settle_by_hand_list(_: User = Depends(read_dep), db: Session = Depends(get_db)):
+    return svc.list_manual_settlement_adjustments(db)
+
+
+@router.post("/payroll/adjustments/{adj_id}/settle-by-hand", response_model=AdjustmentOut)
+def settle_by_hand(adj_id: uuid.UUID, body: SettleByHandIn, request: Request, user: User = Depends(manage_dep),
+                   db: Session = Depends(get_db)):
+    return svc.settle_adjustment_by_hand(db, user, adj_id, body.note, RequestMeta.from_request(request))
