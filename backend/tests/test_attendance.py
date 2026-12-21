@@ -353,16 +353,15 @@ def test_employee_corrections_window_and_finalized_payroll(client):
     assert r_ok.status_code == 201
     req_id = r_ok.json()["id"]
 
-    # 4. Approving a correction for a month whose payroll is finalised is refused.
+    # 4. Approving a correction for a month whose payroll is locked/paid is allowed (D2; goes to next-month adjustment in D6).
     with SessionLocal() as db:
-        db.add(PayrollRun(month=prev_month_start, status=RunStatus.finalized, version=1))
+        db.add(PayrollRun(month=prev_month_start, status=RunStatus.paid, version=1))
         db.commit()
     r_fin = client.post(f"/api/v1/attendance/requests/{req_id}/approve", headers=s["hr"], json={"note": None})
-    assert r_fin.status_code == 409
-    assert r_fin.json()["message"] == "Payroll for this month is finalised. Reopen it first."
+    assert r_fin.status_code == 200
 
 
-def test_hr_corrections_blocked_when_payroll_finalized(client):
+def test_hr_corrections_allowed_when_payroll_locked(client):
     s = _setup(client)
     from app.models import PayrollRun, RunStatus
     from app.services.attendance import org_today
@@ -373,23 +372,14 @@ def test_hr_corrections_blocked_when_payroll_finalized(client):
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     with SessionLocal() as db:
-        run = PayrollRun(month=d.replace(day=1), status=RunStatus.finalized, version=1)
+        run = PayrollRun(month=d.replace(day=1), status=RunStatus.paid, version=1)
         db.add(run)
         db.commit()
-        run_id = run.id
 
     url = f"/api/v1/attendance/employees/{s['ids']['emp']}/days/{d.isoformat()}"
     body = {"check_in_time": "10:00", "check_out_time": "19:00", "note": "Missed punch"}
     r1 = client.put(url, headers=s["hr"], json=body)
-    assert r1.status_code == 409
-    assert r1.json()["message"] == "Payroll for this month is finalised. Reopen it first."
-
-    # After reopening payroll (status -> draft), HR correction succeeds.
-    with SessionLocal() as db:
-        run = db.get(PayrollRun, run_id)
-        run.status = RunStatus.draft
-        db.commit()
-    assert client.put(url, headers=s["hr"], json=body).status_code == 204
+    assert r1.status_code == 204
 
 
 # ---------------------------------------------------------------- requests and approvals
@@ -734,9 +724,8 @@ def test_who_approves_attendance_requests(client):
     rm_hdr = auth(login(client, rm_code)["access_token"])
 
     today = svc.org_today()
-    mon = today - timedelta(days=today.weekday())
-    if mon > today:
-        mon -= timedelta(days=7)
+    # Last week's Monday, so both Monday and Tuesday are always in the past.
+    mon = today - timedelta(days=today.weekday() + 7)
     d1 = mon.isoformat()
     d2 = (mon + timedelta(days=1)).isoformat()
 

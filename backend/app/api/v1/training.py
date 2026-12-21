@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import require, require_onboarding
-from app.core.errors import bad_request
+from app.core.deps import current_user, require, require_any, require_onboarding
+from app.core.errors import bad_request, not_found
 from app.models import User
 from app.schemas.training import (
     AssignIn,
@@ -15,10 +15,16 @@ from app.schemas.training import (
     AssignmentOut,
     AssignResult,
     CompleteIn,
+    DueDateIn,
     ProgramIn,
     ProgramListItem,
     ProgramOut,
     ProgramPatch,
+    QuizSubmitIn,
+    RecommendationOut,
+    RecommendDecideIn,
+    RecommendIn,
+    RefresherIn,
     ReorderIn,
     StepIn,
     StepPatch,
@@ -32,6 +38,7 @@ router = APIRouter(tags=["training"])
 
 me_dep = require_onboarding("me.training")
 hr_dep = require("training.manage")
+team_dep = require_any("team.read", "team.approve")
 
 
 def _file(step, data: bytes) -> Response:
@@ -58,6 +65,14 @@ def my_one(aid: uuid.UUID, user: User = Depends(me_dep), db: Session = Depends(g
 def tick(aid: uuid.UUID, sid: uuid.UUID, body: TickIn, request: Request, user: User = Depends(me_dep), db: Session = Depends(get_db)):
     a = svc.my_assignment(db, user, aid)
     svc.tick(db, user, a, sid, body.done, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/me/training/{aid}/steps/{sid}/quiz", response_model=AssignmentDetail)
+def submit_quiz(aid: uuid.UUID, sid: uuid.UUID, body: QuizSubmitIn, request: Request,
+                user: User = Depends(me_dep), db: Session = Depends(get_db)):
+    a = svc.my_assignment(db, user, aid)
+    svc.submit_quiz(db, user, a, sid, body.answers, RequestMeta.from_request(request))
     return svc.detail(db, a, user)
 
 
@@ -174,13 +189,96 @@ def assignment(aid: uuid.UUID, user: User = Depends(hr_dep), db: Session = Depen
 
 
 @router.post("/training/assignments/{aid}/complete", response_model=AssignmentDetail)
-def complete(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+async def complete(
+    aid: uuid.UUID,
+    request: Request,
+    note: str = Form(..., min_length=3, max_length=500),
+    file: UploadFile = File(...),
+    user: User = Depends(hr_dep),
+    db: Session = Depends(get_db),
+):
     a = svc.get_assignment(db, aid)
-    svc.complete(db, a, body.note, user, RequestMeta.from_request(request))
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    svc.complete(db, a, note.strip(), data=data, filename=file.filename, actor=user, meta=RequestMeta.from_request(request))
     return svc.detail(db, a, user)
+
+
+@router.get("/training/assignments/{aid}/evidence")
+def download_evidence(aid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if "training.manage" not in user.permission_codes:
+        raise not_found("Assignment not found.")
+    a = svc.get_assignment(db, aid)
+    data, ctype, fname = svc.read_evidence(a)
+    return Response(content=data, media_type=ctype, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.post("/training/assignments/{aid}/allow-attempt", response_model=AssignmentDetail)
+def allow_attempt(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.allow_another_attempt(db, a, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/due-date", response_model=AssignmentDetail)
+def change_due_date(aid: uuid.UUID, body: DueDateIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.change_due_date(db, a, body.due_date, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/retake", response_model=AssignmentDetail)
+def require_retake(aid: uuid.UUID, body: CompleteIn, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    svc.require_retake(db, a, body.note, user, RequestMeta.from_request(request))
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/escalate", response_model=AssignmentDetail)
+def escalate(aid: uuid.UUID, body: CompleteIn, request: Request, background: BackgroundTasks,
+             user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    for e in svc.escalate_to_director(db, a, body.note, user, RequestMeta.from_request(request)):
+        background.add_task(deliver, e)
+    return svc.detail(db, a, user)
+
+
+@router.post("/training/assignments/{aid}/refresher", response_model=AssignmentDetail, status_code=status.HTTP_201_CREATED)
+def assign_refresher(aid: uuid.UUID, body: RefresherIn, request: Request, background: BackgroundTasks,
+                     user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    a = svc.get_assignment(db, aid)
+    new_a, email = svc.assign_refresher(db, a, body.due_date, body.note, user, RequestMeta.from_request(request))
+    if email:
+        background.add_task(deliver, email)
+    return svc.detail(db, new_a, user)
 
 
 @router.delete("/training/assignments/{aid}", status_code=status.HTTP_204_NO_CONTENT)
 def unassign(aid: uuid.UUID, request: Request, user: User = Depends(hr_dep), db: Session = Depends(get_db)):
     svc.unassign(db, svc.get_assignment(db, aid), user, RequestMeta.from_request(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/team/training/recommendations", response_model=list[RecommendationOut])
+def team_recommendations(user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.list_team_recommendations(db, user)
+
+
+@router.post("/team/training/recommendations", response_model=list[RecommendationOut], status_code=status.HTTP_201_CREATED)
+def recommend_training(body: RecommendIn, request: Request, user: User = Depends(team_dep), db: Session = Depends(get_db)):
+    return svc.recommend_training(db, user, body.employee_ids, body.topic, body.reason, RequestMeta.from_request(request))
+
+
+@router.get("/training/recommendations", response_model=list[RecommendationOut])
+def hr_recommendations(_: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.list_hr_recommendations(db)
+
+
+@router.post("/training/recommendations/{rec_id}/decide", response_model=RecommendationOut)
+def decide_recommendation(rec_id: uuid.UUID, body: RecommendDecideIn, request: Request,
+                          user: User = Depends(hr_dep), db: Session = Depends(get_db)):
+    return svc.decide_recommendation(db, rec_id, body.status, body.note, user, RequestMeta.from_request(request))

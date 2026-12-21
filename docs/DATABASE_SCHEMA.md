@@ -1,9 +1,9 @@
 # YUVA HRMS: database schema
 
-Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.15), so it matches the code exactly. Branch `main`, migration **0040** (latest).
+Generated on 20 Nov 2026 straight from a freshly migrated database (PostgreSQL 16.16), so it matches the code exactly. Branch `main`, migration **0052** (latest).
 Checked: the SQLAlchemy models and the migrations agree (`alembic check`: no differences).
 
-**49 tables, 25 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
+**56 tables, 31 enum types.** Primary keys are UUIDs, except `audit_logs.id` (a running number, bigint) and `app_settings.key` (text). Every timestamp is stored with a time zone; date-only columns hold dates in India time. PAN and bank account numbers are stored encrypted, as text (`employees.pan_encrypted`, `employees.bank_account_encrypted`).
 
 Key: **PK** primary key · **FK** foreign key (with what happens when the referenced row is deleted) · **UQ** unique · **NN** not null.
 
@@ -19,11 +19,11 @@ Regenerate after any migration: `cd backend && PYTHONPATH=. python scripts/schem
 - **Attendance:** [`attendance_days`](#attendance_days), [`attendance_requests`](#attendance_requests), [`holidays`](#holidays), [`office_networks`](#office_networks), [`shift_days`](#shift_days), [`shifts`](#shifts)
 - **Leave:** [`leave_ledger`](#leave_ledger), [`leave_requests`](#leave_requests), [`leave_types`](#leave_types)
 - **Timesheets:** [`projects`](#projects), [`task_categories`](#task_categories), [`timesheet_entries`](#timesheet_entries), [`timesheets`](#timesheets)
-- **Payroll:** [`employee_salaries`](#employee_salaries), [`payroll_lines`](#payroll_lines), [`payroll_run_events`](#payroll_run_events), [`payroll_runs`](#payroll_runs), [`payslips`](#payslips), [`salary_components`](#salary_components)
-- **Training:** [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
+- **Payroll:** [`employee_salaries`](#employee_salaries), [`payroll_adjustments`](#payroll_adjustments), [`payroll_lines`](#payroll_lines), [`payroll_reopen_requests`](#payroll_reopen_requests), [`payroll_run_events`](#payroll_run_events), [`payroll_runs`](#payroll_runs), [`payslips`](#payslips), [`salary_components`](#salary_components)
+- **Training:** [`training_assignment_events`](#training_assignment_events), [`training_assignments`](#training_assignments), [`training_programs`](#training_programs), [`training_quiz_attempts`](#training_quiz_attempts), [`training_recommendations`](#training_recommendations), [`training_step_progress`](#training_step_progress), [`training_steps`](#training_steps)
 - **Notifications:** [`notifications`](#notifications)
 - **Settings, email and audit:** [`app_settings`](#app_settings), [`audit_logs`](#audit_logs), [`email_logs`](#email_logs)
-- **Other:** [`document_requests`](#document_requests), [`letter_texts`](#letter_texts), [`monthly_timesheet_events`](#monthly_timesheet_events), [`monthly_timesheets`](#monthly_timesheets), [`offer_letter_drafts`](#offer_letter_drafts)
+- **Other:** [`document_requests`](#document_requests), [`letter_texts`](#letter_texts), [`monthly_timesheet_events`](#monthly_timesheet_events), [`monthly_timesheets`](#monthly_timesheets), [`offer_letter_drafts`](#offer_letter_drafts), [`reimbursement_claims`](#reimbursement_claims), [`reimbursement_receipts`](#reimbursement_receipts)
 
 ## Accounts and access
 
@@ -205,6 +205,7 @@ Opaque refresh tokens, stored only as SHA-256 hashes.
 | `onboarding_docs_warned_at` | timestamp with time zone |  |  |  |
 | `onboarding_docs_purged_at` | timestamp with time zone |  |  |  |
 | `previous_employee_id` | uuid |  |  | FK → `employees(id)`, on delete set null |
+| `not_paid_through_payroll` | boolean | yes | `false` |  |
 
 - Check `ck_employees_ck_employees_not_own_manager`: `CHECK (((reporting_manager_id IS NULL) OR (reporting_manager_id <> id)))`
 - Check `ck_employees_employee_code_upper`: `CHECK (((employee_code)::text = upper((employee_code)::text)))`
@@ -661,10 +662,40 @@ A salary from a date. A revision is a new row; the old ones are the history.
 | `created_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `id` | uuid | yes |  | **PK** |
+| `approval_status` | salary_approval_status | yes | `'waiting'::salary_approval_status` | enum [`salary_approval_status`](#enum-salary_approval_status) |
+| `reviewed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `reviewed_at` | timestamp with time zone |  |  |  |
+| `review_note` | character varying(500) |  |  |  |
 
 - Check `ck_employee_salaries_ctc_positive`: `CHECK ((annual_ctc > (0)::numeric))`
 - Unique `uq_employee_salaries_date`: `UNIQUE (employee_id, effective_from)`
 - Index `ix_employee_salaries_employee_id`: `btree (employee_id)`
+
+### payroll_adjustments
+
+Late attendance/leave correction for a locked month, settled in the next open run or by hand.
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
+| `source_month` | date | yes |  |  |
+| `days` | numeric(5,2) | yes |  |  |
+| `amount` | numeric(12,2) | yes |  |  |
+| `cause_type` | character varying(40) | yes |  |  |
+| `cause_id` | uuid |  |  |  |
+| `reason` | character varying(300) | yes |  |  |
+| `settled_run_id` | uuid |  |  | FK → `payroll_runs(id)`, on delete set null |
+| `settled_at` | timestamp with time zone |  |  |  |
+| `settled_by_hand` | boolean | yes | `false` |  |
+| `settled_by_hand_at` | timestamp with time zone |  |  |  |
+| `settled_by_hand_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `settled_by_hand_note` | character varying(300) |  |  |  |
+
+- Index `ix_payroll_adjustments_employee_id`: `btree (employee_id)`
+- Index `ix_payroll_adjustments_settled_run_id`: `btree (settled_run_id)`
 
 ### payroll_lines
 
@@ -704,6 +735,26 @@ One employee's pay for one run, with the whole breakdown.
 - Index `ix_payroll_lines_employee_id`: `btree (employee_id)`
 - Index `ix_payroll_lines_run_id`: `btree (run_id)`
 
+### payroll_reopen_requests
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `run_id` | uuid | yes |  | FK → `payroll_runs(id)`, on delete cascade |
+| `version_before` | integer | yes |  |  |
+| `reason` | character varying(500) | yes |  |  |
+| `requested_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `requested_at` | timestamp with time zone | yes |  |  |
+| `status` | payroll_reopen_status | yes | `'pending'::payroll_reopen_status` | enum [`payroll_reopen_status`](#enum-payroll_reopen_status) |
+| `decided_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `decided_at` | timestamp with time zone |  |  |  |
+| `decision_note` | character varying(500) |  |  |  |
+| `changed_employees` | jsonb |  |  |  |
+
+- Index `ix_payroll_reopen_requests_run_id`: `btree (run_id)`
+
 ### payroll_run_events
 
 | Column | Type | NN | Default | Keys and notes |
@@ -732,6 +783,16 @@ One employee's pay for one run, with the whole breakdown.
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `submitted_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `submitted_at` | timestamp with time zone |  |  |  |
+| `verified_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `verified_at` | timestamp with time zone |  |  |  |
+| `approved_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `approved_at` | timestamp with time zone |  |  |  |
+| `paid_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `paid_at` | timestamp with time zone |  |  |  |
+| `transfer_date` | date |  |  |  |
+| `bank_reference` | character varying(100) |  |  |  |
 
 ### payslips
 
@@ -775,6 +836,19 @@ What was released to the employee when a run was finalised. A correction adds a 
 
 ## Training
 
+### training_assignment_events
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `assignment_id` | uuid | yes |  | FK → `training_assignments(id)`, on delete cascade |
+| `action` | character varying(40) | yes |  |  |
+| `note` | character varying(500) |  |  |  |
+| `actor_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+- Index `ix_training_assignment_events_assignment_id`: `btree (assignment_id)`
+
 ### training_assignments
 
 | Column | Type | NN | Default | Keys and notes |
@@ -790,8 +864,15 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `completed_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `completion_note` | character varying(500) |  |  |  |
 | `id` | uuid | yes |  | **PK** |
+| `extra_attempts` | integer | yes | `0` |  |
+| `overdue_reminded_at` | timestamp with time zone |  |  |  |
+| `overdue_escalated_at` | timestamp with time zone |  |  |  |
+| `evidence_key` | character varying(300) |  |  |  |
+| `evidence_name` | character varying(255) |  |  |  |
+| `evidence_type` | character varying(120) |  |  |  |
+| `evidence_size` | bigint |  |  |  |
+| `refresher_reason` | character varying(500) |  |  |  |
 
-- Unique `uq_training_assignment`: `UNIQUE (program_id, employee_id)`
 - Index `ix_training_assignments_employee_id`: `btree (employee_id)`
 - Index `ix_training_assignments_program_id`: `btree (program_id)`
 
@@ -808,6 +889,41 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `is_mandatory` | boolean | yes | `false` |  |
+| `pass_mark_percent` | integer | yes | `80` |  |
+| `max_attempts` | integer | yes | `3` |  |
+
+### training_quiz_attempts
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `assignment_id` | uuid | yes |  | FK → `training_assignments(id)`, on delete cascade |
+| `step_id` | uuid | yes |  | FK → `training_steps(id)`, on delete cascade |
+| `attempt_number` | integer | yes |  |  |
+| `score_percent` | integer | yes |  |  |
+| `passed` | boolean | yes |  |  |
+| `submitted_at` | timestamp with time zone | yes | `now()` |  |
+
+- Index `ix_training_quiz_attempts_assignment_id`: `btree (assignment_id)`
+
+### training_recommendations
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `manager_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
+| `topic` | character varying(200) | yes |  |  |
+| `reason` | character varying(500) | yes |  |  |
+| `status` | training_recommendation_status | yes | `'pending'::training_recommendation_status` | enum [`training_recommendation_status`](#enum-training_recommendation_status) |
+| `decided_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `decided_at` | timestamp with time zone |  |  |  |
+| `decision_note` | character varying(500) |  |  |  |
+
+- Index `ix_training_recommendations_employee_id`: `btree (employee_id)`
 
 ### training_step_progress
 
@@ -839,6 +955,7 @@ What was released to the employee when a run was finalised. A correction adds a 
 | `id` | uuid | yes |  | **PK** |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `quiz_questions` | jsonb |  |  |  |
 
 - Index `ix_training_steps_program_id`: `btree (program_id)`
 
@@ -1009,6 +1126,55 @@ The offer letter HR is writing for one new hire; saved as HR works so they can l
 | `updated_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
 
+### reimbursement_claims
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `employee_id` | uuid | yes |  | FK → `employees(id)`, on delete cascade |
+| `claim_type` | reimbursement_type | yes |  | enum [`reimbursement_type`](#enum-reimbursement_type) |
+| `expense_date` | date | yes |  |  |
+| `amount` | numeric(12,2) | yes |  |  |
+| `business_purpose` | character varying(500) | yes |  |  |
+| `project_client` | character varying(200) | yes |  |  |
+| `pre_approved_by` | character varying(120) |  |  |  |
+| `pre_approved_on` | date |  |  |  |
+| `status` | reimbursement_status | yes | `'submitted'::reimbursement_status` | enum [`reimbursement_status`](#enum-reimbursement_status) |
+| `manager_reviewer_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `manager_reviewed_at` | timestamp with time zone |  |  |  |
+| `manager_note` | character varying(500) |  |  |  |
+| `finance_reviewer_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `finance_reviewed_at` | timestamp with time zone |  |  |  |
+| `finance_note` | character varying(500) |  |  |  |
+| `payout_mode` | reimbursement_payout_mode |  |  | enum [`reimbursement_payout_mode`](#enum-reimbursement_payout_mode) |
+| `payroll_month` | date |  |  |  |
+| `payroll_component_id` | uuid |  |  | FK → `salary_components(id)`, on delete set null |
+| `payroll_run_id` | uuid |  |  | FK → `payroll_runs(id)`, on delete set null |
+| `paid_at` | timestamp with time zone |  |  |  |
+| `paid_by_id` | uuid |  |  | FK → `users(id)`, on delete set null |
+| `payment_date` | date |  |  |  |
+| `bank_reference` | character varying(100) |  |  |  |
+
+- Check `ck_reimbursement_claims_reimbursement_amount_positive`: `CHECK ((amount > (0)::numeric))`
+- Index `ix_reimbursement_claims_employee_id`: `btree (employee_id)`
+- Index `ix_reimbursement_claims_status`: `btree (status)`
+
+### reimbursement_receipts
+
+| Column | Type | NN | Default | Keys and notes |
+|---|---|---|---|---|
+| `id` | uuid | yes |  | **PK** |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `claim_id` | uuid | yes |  | FK → `reimbursement_claims(id)`, on delete cascade |
+| `file_key` | character varying(300) | yes |  |  |
+| `file_name` | character varying(200) | yes |  |  |
+| `file_type` | character varying(80) | yes |  |  |
+| `file_size` | integer | yes |  |  |
+
+- Index `ix_reimbursement_receipts_claim_id`: `btree (claim_id)`
+
 ## Enum types
 
 ### enum attendance_mode
@@ -1113,17 +1279,47 @@ Values, in order: `invited`, `in_progress`, `submitted`, `offer_released`, `offe
 
 Used by: `employees.onboarding_status`
 
+### enum payroll_reopen_status
+
+Values, in order: `pending`, `approved`, `refused`
+
+Used by: `payroll_reopen_requests.status`
+
 ### enum payroll_run_status
 
-Values, in order: `draft`, `finalized`
+Values, in order: `draft`, `finalized`, `submitted`, `verified`, `approved`, `paid`, `returned`
 
 Used by: `payroll_runs.status`
+
+### enum reimbursement_payout_mode
+
+Values, in order: `payroll`, `separate`
+
+Used by: `reimbursement_claims.payout_mode`
+
+### enum reimbursement_status
+
+Values, in order: `submitted`, `manager_approved`, `returned`, `rejected`, `verified`, `paid`, `withdrawn`
+
+Used by: `reimbursement_claims.status`
+
+### enum reimbursement_type
+
+Values, in order: `mobile_internet`, `business_travel`, `client_meeting`, `other_pre_approved`
+
+Used by: `reimbursement_claims.claim_type`
 
 ### enum review_status
 
 Values, in order: `pending`, `verified`, `rejected`
 
 Used by: `employee_documents.review_status`
+
+### enum salary_approval_status
+
+Values, in order: `waiting`, `approved`, `returned`
+
+Used by: `employee_salaries.approval_status`
 
 ### enum salary_component_kind
 
@@ -1155,9 +1351,15 @@ Values, in order: `draft`, `published`, `archived`
 
 Used by: `training_programs.status`
 
+### enum training_recommendation_status
+
+Values, in order: `pending`, `assigned`, `not_now`
+
+Used by: `training_recommendations.status`
+
 ### enum training_step_kind
 
-Values, in order: `document`, `link`, `text`
+Values, in order: `document`, `link`, `text`, `quiz`
 
 Used by: `training_steps.kind`
 

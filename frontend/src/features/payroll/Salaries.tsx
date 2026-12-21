@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom'
 
 import * as payApi from '@/api/payroll'
 import type { Override, SalaryComponent, SalaryRow } from '@/api/types'
-import { Avatar, Banner, Button, Card, Drawer, EmptyState, Skeleton, Tag, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmptyState, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { cx } from '@/lib/cx'
@@ -65,8 +65,11 @@ export function Salaries() {
                         <span className="tabular block text-[12.5px] text-ink-3">{r.employee.employee_id}{r.employee.designation && `, ${r.employee.designation.name}`}</span></span>
                     </span>
                   </td>
-                  <td className="tabular px-3 py-3 text-right font-semibold">{r.current ? money(r.current.annual_ctc) : <Tag>Not set</Tag>}
-                    {r.upcoming && <span className="block text-[12px] font-normal text-ink-3">{money(r.upcoming.annual_ctc)} from {formatDate(r.upcoming.effective_from)}</span>}</td>
+                  <td className="tabular px-3 py-3 text-right font-semibold">
+                    {r.not_paid_through_payroll ? <Tag>Not paid through payroll</Tag> : r.current ? money(r.current.annual_ctc) : <Tag>Not set</Tag>}
+                    {r.waiting_approval && <span className="block text-[12px] font-medium text-attention">Waiting for approval</span>}
+                    {r.upcoming && <span className="block text-[12px] font-normal text-ink-3">{money(r.upcoming.annual_ctc)} from {formatDate(r.upcoming.effective_from)}</span>}
+                  </td>
                   <td className="tabular hidden px-3 py-3 text-right md:table-cell">{money(r.monthly_gross)}</td>
                   <td className="tabular hidden px-3 py-3 text-right md:table-cell">{money(r.monthly_net)}</td>
                   <td className="hidden px-3 py-3 text-[13px] text-ink-2 lg:table-cell">{r.current ? formatDate(r.current.effective_from) : ''}</td>
@@ -91,20 +94,48 @@ function SalaryDrawer({ row, onClose }: { row: SalaryRow; onClose: () => void })
   const comps = useQuery({ queryKey: ['payroll', 'components'], queryFn: payApi.components })
   const d = q.data
   const [editing, setEditing] = useState(false)
+  const [retId, setRetId] = useState<string | null>(null)
+  const [retNote, setRetNote] = useState('')
   const remove = useMutation({
     mutationFn: (id: string) => payApi.deleteSalary(row.employee.id, id),
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['payroll'] }); toast('good', 'Revision removed.') },
     onError: (e) => toast('bad', errText(e)),
   })
+  const approveSal = useMutation({
+    mutationFn: (id: string) => payApi.approveSalary(row.employee.id, id),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['payroll'] }); toast('good', 'Salary approved.') },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  const returnSal = useMutation({
+    mutationFn: () => payApi.returnSalary(row.employee.id, retId!, retNote.trim()),
+    onSuccess: async () => { setRetId(null); setRetNote(''); await qc.invalidateQueries({ queryKey: ['payroll'] }); toast('good', 'Salary returned to HR.') },
+    onError: (e) => toast('bad', errText(e)),
+  })
+  const toggleNotPaid = useMutation({
+    mutationFn: (val: boolean) => payApi.setNotPaid(row.employee.id, val),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['payroll'] }); toast('good', 'Updated payroll setting.') },
+    onError: (e) => toast('bad', errText(e)),
+  })
   const mayEdit = !!d?.can_edit && can('payroll.manage')
   return (
     <Drawer open onClose={onClose} title={row.employee.full_name} description={`${row.employee.employee_id}${row.employee.designation ? `, ${row.employee.designation.name}` : ''}`}
-      footer={mayEdit && !editing ? <Button onClick={() => setEditing(true)}>{d?.history.length ? 'Revise salary' : 'Set salary'}</Button> : undefined}>
+      footer={mayEdit && !editing && !d?.not_paid_through_payroll ? <Button onClick={() => setEditing(true)}>{d?.history.length ? 'Revise salary' : 'Set salary'}</Button> : undefined}>
       {q.isPending || comps.isPending ? <Skeleton className="h-80" /> : !d ? null : editing ? (
         <SalaryForm employeeId={row.employee.id} components={comps.data ?? []} current={d.history[0] ?? null} onDone={() => setEditing(false)} />
       ) : (
         <div className="flex flex-col gap-5">
-          {!d.can_edit && <Banner kind="info">This is your own salary. Another HR admin has to change it.</Banner>}
+          {!d.can_edit && <Banner kind="info">This is your own salary. Another person has to review or change it.</Banner>}
+          {mayEdit && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-4 py-3">
+              <input type="checkbox" className="mt-1 size-[18px] accent-[var(--brand)]" checked={!!d.not_paid_through_payroll}
+                disabled={toggleNotPaid.isPending} onChange={(e) => toggleNotPaid.mutate(e.target.checked)} />
+              <span>
+                <span className="block text-[13.5px] font-semibold">Not paid through payroll</span>
+                <span className="block text-[12.5px] text-ink-3">Payroll skips this person (no salary record, no line, and no payslip).</span>
+              </span>
+            </label>
+          )}
+          {d.not_paid_through_payroll && !mayEdit && <Banner kind="info">Marked as not paid through payroll.</Banner>}
           {d.preview ? (
             <>
               <Issues items={d.preview.exceptions} />
@@ -118,17 +149,39 @@ function SalaryDrawer({ row, onClose }: { row: SalaryRow; onClose: () => void })
               <h3 className="mb-2 text-[13.5px] font-bold">History</h3>
               <ul className="divide-y divide-line rounded-xl border border-line">
                 {d.history.map((h) => (
-                  <li key={h.id} className="flex items-center gap-3 px-4 py-2.5">
+                  <li key={h.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold">{money(h.annual_ctc)} a year <span className="font-normal text-ink-3">· from {formatDate(h.effective_from)}</span></p>
-                      <p className="text-[12.5px] text-ink-3">{[h.note, h.created_by && `by ${h.created_by}`, Object.keys(h.overrides).length && `${Object.keys(h.overrides).length} personal setting(s)`].filter(Boolean).join(' · ')}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold">{money(h.annual_ctc)} a year <span className="font-normal text-ink-3">· from {formatDate(h.effective_from)}</span></p>
+                        {h.approval_status && (
+                          <StatusPill tone={h.approval_status === 'approved' ? 'good' : h.approval_status === 'returned' ? 'bad' : 'attention'}>
+                            {h.approval_status === 'approved' ? 'Approved' : h.approval_status === 'returned' ? 'Returned' : 'Waiting for approval'}
+                          </StatusPill>
+                        )}
+                      </div>
+                      <p className="text-[12.5px] text-ink-3">{[h.note, h.created_by && `by ${h.created_by}`, h.reviewed_by && `reviewed by ${h.reviewed_by}`, h.review_note && `Note: ${h.review_note}`, Object.keys(h.overrides).length && `${Object.keys(h.overrides).length} personal setting(s)`].filter(Boolean).join(' · ')}</p>
                     </div>
+                    {h.can_approve && (
+                      <div className="flex gap-2">
+                        <Button size="sm" busy={approveSal.isPending} onClick={() => approveSal.mutate(h.id)}>Approve</Button>
+                        <Button size="sm" variant="secondary" onClick={() => setRetId(h.id)}>Return</Button>
+                      </div>
+                    )}
                     {mayEdit && h.can_delete && <Button variant="ghost" size="icon" aria-label={`Remove the salary from ${formatDate(h.effective_from)}`} onClick={() => remove.mutate(h.id)}><Trash2 aria-hidden className="size-4" /></Button>}
                   </li>
                 ))}
               </ul>
             </div>
           )}
+          <Dialog open={retId !== null} onClose={() => setRetId(null)} title="Return salary change?" description="HR will need to revise it.">
+            <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (retNote.trim().length >= 3) returnSal.mutate() }}>
+              <TextField label="Note" value={retNote} onChange={(e) => setRetNote(e.target.value)} autoFocus placeholder="e.g. Confirm the effective date" />
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setRetId(null)}>Cancel</Button>
+                <Button type="submit" variant="danger" busy={returnSal.isPending} disabled={retNote.trim().length < 3}>Return</Button>
+              </div>
+            </form>
+          </Dialog>
         </div>
       )}
     </Drawer>

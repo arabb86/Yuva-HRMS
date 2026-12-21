@@ -20,6 +20,7 @@ import {
   Home,
   IdCard,
   LogOut as Exit,
+  Receipt,
   ScrollText,
   ShieldCheck,
   UserPlus,
@@ -111,8 +112,17 @@ export const MODULES: NavModule[] = [
     ],
   },
   {
+    id: 'reimbursements', label: 'Reimbursements', icon: Receipt, items: [
+      { to: '/me/reimbursements', label: 'My claims', alone: 'Claims', icon: Receipt, permission: 'me.reimbursements' },
+      { to: '/team/reimbursements', label: 'Team claims', icon: Receipt, permission: 'team.approve' },
+      { to: '/finance/reimbursements', label: 'Claims to verify', icon: Receipt, permission: 'payroll.verify' },
+      { to: '/hr/reimbursements', label: 'All claims', icon: Receipt, permission: 'reimbursements.manage' },
+    ],
+  },
+  {
     id: 'training', label: 'Training', icon: BookOpen, items: [
       { to: '/me/training', label: 'My training', alone: 'Training', icon: BookOpen, permission: 'me.training' },
+      { to: '/team/training/recommend', label: 'Recommend training', icon: BookOpen, permission: 'team.approve' },
       { to: '/hr/training', label: 'Trainings', icon: Library, permission: 'training.manage' },
       { to: '/hr/training?view=progress', label: 'Progress', icon: BarChart3, permission: 'training.manage' },
     ],

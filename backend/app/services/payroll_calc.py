@@ -93,7 +93,7 @@ def _slab(slabs: list | None, gross: Decimal) -> Decimal:
 
 
 def calculate(comps: list[Comp], annual_ctc: Decimal, factor: Decimal = Decimal(1),
-              manual: dict[str, Decimal] | None = None) -> Result:
+              manual: dict[str, Decimal] | None = None, adjustments: list[dict] | None = None) -> Result:
     manual = manual or {}
     comps = sorted(comps, key=lambda c: (c.position, c.name))
     ctc = Decimal(annual_ctc) / 12
@@ -172,6 +172,14 @@ def calculate(comps: list[Comp], annual_ctc: Decimal, factor: Decimal = Decimal(
         r.lines.append({"component_id": c.id, "code": c.code, "name": c.name, "kind": "earning", "basis": basis_text(c),
                         "full": str(rupees(full.get(c.code, ZERO))) if c.method != "manual" else None, "amount": str(amount)})
     gross = sum(actual.values(), ZERO)
+    for adj in (adjustments or []):
+        amt = rupees(Decimal(adj["amount"]))
+        gross += amt
+        entry = {"component_id": adj["code"], "code": adj["code"], "name": adj["name"], "kind": "earning",
+                 "basis": "Prior-month adjustment", "full": None, "amount": str(amt)}
+        if "id" in adj:
+            entry["adjustment_id"] = str(adj["id"])
+        r.lines.append(entry)
 
     def amount_for(c: Comp) -> Decimal:
         if c.method == "manual":

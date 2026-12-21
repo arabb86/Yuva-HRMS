@@ -770,22 +770,49 @@ export type Override = { enabled?: boolean | null; value?: string | number | nul
 
 export type Salary = {
   id: string; effective_from: string; annual_ctc: string; monthly_ctc: string; overrides: Record<string, Override>
-  note: string | null; created_by: string | null; created_at: string; can_delete: boolean
+  note: string | null; approval_status?: 'waiting' | 'approved' | 'returned'; reviewed_by?: string | null; reviewed_at?: string | null; review_note?: string | null; can_approve?: boolean
+  created_by: string | null; created_at: string; can_delete: boolean
 }
-export type SalaryRow = { employee: EmployeeListItem; current: Salary | null; upcoming: Salary | null; monthly_gross: string | null; monthly_net: string | null }
-export type SalaryDetail = { employee: EmployeeListItem; history: Salary[]; preview: PayPreview | null; can_edit: boolean }
+export type SalaryRow = {
+  employee: EmployeeListItem; current: Salary | null; upcoming: Salary | null; monthly_gross: string | null; monthly_net: string | null
+  not_paid_through_payroll?: boolean; waiting_approval?: boolean
+}
+export type SalaryDetail = { employee: EmployeeListItem; history: Salary[]; preview: PayPreview | null; can_edit: boolean; not_paid_through_payroll?: boolean }
 
+export type RunStatus = 'draft' | 'submitted' | 'verified' | 'approved' | 'paid' | 'returned' | 'finalized'
 export type PayTotals = { people: number; on_hold: number; gross: string; employer_costs: string; deductions: string; net: string; ctc: string; blocking: number; warnings: number }
-export type RunSummary = { id: string; month: string; status: 'draft' | 'finalized'; version: number; finalized_at: string | null; finalized_by: string | null; totals: PayTotals }
+export type RunSummary = {
+  id: string; month: string; status: RunStatus; version: number; due_date: string
+  submitted_at: string | null; submitted_by: string | null
+  verified_at: string | null; verified_by: string | null
+  approved_at: string | null; approved_by: string | null
+  paid_at: string | null; paid_by: string | null
+  transfer_date: string | null; bank_reference: string | null
+  finalized_at: string | null; finalized_by: string | null
+  totals: PayTotals
+}
 export type PayLine = {
   id: string; employee: EmployeeListItem; on_hold: boolean; manual: Record<string, string>; extra_unpaid_days: string; note: string | null
   annual_ctc: string; monthly_ctc: string; period_days: string; employed_days: string; leave_unpaid_days: string; late_count: number; late_penalty_days: string; auto_unpaid_days: string; auto_unpaid_removed_days: string; auto_unpaid_remove_reason: string | null; paid_days: string
   gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]; exceptions: PayIssue[]; can_edit: boolean
 }
+export type ReopenRequest = {
+  id: string; version_before: number; reason: string; requested_by: string | null; requested_at: string
+  status: 'pending' | 'approved' | 'refused'; decided_by: string | null; decided_at: string | null
+  decision_note: string | null; changed_employees: { employee_id: string; employee_code: string; full_name: string }[] | null
+}
+export type PayrollAdjustment = {
+  id: string; employee: EmployeeListItem; source_month: string; days: string; amount: string
+  cause_type: string; cause_id: string | null; reason: string; created_at: string
+  settled_run_id: string | null; settled_at: string | null; settled_by_hand: boolean; settled_by_hand_note: string | null
+}
 export type RunDetail = RunSummary & {
   lines: PayLine[]; not_included: EmployeeListItem[]; manual_components: SalaryComponent[]
   events: { action: string; note: string | null; by: string | null; at: string }[]
-  settings: { lop_basis?: string; absent_as_unpaid?: boolean }; can_edit: boolean; can_finalize: boolean; can_reopen: boolean
+  reopen_requests?: ReopenRequest[]
+  waiting_adjustments?: PayrollAdjustment[]
+  settings: { lop_basis?: string; absent_as_unpaid?: boolean }
+  can_edit: boolean; can_submit: boolean; can_verify: boolean; can_approve: boolean; can_pay: boolean; can_return: boolean; can_reopen: boolean; can_decide_reopen?: boolean; can_download_bank: boolean
 }
 export type PayslipSummary = { month: string; version: number; released_at: string; gross: string; net: string }
 export type Payslip = {
@@ -795,17 +822,34 @@ export type Payslip = {
   gross: string; employer_costs: string; deductions: string; net: string; breakdown: BreakdownLine[]
 }
 
+/* Reimbursements */
+export type ReimbursementType = 'mobile_internet' | 'business_travel' | 'client_meeting' | 'other_pre_approved'
+export type ReimbursementStatus = 'submitted' | 'manager_approved' | 'returned' | 'rejected' | 'verified' | 'paid' | 'withdrawn'
+export type ReimbursementReceipt = { id: string; file_name: string; file_type: string; file_size: number; created_at: string }
+export type ReimbursementClaim = {
+  id: string; employee: EmployeeListItem; claim_type: ReimbursementType; expense_date: string; amount: string
+  business_purpose: string; project_client: string; pre_approved_by: string | null; pre_approved_on: string | null
+  status: ReimbursementStatus; manager_reviewer: string | null; manager_reviewed_at: string | null; manager_note: string | null
+  finance_reviewer: string | null; finance_reviewed_at: string | null; finance_note: string | null
+  payout_mode: 'payroll' | 'separate' | null; payroll_month: string | null; payroll_component_id: string | null
+  payroll_component_name: string | null; payment_date: string | null; bank_reference: string | null; paid_at: string | null
+  receipts: ReimbursementReceipt[]; can_edit: boolean; can_withdraw: boolean; can_manager_act: boolean; can_finance_act: boolean
+  created_at: string; updated_at: string
+}
+
 /* Training (Phase 9) */
 export type ProgramStatus = 'draft' | 'published' | 'archived'
-export type StepKind = 'document' | 'link' | 'text'
+export type StepKind = 'document' | 'link' | 'text' | 'quiz'
 export type TrainingState = 'not_started' | 'in_progress' | 'completed'
+export type QuizQuestion = { question: string; options: string[]; correct_index?: number }
 export type TrainingStep = {
   id: string; position: number; kind: StepKind; title: string; body: string | null; url: string | null
-  file_name: string | null; file_type: string | null; file_size: number | null
+  file_name: string | null; file_type: string | null; file_size: number | null; quiz_questions?: QuizQuestion[] | null
 }
 export type TrainingCounts = { assigned: number; not_started: number; in_progress: number; completed: number; overdue: number }
 export type ProgramListItem = {
-  id: string; title: string; description: string | null; status: ProgramStatus; for_new_joiners: boolean; due_days: number | null
+  id: string; title: string; description: string | null; status: ProgramStatus; for_new_joiners: boolean; is_mandatory?: boolean; due_days: number | null
+  pass_mark_percent?: number; max_attempts?: number
   step_count: number; counts: TrainingCounts; updated_at: string
 }
 export type Program = ProgramListItem & { steps: TrainingStep[]; created_by: string | null; created_at: string }
@@ -814,9 +858,21 @@ export type TrainingAssignment = {
   source: 'person' | 'department' | 'new_joiner'; assigned_at: string; assigned_by: string | null; due_date: string | null
   started_at: string | null; completed_at: string | null; completed_by: string | null; completed_by_hr: boolean; completion_note: string | null
   steps_done: number; steps_total: number; state: TrainingState; overdue: boolean; can_unassign: boolean; can_complete: boolean
+  attempts_used?: number; attempts_allowed?: number; best_score?: number | null; quiz_passed?: boolean; quiz_locked?: boolean; extra_attempts?: number
+  evidence_name?: string | null; refresher_reason?: string | null
 }
 export type TrainingStepProgress = TrainingStep & { done: boolean; done_at: string | null }
-export type TrainingDetail = TrainingAssignment & { description: string | null; steps: TrainingStepProgress[]; can_tick: boolean }
+export type TrainingDetail = TrainingAssignment & {
+  description: string | null; steps: TrainingStepProgress[]
+  quiz_attempts?: { id: string; step_id: string; attempt_number: number; score_percent: number; passed: boolean; submitted_at: string }[]
+  events?: { action: string; note: string | null; by: string | null; at: string }[]
+  can_tick: boolean
+}
+export type TrainingRecommendation = {
+  id: string; employee: EmployeeListItem; topic: string; reason: string
+  status: 'pending' | 'assigned' | 'not_now'; manager_name: string | null
+  decided_by: string | null; decided_at: string | null; decision_note: string | null; created_at: string
+}
 
 /* Dashboard (Phase 10) */
 export type Count = { label: string; count: number }
@@ -831,7 +887,7 @@ export type HrDashboard = {
   training: { open: number; overdue: number; completed_last_30_days: number } | null
   payroll: {
     last_finalized: MonthPay | null
-    current: { month: string; status: 'not_started' | 'draft' | 'finalized'; people: number; blocking: number; warnings: number }
+    current: { month: string; status: 'not_started' | RunStatus; people: number; blocking: number; warnings: number }
     trend: MonthPay[]
   } | null
   failed_invites?: { id: string; employee_id: string; full_name: string }[] | null

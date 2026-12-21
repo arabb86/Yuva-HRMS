@@ -17,9 +17,26 @@ import { Breakdown, Issues, errText, money, monthKey, monthName, num } from './s
 const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 
+const STATUS_META: Record<string, { label: string; tone: 'neutral' | 'attention' | 'good' }> = {
+  draft: { label: 'Being prepared', tone: 'attention' },
+  returned: { label: 'Returned to HR', tone: 'attention' },
+  submitted: { label: 'Waiting for Finance', tone: 'attention' },
+  verified: { label: 'Waiting for the Director', tone: 'attention' },
+  approved: { label: 'Waiting for payment', tone: 'attention' },
+  paid: { label: 'Paid', tone: 'good' },
+  finalized: { label: 'Paid', tone: 'good' },
+}
+
+const dueLabel = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
+}
+
 export function Runs() {
   const { can } = useAuth()
+  const qc = useQueryClient()
   const q = useQuery({ queryKey: ['payroll', 'runs'], queryFn: payApi.runs })
+  const handQ = useQuery({ queryKey: ['payroll', 'settle-by-hand'], queryFn: payApi.settleByHandList })
   const navigate = useNavigate()
   const toast = useToast()
   const [month, setMonth] = useState(lastMonth())
@@ -27,6 +44,11 @@ export function Runs() {
     mutationFn: () => payApi.startRun(month),
     onSuccess: (r) => navigate(`/hr/payroll/${monthKey(r.month)}`),
     onError: (e) => { if (e instanceof ApiError && e.code === 'run_exists') navigate(`/hr/payroll/${month}`); else toast('bad', errText(e)) },
+  })
+  const settleMut = useMutation({
+    mutationFn: (id: string) => payApi.settleByHand(id),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['payroll', 'settle-by-hand'] }); toast('good', 'Marked as settled by hand.') },
+    onError: (e) => toast('bad', errText(e)),
   })
   return (
     <div className="flex flex-col gap-6">
@@ -48,7 +70,9 @@ export function Runs() {
               <li key={r.id}>
                 <Link to={`/hr/payroll/${monthKey(r.month)}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-4 hover:bg-surface-2/60">
                   <span className="w-40 font-semibold">{monthName(r.month)}</span>
-                  <StatusPill tone={r.status === 'finalized' ? 'good' : 'attention'}>{r.status === 'finalized' ? (r.version > 1 ? `Finalised (v${r.version})` : 'Finalised') : (r.version ? 'Reopened' : 'Being prepared')}</StatusPill>
+                  <StatusPill tone={STATUS_META[r.status]?.tone ?? 'neutral'}>
+                    {r.status === 'paid' && r.version > 1 ? `Paid (v${r.version})` : (STATUS_META[r.status]?.label ?? r.status)}
+                  </StatusPill>
                   <span className="text-[13.5px] text-ink-2">{r.totals.people} {r.totals.people === 1 ? 'person' : 'people'}</span>
                   {r.totals.blocking > 0 && <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-bad"><AlertTriangle aria-hidden className="size-3.5" />{r.totals.blocking} to fix</span>}
                   <span className="tabular ml-auto text-[15px] font-bold">{money(r.totals.net)} <span className="text-[12.5px] font-normal text-ink-3">net</span></span>
@@ -58,6 +82,25 @@ export function Runs() {
           </ul>
         )}
       </Card>
+      {!!handQ.data?.length && (
+        <Card className="p-5">
+          <h2 className="mb-2 text-[15px] font-bold">Settle by hand (leavers)</h2>
+          <p className="mb-3 text-[13px] text-ink-3">Prior-month attendance or leave corrections for employees who have left with no open payroll run.</p>
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {handQ.data.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13.5px]">
+                <div>
+                  <span className="font-semibold">{a.employee.full_name} ({a.employee.employee_id})</span>
+                  <span className="text-ink-3"> · {monthName(a.source_month)} · {num(a.days)} day(s) · {money(a.amount)} · {a.reason}</span>
+                </div>
+                {can('payroll.manage') && (
+                  <Button size="sm" variant="secondary" busy={settleMut.isPending} onClick={() => settleMut.mutate(a.id)}>Mark settled</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </div>
   )
 }
@@ -73,9 +116,12 @@ export function RunPage() {
   const navigate = useNavigate()
   const q = useQuery({ queryKey: ['payroll', 'run', month], queryFn: () => payApi.run(month) })
   const [line, setLine] = useState<PayLine | null>(null)
-  const [dialog, setDialog] = useState<'finalize' | 'reopen' | 'delete' | null>(null)
+  const [dialog, setDialog] = useState<'submit' | 'verify' | 'approve' | 'pay' | 'return' | 'reopen' | 'refuse-reopen' | 'delete' | null>(null)
   const set = (r: RunDetail) => { qc.setQueryData(['payroll', 'run', month], r); qc.invalidateQueries({ queryKey: ['payroll', 'runs'] }) }
   const recalc = useMutation({ mutationFn: () => payApi.recalculate(month), onSuccess: (r) => { set(r); toast('good', 'Recalculated with the latest salaries and leave.') }, onError: (e) => toast('bad', errText(e)) })
+  const verifyRun = useMutation({ mutationFn: () => payApi.verify(month), onSuccess: (r) => { set(r); setDialog(null); toast('good', 'Verified. Sent to the Director for approval.') }, onError: (e) => toast('bad', errText(e)) })
+  const approveRun = useMutation({ mutationFn: () => payApi.approve(month), onSuccess: (r) => { set(r); setDialog(null); toast('good', 'Approved. Finance can now download the bank file and record payment.') }, onError: (e) => toast('bad', errText(e)) })
+  const approveReopenMut = useMutation({ mutationFn: () => payApi.approveReopen(month), onSuccess: (r) => { set(r); toast('good', 'Reopen approved. HR can now edit and resubmit the run.') }, onError: (e) => toast('bad', errText(e)) })
   const [dl, setDl] = useState<string | null>(null)
   const download = async (path: string, name: string) => {
     setDl(name)
@@ -96,23 +142,50 @@ export function RunPage() {
               <div className="flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em]">{monthName(r.month)}</h1>
-                  <StatusPill tone={r.status === 'finalized' ? 'good' : 'attention'}>{r.status === 'finalized' ? 'Finalised' : r.version ? 'Reopened' : 'Being prepared'}</StatusPill>
+                  <StatusPill tone={STATUS_META[r.status]?.tone ?? 'neutral'}>{STATUS_META[r.status]?.label ?? r.status}</StatusPill>
                   {r.version > 1 && <Tag>Version {r.version}</Tag>}
                 </div>
                 <p className="mt-1 text-[13.5px] text-ink-3">
-                  {r.status === 'finalized' ? <>Finalised by {r.finalized_by}, {r.finalized_at && formatDateTime(r.finalized_at)}. Payslips are released.</>
-                    : <>Unpaid days on a {r.settings.lop_basis === 'working' ? 'working-day' : 'calendar-day'} basis{r.settings.absent_as_unpaid ? ', absences counted' : ''}.</>}
+                  Salary due on {dueLabel(r.due_date)} · Unpaid days on a {r.settings.lop_basis === 'working' ? 'working-day' : 'calendar-day'} basis{r.settings.absent_as_unpaid ? ', absences counted' : ''}.
                 </p>
+                {(r.submitted_at || r.verified_at || r.approved_at || r.paid_at) && (
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-2">
+                    {r.submitted_at && <span>Submitted by {r.submitted_by ?? 'HR'}, {formatDateTime(r.submitted_at)}</span>}
+                    {r.verified_at && <span>Verified by {r.verified_by ?? 'Finance'}, {formatDateTime(r.verified_at)}</span>}
+                    {r.approved_at && <span>Approved by {r.approved_by ?? 'Director'}, {formatDateTime(r.approved_at)}</span>}
+                    {r.paid_at && <span>Paid by {r.paid_by ?? 'Finance'}, {formatDateTime(r.paid_at)}{r.transfer_date ? ` (transfer ${r.transfer_date}, ref ${r.bank_reference})` : ''}</span>}
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" busy={dl === `payroll-${month}.csv`} onClick={() => download(payApi.registerPath(month), `payroll-${month}.csv`)}><Download aria-hidden className="size-4" /> Register</Button>
-                {r.status === 'finalized' && manage && <Button variant="secondary" busy={dl === `bank-transfer-${month}.csv`} onClick={() => download(payApi.bankPath(month), `bank-transfer-${month}.csv`)}><Banknote aria-hidden className="size-4" /> Bank file</Button>}
+                {r.can_download_bank && <Button variant="secondary" busy={dl === `bank-transfer-${month}.csv`} onClick={() => download(payApi.bankPath(month), `bank-transfer-${month}.csv`)}><Banknote aria-hidden className="size-4" /> Bank file</Button>}
                 {manage && r.can_edit && <Button variant="secondary" busy={recalc.isPending} onClick={() => recalc.mutate()}><RefreshCw aria-hidden className="size-4" /> Recalculate</Button>}
                 {manage && r.can_edit && r.version === 0 && <Button variant="ghost" size="icon" aria-label="Delete this draft" onClick={() => setDialog('delete')}><Trash2 aria-hidden className="size-4" /></Button>}
-                {manage && r.can_edit && <Button disabled={!r.can_finalize} onClick={() => setDialog('finalize')}><Lock aria-hidden className="size-4" /> Finalise</Button>}
-                {manage && r.can_reopen && <Button variant="secondary" onClick={() => setDialog('reopen')}><RotateCcw aria-hidden className="size-4" /> Reopen</Button>}
+                {manage && r.can_edit && <Button disabled={!r.can_submit} onClick={() => setDialog('submit')}><Lock aria-hidden className="size-4" /> Send for verification</Button>}
+                {r.can_return && <Button variant="secondary" onClick={() => setDialog('return')}>Return to HR</Button>}
+                {r.can_verify && <Button onClick={() => setDialog('verify')}><CheckCircle2 aria-hidden className="size-4" /> Verify</Button>}
+                {r.can_approve && <Button onClick={() => setDialog('approve')}><CheckCircle2 aria-hidden className="size-4" /> Approve</Button>}
+                {r.can_pay && <Button onClick={() => setDialog('pay')}><Banknote aria-hidden className="size-4" /> Record payment</Button>}
+                {manage && r.can_reopen && <Button variant="secondary" onClick={() => setDialog('reopen')}><RotateCcw aria-hidden className="size-4" /> Ask to reopen</Button>}
               </div>
             </div>
+            {(() => {
+              const pending = r.reopen_requests?.find((rq) => rq.status === 'pending')
+              if (!pending) return null
+              return (
+                <div className="mt-4">
+                  <Banner kind="attention" title={`Reopen requested by ${pending.requested_by ?? 'HR'}: ${pending.reason}`}>
+                    {r.can_decide_reopen ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button size="sm" busy={approveReopenMut.isPending} onClick={() => approveReopenMut.mutate()}>Approve reopen</Button>
+                        <Button size="sm" variant="secondary" onClick={() => setDialog('refuse-reopen')}>Refuse</Button>
+                      </div>
+                    ) : 'Waiting for Finance or the Director to approve or refuse.'}
+                  </Banner>
+                </div>
+              )
+            })()}
             <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
               {([['People paid', String(t!.people) + (t!.on_hold ? ` (+${t!.on_hold} on hold)` : '')], ['Total CTC', money(t!.ctc)],
                 ['Employer contributions', money(t!.employer_costs)], ['Gross', money(t!.gross)], ['Deductions', money(t!.deductions)], ['Net pay', money(t!.net)]] as const).map(([l, v]) => (
@@ -174,6 +247,46 @@ export function RunPage() {
             </div>
           </Card>
 
+          {r.waiting_adjustments && r.waiting_adjustments.length > 0 && (
+            <Card className="p-5">
+              <h2 className="mb-2 text-[15px] font-bold">Prior-month adjustments</h2>
+              <ul className="divide-y divide-line rounded-xl border border-line">
+                {r.waiting_adjustments.map((a) => (
+                  <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[13.5px]">
+                    <span>
+                      <strong className="font-semibold">{a.employee.full_name}</strong> ({a.employee.employee_id}) · Adjustment for {monthName(a.source_month)}: {num(a.days)} day(s) · <span className="text-ink-3">{a.reason}</span>
+                    </span>
+                    <span className="tabular font-semibold">{money(a.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          {r.reopen_requests && r.reopen_requests.some((rq) => rq.status !== 'pending') && (
+            <Card className="p-5">
+              <h2 className="mb-2 text-[15px] font-bold">Adjustment records</h2>
+              <ul className="flex flex-col gap-2 text-[13.5px] text-ink-2">
+                {r.reopen_requests.filter((rq) => rq.status !== 'pending').map((rq) => (
+                  <li key={rq.id} className="rounded-xl bg-surface-2 px-4 py-3">
+                    <div className="font-semibold text-ink">
+                      {rq.status === 'approved' ? 'Reopened' : 'Reopen refused'} · {rq.reason}
+                    </div>
+                    <div className="text-[12.5px] text-ink-3">
+                      Asked by {rq.requested_by ?? 'HR'}, {rq.status} by {rq.decided_by ?? 'Reviewer'}
+                      {rq.decision_note ? ` (${rq.decision_note})` : ''}
+                    </div>
+                    {rq.changed_employees && (
+                      <div className="mt-1 text-[12.5px]">
+                        Changed people: {rq.changed_employees.length > 0 ? rq.changed_employees.map((e) => `${e.full_name} (${e.employee_code})`).join(', ') : 'None'}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           {r.events.length > 0 && (
             <Card className="p-5">
               <h2 className="mb-2 text-[15px] font-bold">History</h2>
@@ -184,8 +297,23 @@ export function RunPage() {
           )}
 
           {line && <LineDrawer run={r} line={r.lines.find((x) => x.id === line.id) ?? line} onClose={() => setLine(null)} onSaved={set} />}
-          {dialog === 'finalize' && <FinalizeDialog run={r} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Finalised. Payslips are released and everyone’s been emailed.') }} />}
-          {dialog === 'reopen' && <ReopenDialog month={month} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Reopened. Payslips already released stay until you finalise again.') }} />}
+          {dialog === 'submit' && <SubmitDialog run={r} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Sent to Finance for verification.') }} />}
+          <Dialog open={dialog === 'verify'} onClose={() => setDialog(null)} title={`Verify ${monthName(r.month)} payroll?`} description="This confirms the numbers match and sends the run to the Director for approval.">
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDialog(null)}>Cancel</Button>
+              <Button busy={verifyRun.isPending} onClick={() => verifyRun.mutate()}><CheckCircle2 aria-hidden className="size-4" /> Verify</Button>
+            </div>
+          </Dialog>
+          <Dialog open={dialog === 'approve'} onClose={() => setDialog(null)} title={`Approve ${monthName(r.month)} payroll?`} description="Finance will be able to download the bank-transfer file and record payment.">
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDialog(null)}>Cancel</Button>
+              <Button busy={approveRun.isPending} onClick={() => approveRun.mutate()}><CheckCircle2 aria-hidden className="size-4" /> Approve</Button>
+            </div>
+          </Dialog>
+          {dialog === 'return' && <ReturnDialog month={month} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Returned to HR.') }} />}
+          {dialog === 'pay' && <PayDialog month={month} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Payment recorded. Payslips are released.') }} />}
+          {dialog === 'reopen' && <ReopenDialog month={month} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Reopen request sent to Finance and the Director.') }} />}
+          {dialog === 'refuse-reopen' && <RefuseReopenDialog month={month} onClose={() => setDialog(null)} onDone={(x) => { set(x); setDialog(null); toast('good', 'Reopen request refused.') }} />}
           <Dialog open={dialog === 'delete'} onClose={() => setDialog(null)} title={`Delete the ${monthName(r.month)} draft?`} description="Nothing has been released. You can start the month again.">
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setDialog(null)}>Keep it</Button>
@@ -225,11 +353,11 @@ function LineDrawer({ run, line, onClose, onSaved }: { run: RunDetail; line: Pay
     <Drawer open onClose={onClose} title={line.employee.full_name}
       description={`${line.employee.employee_id} · ${monthName(run.month)} · paid ${num(line.paid_days)} of ${num(line.period_days)} days${unpaid ? ` (${num(unpaid)} unpaid)` : ''}`}
       footer={<>
-        {run.status === 'finalized' && <Button variant="secondary" onClick={async () => { try { await downloadFile(payApi.employeePdfPath(line.employee.id, monthKey(run.month)), `payslip-${line.employee.employee_id}-${monthKey(run.month)}.pdf`) } catch { toast('bad', 'No payslip was released for this person.') } }}><FileText aria-hidden className="size-4" /> Payslip PDF</Button>}
+        {run.status === 'paid' && <Button variant="secondary" onClick={async () => { try { await downloadFile(payApi.employeePdfPath(line.employee.id, monthKey(run.month)), `payslip-${line.employee.employee_id}-${monthKey(run.month)}.pdf`) } catch { toast('bad', 'No payslip was released for this person.') } }}><FileText aria-hidden className="size-4" /> Payslip PDF</Button>}
         {editable && <Button busy={m.isPending} onClick={() => m.mutate()}>Save and recalculate</Button>}
       </>}>
       <div className="flex flex-col gap-5">
-        {!line.can_edit && run.status === 'draft' && <Banner kind="info">This is your own pay. Another HR admin has to change it.</Banner>}
+        {!line.can_edit && (run.status === 'draft' || run.status === 'returned') && <Banner kind="info">This is your own pay. Another HR admin has to change it.</Banner>}
         <Issues items={line.exceptions} />
         {editable && (
           <div className="flex flex-col gap-3 rounded-2xl border border-line p-4">
@@ -271,23 +399,64 @@ function LineDrawer({ run, line, onClose, onSaved }: { run: RunDetail; line: Pay
 
 const month = (r: RunDetail) => monthKey(r.month)
 
-function FinalizeDialog({ run, onClose, onDone }: { run: RunDetail; onClose: () => void; onDone: (r: RunDetail) => void }) {
+function SubmitDialog({ run, onClose, onDone }: { run: RunDetail; onClose: () => void; onDone: (r: RunDetail) => void }) {
   const toast = useToast()
-  const m = useMutation({ mutationFn: () => payApi.finalize(month(run)), onSuccess: onDone, onError: (e) => toast('bad', errText(e)) })
+  const m = useMutation({ mutationFn: () => payApi.submit(month(run)), onSuccess: onDone, onError: (e) => toast('bad', errText(e)) })
   return (
-    <Dialog open onClose={onClose} title={`Finalise ${monthName(run.month)}?`}
-      description="The month is locked and payslips are released to everyone being paid, with an email to each.">
+    <Dialog open onClose={onClose} title={`Send ${monthName(run.month)} for verification?`}
+      description="The run is locked while Finance verifies and the Director approves it. Payslips are released only after payment is recorded.">
       <div className="flex flex-col gap-4">
         <dl className="grid grid-cols-2 gap-3 text-[14px]">
           <div className="rounded-xl bg-surface-2 px-4 py-3"><dt className="text-ink-2">People paid</dt><dd className="text-[18px] font-bold">{run.totals.people}</dd></div>
           <div className="rounded-xl bg-brand-soft px-4 py-3"><dt className="text-ink-2">Net pay</dt><dd className="tabular text-[18px] font-bold">{money(run.totals.net)}</dd></div>
         </dl>
-        {run.totals.warnings > 0 && <Banner kind="attention">{run.totals.warnings} {run.totals.warnings === 1 ? 'person has' : 'people have'} something to check (for example no bank account). You can still finalise.</Banner>}
+        {run.totals.warnings > 0 && <Banner kind="attention">{run.totals.warnings} {run.totals.warnings === 1 ? 'person has' : 'people have'} something to check (for example no bank account). You can still submit.</Banner>}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Not yet</Button>
-          <Button busy={m.isPending} onClick={() => m.mutate()}><CheckCircle2 aria-hidden className="size-4" /> Finalise and release</Button>
+          <Button busy={m.isPending} onClick={() => m.mutate()}><CheckCircle2 aria-hidden className="size-4" /> Send for verification</Button>
         </div>
       </div>
+    </Dialog>
+  )
+}
+
+function ReturnDialog({ month: m0, onClose, onDone }: { month: string; onClose: () => void; onDone: (r: RunDetail) => void }) {
+  const toast = useToast()
+  const [note, setNote] = useState('')
+  const m = useMutation({ mutationFn: () => payApi.returnRun(m0, note.trim()), onSuccess: onDone, onError: (e) => toast('bad', errText(e)) })
+  return (
+    <Dialog open onClose={onClose} title="Return payroll to HR?" description="HR can edit and resubmit the run.">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 3) m.mutate() }}>
+        <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} autoFocus placeholder="e.g. Missing deduction for one employee" />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="danger" busy={m.isPending} disabled={note.trim().length < 3}>Return to HR</Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function PayDialog({ month: m0, onClose, onDone }: { month: string; onClose: () => void; onDone: (r: RunDetail) => void }) {
+  const toast = useToast()
+  const today = new Date().toISOString().slice(0, 10)
+  const [transferDate, setTransferDate] = useState(today)
+  const [bankRef, setBankRef] = useState('')
+  const m = useMutation({
+    mutationFn: () => payApi.pay(m0, { transfer_date: transferDate, bank_reference: bankRef.trim() }),
+    onSuccess: onDone,
+    onError: (e) => toast('bad', errText(e)),
+  })
+  return (
+    <Dialog open onClose={onClose} title="Record salary payment" description="Payslips will be released and employees will be notified.">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (transferDate && bankRef.trim().length >= 2) m.mutate() }}>
+        <TextField label="Transfer date" type="date" max={today} value={transferDate} onChange={(e) => setTransferDate(e.target.value)} required />
+        <TextField label="Bank reference" value={bankRef} onChange={(e) => setBankRef(e.target.value)} autoFocus placeholder="e.g. UTR-20270205-01" required />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" busy={m.isPending} disabled={!transferDate || bankRef.trim().length < 2}>Record payment</Button>
+        </div>
+      </form>
     </Dialog>
   )
 }
@@ -295,14 +464,31 @@ function FinalizeDialog({ run, onClose, onDone }: { run: RunDetail; onClose: () 
 function ReopenDialog({ month: m0, onClose, onDone }: { month: string; onClose: () => void; onDone: (r: RunDetail) => void }) {
   const toast = useToast()
   const [reason, setReason] = useState('')
-  const m = useMutation({ mutationFn: () => payApi.reopen(m0, reason.trim()), onSuccess: onDone, onError: (e) => toast('bad', errText(e)) })
+  const m = useMutation({ mutationFn: () => payApi.askReopen(m0, reason.trim()), onSuccess: onDone, onError: (e) => toast('bad', errText(e)) })
   return (
-    <Dialog open onClose={onClose} title="Reopen this month?" description="For a correction. The original numbers are kept, and finalising again releases corrected payslips.">
+    <Dialog open onClose={onClose} title="Ask to reopen this month?" description="Finance or the Director must approve before you can edit. Only use this for payroll mistakes, not late attendance or leave.">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length >= 3) m.mutate() }}>
         <TextField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus placeholder="e.g. Bonus for Esha was entered wrongly" />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="danger" busy={m.isPending} disabled={reason.trim().length < 3}>Reopen</Button>
+          <Button type="submit" variant="danger" busy={m.isPending} disabled={reason.trim().length < 3}>Ask to reopen</Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function RefuseReopenDialog({ month: m0, onClose, onDone }: { month: string; onClose: () => void; onDone: (r: RunDetail) => void }) {
+  const toast = useToast()
+  const [note, setNote] = useState('')
+  const m = useMutation({ mutationFn: () => payApi.refuseReopen(m0, note.trim()), onSuccess: onDone, onError: (e) => toast('bad', errText(e)) })
+  return (
+    <Dialog open onClose={onClose} title="Refuse reopen request?" description="The payroll run will remain paid.">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (note.trim().length >= 3) m.mutate() }}>
+        <TextField label="Reason for refusing" value={note} onChange={(e) => setNote(e.target.value)} autoFocus placeholder="e.g. Use next month's adjustment instead" />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="danger" busy={m.isPending} disabled={note.trim().length < 3}>Refuse</Button>
         </div>
       </form>
     </Dialog>

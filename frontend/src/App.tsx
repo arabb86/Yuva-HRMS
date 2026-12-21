@@ -19,7 +19,9 @@ import { HomePage } from '@/features/home/HomePage'
 import { OnboardingListPage, OnboardingReviewPage } from '@/features/onboarding/HrOnboarding'
 import { ExitDetailPage, OffboardingListPage } from '@/features/offboarding/Offboarding'
 import { MyPayslipsPage, PayrollPage } from '@/features/payroll/pages'
+import { FinanceClaimsPage, HrClaimsPage, MyClaimsPage, TeamClaimsPage } from '@/features/reimbursements/ReimbursementsPages'
 import { HrTrainingPage, ProgramPage } from '@/features/training/Hr'
+import { RecommendTrainingPage } from '@/features/training/RecommendPage'
 import { MyTrainingDetailPage, MyTrainingPage } from '@/features/training/pages'
 import { HrRequestsPage } from '@/features/approvals/HrRequestsPage'
 import { RunPage } from '@/features/payroll/Runs'
@@ -116,8 +118,13 @@ export default function App() {
                 <Route path="/me/payslips" element={<RequirePermission permission="me.payslips"><MyPayslipsPage /></RequirePermission>} />
                 <Route path="/hr/payroll" element={<RequirePermission permission="payroll.read"><PayrollPage /></RequirePermission>} />
                 <Route path="/hr/payroll/:month" element={<RequirePermission permission="payroll.read"><RunPage /></RequirePermission>} />
+                <Route path="/me/reimbursements" element={<RequirePermission permission="me.reimbursements"><MyClaimsPage /></RequirePermission>} />
+                <Route path="/team/reimbursements" element={<RequirePermission permission="team.approve"><TeamClaimsPage /></RequirePermission>} />
+                <Route path="/finance/reimbursements" element={<RequirePermission permission="payroll.verify"><FinanceClaimsPage /></RequirePermission>} />
+                <Route path="/hr/reimbursements" element={<RequirePermission permission="reimbursements.manage"><HrClaimsPage /></RequirePermission>} />
                 <Route path="/hr/training" element={<RequirePermission permission="training.manage"><HrTrainingPage /></RequirePermission>} />
                 <Route path="/hr/training/:id" element={<RequirePermission permission="training.manage"><ProgramPage /></RequirePermission>} />
+                <Route path="/team/training/recommend" element={<RequirePermission permission="team.approve"><RecommendTrainingPage /></RequirePermission>} />
                 <Route path="/hr/offboarding" element={<RequirePermission permission="offboarding.manage"><OffboardingListPage /></RequirePermission>} />
                 <Route path="/hr/offboarding/:id" element={<RequirePermission permission="offboarding.manage"><ExitDetailPage /></RequirePermission>} />
                 <Route path="/approvals" element={<RequirePermission permission="approvals.hr_requests"><HrRequestsPage /></RequirePermission>} />

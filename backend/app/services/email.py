@@ -82,6 +82,7 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
         or template in TRAINING_EMAILS
         or template in ATTENDANCE_EMAILS
         or template in TIMESHEET_EMAILS
+        or template in REIMBURSEMENT_EMAILS
     ):
         subject, paragraphs = (
             ONBOARDING_EMAILS.get(template)
@@ -89,7 +90,8 @@ def _render(template: str, ctx: dict) -> tuple[str, str, str]:
             or PAYROLL_EMAILS.get(template)
             or TRAINING_EMAILS.get(template)
             or ATTENDANCE_EMAILS.get(template)
-            or TIMESHEET_EMAILS[template]
+            or TIMESHEET_EMAILS.get(template)
+            or REIMBURSEMENT_EMAILS[template]
         )(ctx, s)
         link = ctx.get("link") or f"{s.frontend_url}/login"
         text = f"Hello {ctx['full_name']},\n\n" + "\n\n".join(paragraphs) + f"\n\nSign in: {link}\n"
@@ -247,11 +249,95 @@ LEAVE_EMAILS = {
 
 
 PAYROLL_EMAILS = {
+    "payroll_submitted": lambda c, s: (
+        f"Payroll ready for verification: {c['month']}",
+        [f"HR has submitted the {c['month']} payroll run for Finance verification.",
+         "Sign in to Payroll to review and verify it."],
+    ),
+    "payroll_verified": lambda c, s: (
+        f"Payroll waiting for approval: {c['month']}",
+        [f"Finance has verified the {c['month']} payroll run.",
+         "Sign in to Payroll to review and approve it."],
+    ),
+    "payroll_approved": lambda c, s: (
+        f"Payroll approved for payment: {c['month']}",
+        [f"The Director has approved the {c['month']} payroll run.",
+         "Sign in to Payroll to download the bank-transfer file and record the payment."],
+    ),
+    "payroll_returned": lambda c, s: (
+        f"Payroll returned to HR: {c['month']}",
+        [f"{c['by']} returned the {c['month']} payroll run to HR.",
+         f"Note: {c['note']}",
+         "Sign in to Payroll to review and resubmit it."],
+    ),
+    "payroll_reopen_requested": lambda c, s: (
+        f"Reopen requested for {c['month']} payroll",
+        [f"{c['by']} asked to reopen the {c['month']} payroll run.",
+         f"Reason: {c['reason']}",
+         "Sign in to Payroll to approve or refuse the request."],
+    ),
+    "payroll_reopen_approved": lambda c, s: (
+        f"Payroll reopen approved: {c['month']}",
+        [f"{c['by']} approved reopening the {c['month']} payroll run.",
+         "Sign in to Payroll to edit and resubmit it."],
+    ),
+    "payroll_reopen_refused": lambda c, s: (
+        f"Payroll reopen refused: {c['month']}",
+        [f"{c['by']} refused reopening the {c['month']} payroll run.",
+         f"Note: {c['note']}"],
+    ),
+    "salary_change_submitted": lambda c, s: (
+        f"Pay change waiting for approval: {c['employee_name']}",
+        [f"{c['by']} added a salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}.",
+         "Sign in to Payroll to approve or return it."],
+    ),
+    "salary_change_approved": lambda c, s: (
+        f"Pay change approved: {c['employee_name']}",
+        [f"{c['by']} approved the salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}."],
+    ),
+    "salary_change_returned": lambda c, s: (
+        f"Pay change returned: {c['employee_name']}",
+        [f"{c['by']} returned the salary change for {c['employee_name']} ({c['employee_code']}) effective {c['effective_from']}.",
+         f"Note: {c['note']}"],
+    ),
     "payslip_ready": lambda c, s: (
         f"Your payslip for {c['month']}" + (" (corrected)" if c.get("corrected") else ""),
         [f"Your payslip for {c['month']} is ready." if not c.get("corrected") else
          f"HR has corrected payroll for {c['month']}. Your updated payslip is ready.",
          "Sign in and open My payslips to view or download it."],
+    ),
+}
+
+REIMBURSEMENT_EMAILS = {
+    "reimbursement_submitted": lambda c, s: (
+        f"Reimbursement claim submitted: {c['employee_name']}",
+        [f"{c['employee_name']} ({c['employee_code']}) submitted a reimbursement claim for {c['claim_type']} ({c['expense_date']}).",
+         "Sign in to review it."],
+    ),
+    "reimbursement_manager_approved": lambda c, s: (
+        f"Reimbursement claim approved by manager: {c['employee_name']}",
+        [f"{c['by']} approved {c['employee_name']} ({c['employee_code']})'s reimbursement claim.",
+         "Sign in to Finance to verify and arrange payment."],
+    ),
+    "reimbursement_returned": lambda c, s: (
+        f"Reimbursement claim returned: {c['expense_date']}",
+        [f"{c['by']} returned your reimbursement claim ({c['claim_type']}).",
+         f"Note: {c['note']}",
+         "Sign in to fix and resend it."],
+    ),
+    "reimbursement_rejected": lambda c, s: (
+        f"Reimbursement claim not approved: {c['expense_date']}",
+        [f"{c['by']} did not approve your reimbursement claim ({c['claim_type']}).",
+         f"Note: {c['note']}"],
+    ),
+    "reimbursement_verified": lambda c, s: (
+        f"Reimbursement claim verified: {c['expense_date']}",
+        [f"Finance ({c['by']}) verified your reimbursement claim ({c['claim_type']}).",
+         f"Payout: {c['payout_info']}."],
+    ),
+    "reimbursement_paid": lambda c, s: (
+        f"Reimbursement paid: {c['expense_date']}",
+        [f"Your reimbursement claim ({c['claim_type']}) has been paid."],
     ),
 }
 
@@ -262,6 +348,24 @@ TRAINING_EMAILS = {
          + "; ".join(c["titles"]) + ".",
          f"Please finish it by {c['due']}." if c.get("due") else "There is no due date.",
          "Sign in and open My training to start."],
+    ),
+    "training_overdue_reminder": lambda c, s: (
+        f"Training overdue: {c['title']}",
+        [f"Your assigned training ({c['title']}) was due on {c['due_date']}.",
+         "Please complete it as soon as possible."],
+    ),
+    "training_overdue_escalation_manager": lambda c, s: (
+        f"Overdue training: {c['employee_name']} — {c['title']}",
+        [f"{c['employee_name']} has not completed {c['title']}, which was due on {c['due_date']}."],
+    ),
+    "training_overdue_escalation_hr": lambda c, s: (
+        f"Overdue training escalated: {c['employee_name']} ({c['employee_code']}) — {c['title']}",
+        [f"{c['employee_name']} ({c['employee_code']}) has not completed {c['title']} (due {c['due_date']})."],
+    ),
+    "training_director_escalation": lambda c, s: (
+        f"Training non-compliance escalated: {c['employee_name']} ({c['employee_code']}) — {c['title']}",
+        [f"HR ({c['by']}) escalated overdue training for {c['employee_name']} ({c['employee_code']}): {c['title']}.",
+         f"Note: {c['note']}"],
     ),
 }
 

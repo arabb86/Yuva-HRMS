@@ -15,6 +15,7 @@ from app.services.leave import credit_everyone
 from app.services.notifications import prune_old
 from app.services.offboarding import complete_due_exits
 from app.services.onboarding import process_cancelled_onboarding_retention, send_due_probation_reminders, send_due_reminders
+from app.services.training import send_overdue_reminders_and_escalations
 
 log = logging.getLogger("yuva.jobs")
 
@@ -50,7 +51,11 @@ def run_once() -> int:
         log.info("sent %s cancelled-onboarding document purge warning(s)", len(warn_emails))
     if purged:
         log.info("purged documents for %s cancelled onboarding(s)", purged)
-    return len(emails) + len(probation_emails) + len(warn_emails)
+    with SessionLocal() as db:
+        tr_emails = send_overdue_reminders_and_escalations(db)
+    for email in tr_emails:
+        deliver(email)
+    return len(emails) + len(probation_emails) + len(warn_emails) + len(tr_emails)
 
 
 def start_background_scheduler() -> threading.Event:

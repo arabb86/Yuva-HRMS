@@ -17,6 +17,7 @@ from app.api.v1 import (
     offboarding,
     onboarding,
     payroll,
+    reimbursements,
     team,
     timesheets,
     training,
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(leave.router, prefix="/api/v1")
     app.include_router(timesheets.router, prefix="/api/v1")
     app.include_router(payroll.router, prefix="/api/v1")
+    app.include_router(reimbursements.router, prefix="/api/v1")
     app.include_router(training.router, prefix="/api/v1")
     app.include_router(dashboard.router, prefix="/api/v1")
     app.include_router(employees.router, prefix="/api/v1")

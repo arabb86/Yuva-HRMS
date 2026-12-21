@@ -159,6 +159,11 @@ class SalaryOut(BaseModel):
     monthly_ctc: Decimal
     overrides: dict[str, Override]
     note: str | None
+    approval_status: str
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
+    can_approve: bool = False
     created_by: str | None
     created_at: datetime
     can_delete: bool
@@ -170,6 +175,8 @@ class SalaryRow(BaseModel):
     upcoming: SalaryOut | None  # a revision from a future date
     monthly_gross: Decimal | None
     monthly_net: Decimal | None
+    not_paid_through_payroll: bool = False
+    waiting_approval: bool = False
 
 
 class SalaryDetail(BaseModel):
@@ -177,6 +184,11 @@ class SalaryDetail(BaseModel):
     history: list[SalaryOut]
     preview: PreviewOut | None  # the current salary, a full month
     can_edit: bool  # not your own
+    not_paid_through_payroll: bool = False
+
+
+class NotPaidIn(BaseModel):
+    not_paid_through_payroll: bool
 
 
 # ---------------------------------------------------------------- runs
@@ -198,8 +210,19 @@ class RunSummary(BaseModel):
     month: date
     status: RunStatus
     version: int
-    finalized_at: datetime | None
-    finalized_by: str | None
+    due_date: date
+    submitted_at: datetime | None = None
+    submitted_by: str | None = None
+    verified_at: datetime | None = None
+    verified_by: str | None = None
+    approved_at: datetime | None = None
+    approved_by: str | None = None
+    paid_at: datetime | None = None
+    paid_by: str | None = None
+    transfer_date: date | None = None
+    bank_reference: str | None = None
+    finalized_at: datetime | None = None
+    finalized_by: str | None = None
     totals: Totals
 
 
@@ -237,15 +260,58 @@ class EventOut(BaseModel):
     at: datetime
 
 
+class ReopenRequestOut(BaseModel):
+    id: uuid.UUID
+    version_before: int
+    reason: str
+    requested_by: str | None
+    requested_at: datetime
+    status: str
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    decision_note: str | None = None
+    changed_employees: list[dict] | None = None
+
+
+class AdjustmentOut(BaseModel):
+    id: uuid.UUID
+    employee: EmployeeListItem
+    source_month: date
+    days: Decimal
+    amount: Decimal
+    cause_type: str
+    cause_id: uuid.UUID | None = None
+    reason: str
+    created_at: datetime
+    settled_run_id: uuid.UUID | None = None
+    settled_at: datetime | None = None
+    settled_by_hand: bool = False
+    settled_by_hand_note: str | None = None
+
+
+class SettleByHandIn(BaseModel):
+    note: str | None = Field(default=None, max_length=300)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
 class RunDetail(RunSummary):
     lines: list[LineOut]
     not_included: list[EmployeeListItem]  # employed this month but no salary set
     manual_components: list[ComponentOut]
     events: list[EventOut]
+    reopen_requests: list[ReopenRequestOut] = []
+    waiting_adjustments: list[AdjustmentOut] = []
     settings: dict
     can_edit: bool
-    can_finalize: bool
+    can_submit: bool
+    can_verify: bool
+    can_approve: bool
+    can_pay: bool
+    can_return: bool
     can_reopen: bool
+    can_decide_reopen: bool = False
+    can_download_bank: bool
 
 
 class LineIn(BaseModel):
@@ -283,6 +349,25 @@ class ReasonIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
     clean = field_validator("reason")(classmethod(_strip))
+
+
+class ReturnRunIn(BaseModel):
+    note: str = Field(min_length=3, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
+class ReopenDecisionIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+    clean = field_validator("note")(classmethod(_strip))
+
+
+class PayRunIn(BaseModel):
+    transfer_date: date
+    bank_reference: str = Field(min_length=2, max_length=100)
+
+    clean = field_validator("bank_reference")(classmethod(_strip))
 
 
 class PayrollSettings(BaseModel):
