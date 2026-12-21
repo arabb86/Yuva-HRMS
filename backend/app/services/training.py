@@ -596,10 +596,10 @@ def complete(db: Session, a: TrainingAssignment, note: str, *, data: bytes, file
         raise bad_request("empty_file", "The evidence file is empty.", {"file": "Choose a file that isn’t empty."})
     if len(data) > mb * 1024 * 1024:
         raise bad_request("file_too_large", "The evidence file is too large.", {"file": f"Files can be up to {mb} MB."})
-    sniffed = _sniff(data, filename)
+    sniffed = emp_service._sniff(data)
     if sniffed is None:
         raise bad_request("unsupported_file", "That file type isn’t allowed.",
-                          {"file": "Upload a PDF, Word, Excel, PowerPoint, JPG or PNG file."})
+                          {"file": "Upload a PDF, JPG or PNG file."})
     ctype, ext = sniffed
     clean = emp_service._safe_filename(filename)
     key = storage.save(data, f"training/evidence/{a.id}", ext)

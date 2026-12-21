@@ -494,6 +494,40 @@ def test_f4_hr_actions_reasons_and_director_escalation(client):
     assert [m["To"] for m in email_service.OUTBOX] == ["divya.f4@example.com"]
 
 
+def test_f5_complete_refuses_docx_evidence(client):
+    import zipfile
+    from io import BytesIO
+
+    s = _setup(client)
+    h = s["hr"]
+    p = _steps(client, h, _program(client, h, title="Evidence Course")["id"])
+    _publish(client, h, p)
+    client.post(f"/api/v1/training/programs/{p['id']}/assign", headers=h, json={"employee_ids": [s["ids"]["emp"]]})
+    aid = client.get("/api/v1/me/training", headers=s["emp"]).json()[0]["id"]
+
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", "<w:document/>")
+    docx_bytes = buf.getvalue()
+
+    bad = client.post(
+        f"/api/v1/training/assignments/{aid}/complete",
+        headers=h,
+        data={"note": "External cert"},
+        files={"file": ("cert.docx", docx_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert bad.status_code == 400
+
+    ok = client.post(
+        f"/api/v1/training/assignments/{aid}/complete",
+        headers=h,
+        data={"note": "External cert"},
+        files={"file": ("cert.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+    )
+    assert ok.status_code == 200
+
+
 def test_f6_manager_recommends_training(client):
     s = _setup(client)
     h = s["hr"]
