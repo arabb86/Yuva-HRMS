@@ -206,6 +206,63 @@ def test_e2_manager_approval_404_no_manager_and_own_claim(client):
     assert client.post(f"/api/v1/reimbursements/{free_claim['id']}/approve", headers=hr_h, json={}).json()["status"] == "manager_approved"
 
 
+def test_e2_hr_blocked_with_active_manager_and_hr_claim_goes_to_named(client):
+    from sqlalchemy import select
+
+    from app.models import Employee, User
+
+    adm_code, _, _ = make_user(["super_admin"], name="Admin E2b", email="adm.e2b@example.com")
+    hr_code, _, hr_uid = make_user(["hr_admin"], name="Hema HR2", email="hema.e2b@example.com")
+    hr2_code, _, _ = make_user(["hr_admin"], name="Hema Two", email="hema2.e2b@example.com")
+    named_code, _, named_uid = make_user(["manager"], name="Dir Named", email="dir.e2b@example.com")
+    mgr_code, _, mgr_uid = make_user(["manager"], name="Manoj Mgr2", email="manoj.e2b@example.com")
+    emp_code, _, _ = make_user(["employee"], name="Esha Emp2", email="esha.e2b@example.com")
+
+    adm_h = auth(login(client, adm_code)["access_token"])
+    hr_h = auth(login(client, hr_code)["access_token"])
+    hr2_h = auth(login(client, hr2_code)["access_token"])
+    named_h = auth(login(client, named_code)["access_token"])
+    emp_h = auth(login(client, emp_code)["access_token"])
+
+    with SessionLocal() as db:
+        mgr_emp_id = db.scalar(select(Employee.id).where(Employee.full_name == "Manoj Mgr2"))
+        emp = db.scalar(select(Employee).where(Employee.full_name == "Esha Emp2"))
+        emp.reporting_manager_id = mgr_emp_id
+        db.commit()
+
+    today = att.org_today().isoformat()
+    claim = client.post(
+        "/api/v1/me/reimbursements",
+        headers=emp_h,
+        data={"claim_type": "business_travel", "expense_date": today, "amount": "1200", "business_purpose": "Train", "project_client": "Acme"},
+        files=[("receipts", ("train.pdf", _pdf_bytes(), "application/pdf"))],
+    ).json()
+    cid = claim["id"]
+
+    # Active manager exists -> HR gets 403 on approve, return, and reject
+    assert client.post(f"/api/v1/reimbursements/{cid}/approve", headers=hr_h, json={}).status_code == 403
+    assert client.post(f"/api/v1/reimbursements/{cid}/return", headers=hr_h, json={"note": "Missing receipt"}).status_code == 403
+    assert client.post(f"/api/v1/reimbursements/{cid}/reject", headers=hr_h, json={"note": "Missing receipt"}).status_code == 403
+
+    # Manager loses Manager role (no longer active manager) -> HR can approve (200)
+    with SessionLocal() as db:
+        mgr_user = db.get(User, mgr_uid)
+        mgr_user.roles = []
+        db.commit()
+    assert client.post(f"/api/v1/reimbursements/{cid}/approve", headers=hr_h, json={}).status_code == 200
+
+    # HR's own claim goes to the named person
+    assert client.put("/api/v1/admin/approvals/hr-requests", headers=adm_h, json={"user_id": str(named_uid)}).status_code == 200
+    hr_claim = client.post(
+        "/api/v1/me/reimbursements",
+        headers=hr_h,
+        data={"claim_type": "mobile_internet", "expense_date": today, "amount": "600", "business_purpose": "Net", "project_client": "Ops"},
+        files=[("receipts", ("net.pdf", _pdf_bytes(), "application/pdf"))],
+    ).json()
+    assert client.post(f"/api/v1/reimbursements/{hr_claim['id']}/approve", headers=hr2_h, json={}).status_code == 403
+    assert client.post(f"/api/v1/reimbursements/{hr_claim['id']}/approve", headers=named_h, json={}).json()["status"] == "manager_approved"
+
+
 def test_e3_finance_verify_payroll_and_separate_payment(client):
     from decimal import Decimal as D
 
