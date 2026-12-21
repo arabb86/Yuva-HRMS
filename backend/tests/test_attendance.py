@@ -734,9 +734,8 @@ def test_who_approves_attendance_requests(client):
     rm_hdr = auth(login(client, rm_code)["access_token"])
 
     today = svc.org_today()
-    mon = today - timedelta(days=today.weekday())
-    if mon > today:
-        mon -= timedelta(days=7)
+    # Last week's Monday, so both Monday and Tuesday are always in the past.
+    mon = today - timedelta(days=today.weekday() + 7)
     d1 = mon.isoformat()
     d2 = (mon + timedelta(days=1)).isoformat()
 
