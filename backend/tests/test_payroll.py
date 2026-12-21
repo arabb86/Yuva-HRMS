@@ -814,3 +814,70 @@ def test_d6_late_corrections_adjustments_and_leaver_settle_by_hand(client, monke
                               json={"note": "Settled in F&F"}).json()
         assert settled["settled_by_hand"] is True
     assert client.get("/api/v1/payroll/adjustments/settle-by-hand", headers=s["hr"]).json() == []
+
+
+def test_d6_adjustment_after_submit_not_lost_on_payment(client, monkeypatch):
+    from app.models import Holiday
+    from app.services import attendance as att_svc
+    from tests.test_attendance import _put_day
+
+    s = _setup(client)
+    fin_h, dir_h = _finance_and_director(client, s["admin"])
+    client.post("/api/v1/payroll/components/template", headers=s["hr"])
+    emp_id = s["ids"]["emp"]
+    client.post(f"/api/v1/payroll/salaries/{emp_id}", headers=s["hr"],
+                json={"annual_ctc": 624000, "effective_from": "2024-01-01"})
+    _approve_all_salaries(client, emp_id, dir_h)
+
+    workdays = [date(2026, 10, d) for d in range(1, 32) if date(2026, 10, d).weekday() != 6]
+    with SessionLocal() as db:
+        ensure_attendance_defaults(db)
+        while len(workdays) > 26:
+            hd = workdays.pop()
+            db.add(Holiday(name=f"Holiday {hd}", date=hd))
+        db.commit()
+    for d in workdays[2:]:
+        _put_day(emp_id, d, "10:00", "19:00")
+
+    # Pay Oct 2026 (workdays[0] and workdays[1] are absent)
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2026, 11, 15))
+    client.post("/api/v1/payroll/runs/2026-10", headers=s["hr"])
+    _complete_run(client, "2026-10", s["hr"], fin_h, dir_h, transfer_date="2026-11-05")
+
+    # Start Nov 2026 and send it for verification BEFORE the Oct correction
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2026, 12, 15))
+    client.post("/api/v1/payroll/runs/2026-11", headers=s["hr"])
+    assert client.post("/api/v1/payroll/runs/2026-11/submit", headers=s["hr"]).status_code == 200
+
+    # Correct Oct absence on workdays[0] -> +1 day adjustment (2,000) while Nov is submitted
+    assert client.put(f"/api/v1/attendance/employees/{emp_id}/days/{workdays[0].isoformat()}", headers=s["hr"],
+                      json={"check_in_time": "10:00", "check_out_time": "19:00", "note": "Late sync"}).status_code == 204
+
+    # Verify, approve and pay Nov 2026 -> adjustment must NOT be settled or on Nov payslip
+    assert client.post("/api/v1/payroll/runs/2026-11/verify", headers=fin_h).status_code == 200
+    assert client.post("/api/v1/payroll/runs/2026-11/approve", headers=dir_h).status_code == 200
+    assert client.post("/api/v1/payroll/runs/2026-11/pay", headers=fin_h,
+                       json={"transfer_date": "2026-12-05", "bank_reference": "UTR-NOV"}).status_code == 200
+    slip_nov = client.get("/api/v1/me/payslips/2026-11", headers=s["emp"]).json()
+    assert not any("Adjustment for October 2026" in b["name"] for b in slip_nov["breakdown"])
+
+    # Dec 2026 picks up the waiting +2,000 adjustment and pays it once
+    monkeypatch.setattr(att_svc, "org_today", lambda: date(2027, 1, 5))
+    dec_run = client.post("/api/v1/payroll/runs/2026-12", headers=s["hr"]).json()
+    assert len(dec_run["waiting_adjustments"]) == 1
+    assert D(dec_run["waiting_adjustments"][0]["amount"]) == D("2000.00")
+
+    # A second Oct correction after Dec was calculated blocks submit until recalculated (409)
+    assert client.put(f"/api/v1/attendance/employees/{emp_id}/days/{workdays[1].isoformat()}", headers=s["hr"],
+                      json={"check_in_time": "10:00", "check_out_time": "19:00", "note": "Second sync"}).status_code == 204
+    stale = client.post("/api/v1/payroll/runs/2026-12/submit", headers=s["hr"])
+    assert stale.status_code == 409
+    assert "Something changed since this run was calculated. Recalculate first." in stale.text
+
+    # Recalculating Dec includes both adjustments and allows submit + pay once
+    assert client.post("/api/v1/payroll/runs/2026-12/recalculate", headers=s["hr"]).status_code == 200
+    _complete_run(client, "2026-12", s["hr"], fin_h, dir_h, transfer_date="2027-01-05")
+    slip_dec = client.get("/api/v1/me/payslips/2026-12", headers=s["emp"]).json()
+    adj_lines = [b for b in slip_dec["breakdown"] if "Adjustment for October 2026" in b["name"]]
+    assert len(adj_lines) == 2
+    assert sum(D(b["amount"]) for b in adj_lines) == D("4000.00")

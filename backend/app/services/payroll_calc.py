@@ -175,8 +175,11 @@ def calculate(comps: list[Comp], annual_ctc: Decimal, factor: Decimal = Decimal(
     for adj in (adjustments or []):
         amt = rupees(Decimal(adj["amount"]))
         gross += amt
-        r.lines.append({"component_id": adj["code"], "code": adj["code"], "name": adj["name"], "kind": "earning",
-                        "basis": "Prior-month adjustment", "full": None, "amount": str(amt)})
+        entry = {"component_id": adj["code"], "code": adj["code"], "name": adj["name"], "kind": "earning",
+                 "basis": "Prior-month adjustment", "full": None, "amount": str(amt)}
+        if "id" in adj:
+            entry["adjustment_id"] = str(adj["id"])
+        r.lines.append(entry)
 
     def amount_for(c: Comp) -> Decimal:
         if c.method == "manual":
