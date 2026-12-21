@@ -1,10 +1,11 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, BookOpen, CheckCircle2, ChevronRight, PartyPopper } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 
 import * as trApi from '@/api/training'
-import type { TrainingAssignment, TrainingStepProgress } from '@/api/types'
-import { Banner, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui'
+import type { TrainingAssignment, TrainingDetail, TrainingStepProgress } from '@/api/types'
+import { Banner, Button, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui'
 import { useToast } from '@/components/toast'
 import { NotFound } from '@/features/shell/StatusPages'
 import { cx } from '@/lib/cx'
@@ -98,8 +99,9 @@ export function MyTrainingDetailPage() {
       {a.description && <Card className="mb-5 p-5"><p className="text-[14.5px] whitespace-pre-line text-ink-2">{a.description}</p></Card>}
       <ol className="flex flex-col gap-3">
         {a.steps.map((s, i) => (
-          <StepCard key={s.id} n={i + 1} s={s} canTick={a.can_tick} busy={m.isPending && m.variables?.step === s.id}
+          <StepCard key={s.id} n={i + 1} assignment={a} s={s} canTick={a.can_tick} busy={m.isPending && m.variables?.step === s.id}
             onTick={(done) => m.mutate({ step: s.id, done })}
+            onQuizSubmitted={(next) => { qc.setQueryData(['training', 'mine', id], next); void qc.invalidateQueries({ queryKey: ['training', 'mine'], exact: true }) }}
             download={() => downloadStep(trApi.myFilePath(a.id, s.id), s.file_name)} />
         ))}
       </ol>
@@ -108,11 +110,23 @@ export function MyTrainingDetailPage() {
   )
 }
 
-function StepCard({ n, s, canTick, busy, onTick, download }: {
-  n: number; s: TrainingStepProgress; canTick: boolean; busy: boolean; onTick: (done: boolean) => void; download: () => Promise<void>
+function StepCard({ n, assignment, s, canTick, busy, onTick, onQuizSubmitted, download }: {
+  n: number; assignment: TrainingDetail; s: TrainingStepProgress; canTick: boolean; busy: boolean
+  onTick: (done: boolean) => void; onQuizSubmitted: (next: TrainingDetail) => void; download: () => Promise<void>
 }) {
+  const toast = useToast()
   const K = KIND[s.kind].icon
   const id = `step-${s.id}`
+  const questions = s.quiz_questions ?? []
+  const [answers, setAnswers] = useState<Record<number, number>>({})
+  const quizMut = useMutation({
+    mutationFn: () => trApi.submitQuiz(assignment.id, s.id, questions.map((_, i) => answers[i])),
+    onSuccess: (next) => {
+      onQuizSubmitted(next)
+      toast(next.quiz_passed ? 'good' : 'bad', next.quiz_passed ? 'Quiz passed!' : 'Did not reach pass mark.')
+    },
+    onError: (e) => toast('bad', errText(e)),
+  })
   return (
     <li className={cx('rounded-2xl border bg-surface p-5 shadow-card', s.done ? 'border-good/40' : 'border-line')}>
       <div className="flex items-start gap-3">
@@ -121,9 +135,42 @@ function StepCard({ n, s, canTick, busy, onTick, download }: {
         <div className="min-w-0 flex-1">
           <h2 className="text-[16px] font-bold break-words">{s.title}</h2>
           <p className="mb-3 flex items-center gap-1.5 text-[12.5px] text-ink-3"><K aria-hidden className="size-3.5" />{KIND[s.kind].label}</p>
-          <StepContent step={s} download={download} />
+          {s.kind === 'quiz' ? (
+            <div className="flex flex-col gap-4">
+              <p className="text-[13px] text-ink-3">
+                Attempts used: {assignment.attempts_used ?? 0} of {assignment.attempts_allowed ?? 3}
+                {assignment.best_score != null ? ` · Best score: ${assignment.best_score}%` : ''}
+              </p>
+              {!s.done && !assignment.quiz_locked && questions.map((q, qi) => (
+                <fieldset key={qi} className="rounded-xl border border-line p-3.5">
+                  <legend className="px-1 text-[14px] font-semibold">{qi + 1}. {q.question}</legend>
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    {q.options.map((opt, oi) => (
+                      <label key={oi} className="flex cursor-pointer items-center gap-2 text-[13.5px]">
+                        <input type="radio" name={`q-${s.id}-${qi}`} checked={answers[qi] === oi} onChange={() => setAnswers((a) => ({ ...a, [qi]: oi }))} />
+                        <span>{opt}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+              {assignment.quiz_locked && !s.done && (
+                <Banner kind="bad" title="Quiz locked">You used all allowed attempts. Ask HR to allow another attempt.</Banner>
+              )}
+              {!s.done && !assignment.quiz_locked && (
+                <Button size="sm" className="self-start" busy={quizMut.isPending}
+                  disabled={questions.some((_, i) => answers[i] === undefined)} onClick={() => quizMut.mutate()}>
+                  Submit quiz
+                </Button>
+              )}
+            </div>
+          ) : (
+            <StepContent step={s} download={download} />
+          )}
           <div className="mt-4 border-t border-line pt-3">
-            {canTick ? (
+            {s.kind === 'quiz' ? (
+              <span className="text-[13px] text-ink-3">{s.done ? `Passed ${formatDateTime(s.done_at)}` : 'Pass the quiz to complete this step'}</span>
+            ) : canTick ? (
               <label htmlFor={id} className={cx('inline-flex cursor-pointer items-center gap-2.5 text-[14px] font-semibold', busy && 'opacity-60')}>
                 <input id={id} type="checkbox" checked={s.done} disabled={busy} onChange={(e) => onTick(e.target.checked)} className="size-[18px] accent-[var(--good)]" />
                 {s.done ? 'Done' : 'Mark as done'}
@@ -131,7 +178,7 @@ function StepCard({ n, s, canTick, busy, onTick, download }: {
             ) : (
               <span className="text-[13px] text-ink-3">{s.done ? `Done ${formatDateTime(s.done_at)}` : 'Not done'}</span>
             )}
-            {canTick && s.done && s.done_at && <span className="ml-3 text-[12.5px] text-ink-3">{formatDateTime(s.done_at)}</span>}
+            {s.kind !== 'quiz' && canTick && s.done && s.done_at && <span className="ml-3 text-[12.5px] text-ink-3">{formatDateTime(s.done_at)}</span>}
           </div>
         </div>
       </div>

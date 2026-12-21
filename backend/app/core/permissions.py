@@ -33,6 +33,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     "reimbursements.manage": "View and decide reimbursement claims (HR)",
     "timesheets.manage": "Administer and approve timesheets",
     "training.manage": "Manage training programs and assignments",
+    "training.escalations": "Receive escalated training non-compliance (Director)",
     "payroll.read": "View payroll runs and salary data",
     "payroll.manage": "Configure and run payroll",
     "payroll.verify": "Verify payroll and record salary payment (Finance)",
