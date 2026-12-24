@@ -150,7 +150,7 @@ Sources are written as: a decision ID (`D1`, `PA3`, `P17-05`); a Director policy
 | BR-TS-12 | Employees record daily activities: description, time in 15-minute steps, category, project optional. They can edit any day of the month until it is submitted; not future dates. A day whose activities differ from office time by more than 1 hour (HR setting), or a worked day with none, is flagged but doesn't block. | APPROVED | POL-002 §5; P17-13 |
 | BR-TS-13 | The month is submitted by the 3rd working day of the next month (Monday–Saturday, not holidays). Open problems are warnings, not blockers. After submitting, the month is locked for the employee. | APPROVED | POL-002 §6; P17-14 |
 | BR-TS-14 | Approval per month: the manager, then HR (`manager_approved` in between). Either returns it with a required comment (`returned`); the employee fixes and resubmits. No active manager: HR alone. HR's own month goes to the designated approver. Approval saves a snapshot of the month. | APPROVED | POL-002 §7; P17-15, P17-17 |
-| BR-TS-15 | Emails go to the manager on submit, to HR after the manager approves, to the employee when returned or approved, and to employees who haven't submitted on the deadline. After the deadline, unsubmitted months are listed for the manager and HR. Late timesheets never cut pay by themselves. | APPROVED | POL-002 §11; P17-15, P17-16 |
+| BR-TS-15 | Emails go to the manager on submit, to HR after the manager approves, to the employee when returned or approved, and to employees who haven't submitted on the deadline (built, but not yet scheduled to run: OD-40). After the deadline, unsubmitted months are listed for the manager and HR. Late timesheets never cut pay by themselves. | APPROVED | POL-002 §11; P17-15, P17-16 |
 | BR-TS-16 | A month never approved is a "check" problem in the payroll run, not a blocker; HR decides. | APPROVED | P17-16 |
 | BR-TS-17 | HR can reopen an approved month with a reason; it goes back to the employee, and every step is kept in the month's history and the audit log. | APPROVED | POL-002 §8; P17-17 |
 | BR-TS-18 | A leaver's final month is due by their last working day. They can submit it before the month ends; if they don't, HR can submit it for them with a note. | APPROVED | P17-18 |
@@ -467,6 +467,7 @@ Nothing here has an assumed answer. Where a recommendation was made earlier in t
 | OD-37 | Does an employee's inability to cancel approved leave also apply once the reporting manager has approved? | 1 |
 | OD-38 | Statutory earned leave, maternity leave days and eligibility, and leave encashment at separation (company's CA or lawyer; POL-001 §4, §8, §12). | 1 |
 | OD-39 | Build PA3, PA4, PA8 and the rest of PA9 for the late-correction adjustments, or record a decision that replaces them (BR-PY-59). | 7 |
+| OD-40 | The monthly timesheet deadline reminder (BR-TS-15) is built but no background job runs it. Schedule it before the first deadline, 3 Feb 2027 (a fix, not a business decision). | 3 |
 
 ### Technical items for the implementation plan (not business decisions)
 

@@ -1,11 +1,11 @@
 # YUVA HRMS: technical overview
 
-Short summary of how the system is built (13 Nov 2026). Features are in docs/FEATURES.md; business rules in docs/DECISIONS.md.
+Short summary of how the system is built (24 Dec 2026). Features are in docs/FEATURES.md; business rules in docs/DECISIONS.md.
 
 ## Architecture
 
 - **Modular monolith:** one backend application and one web app, with one PostgreSQL database.
-- **Modules:** auth, employees, onboarding, offboarding, attendance, leave, timesheets, payroll, training, dashboard and admin, each with its own models, rules and API.
+- **Modules:** auth, employees (with document requests), onboarding, offboarding, attendance, leave, timesheets (daily up to Dec 2026, monthly from Jan 2027), payroll, reimbursements, training, team (for managers), notifications, dashboard and admin, each with its own models, rules and API.
 - **REST API** under `/api/v1`. The web app talks only to this API.
 - **Single organisation**, not multi-tenant.
 
@@ -32,18 +32,18 @@ Short summary of how the system is built (13 Nov 2026). Features are in docs/FEA
 | Language | Python 3.13 |
 | Framework | FastAPI, run by Uvicorn |
 | Database access | SQLAlchemy 2 |
-| Database changes | Alembic migrations (11 so far) |
+| Database changes | Alembic migrations (52 on 21 Dec 2026, one chain) |
 | Validation | Pydantic v2 |
 | Settings | Environment variables (pydantic-settings) |
-| PDF payslips | ReportLab |
+| PDFs | ReportLab: payslips, the offer letter, and the relieving and experience letters |
 | Email | SMTP, branded HTML emails sent in the background with retries. Real email: Microsoft 365 (hr@yuva-ai.com, smtp.office365.com) with OAuth sign-in (client-credentials token, XOAUTH2), no mailbox password |
-| Background jobs | Built-in hourly scheduler (onboarding reminders, leave credits, completing exits); can run separately with `python -m app.jobs` |
+| Background jobs | Built-in scheduler (completing exits, leave credits, pruning notifications, onboarding and probation reminders, deleting a cancelled onboarding's documents, training overdue reminders and escalations); can run separately with `python -m app.jobs`. The monthly timesheet deadline reminder is built but not yet scheduled |
 | Linting | Ruff |
 
 ## Database and files
 
-- **PostgreSQL 16.**
-- Uploaded documents are stored on disk, outside the web folder. Every download goes through the API and is permission-checked.
+- **PostgreSQL 16.** The full schema is in docs/DATABASE_SCHEMA.md, regenerated after every database change.
+- Uploaded documents are stored on disk, outside the web folder (and in SharePoint when that is switched on). Every download goes through the API and is permission-checked.
 - Nothing is deleted: records are switched off or marked as exited instead.
 
 ## Security
@@ -60,7 +60,8 @@ Short summary of how the system is built (13 Nov 2026). Features are in docs/FEA
 ## Testing
 
 - **Backend:** 242 automated tests (pytest, 21 Dec 2026) covering business rules and permissions for every module. Ruff checks the code style.
-- **Web app:** 55 unit tests (Vitest) and ESLint; TypeScript checks on every build, plus browser walkthroughs of every module during development (Playwright).
+- **Web app:** 55 unit tests (Vitest) and oxlint; TypeScript checks on every build, plus browser walkthroughs of every module during development (Playwright).
+- **GitHub check:** on every push to main and every pull request, it runs the code-style checks, the backend tests, the web app lint, tests and build.
 
 ## Development setup
 

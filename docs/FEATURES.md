@@ -109,7 +109,7 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 - Employees record **daily activities** (what they worked on, time, category, project), for any day of the month until they submit. Days where activities and office time differ by more than 1 hour, or worked days with no activities, are flagged but don't block.
 - The month is submitted by the 3rd working day of the next month; open problems show as warnings. A leaver's final month is due by their last working day (HR can submit it with a note).
 - The manager approves, then HR; either can return it with a comment. Approved months are frozen; HR can reopen one with a reason.
-- Emails to the manager, HR and employee at each step and a reminder on the deadline. Late months are listed for the manager and HR; they never cut pay by themselves.
+- Emails to the manager, HR and employee at each step. (The deadline reminder email is built but not yet scheduled to run; see Not yet done.) Late months are listed for the manager and HR; they never cut pay by themselves.
 - Reports by person, project and category, with a CSV of every activity.
 
 ## Payroll
@@ -186,5 +186,6 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
   Real email through Microsoft 365 is set up and works from the local system; links in emails open the portal only once it's hosted.
 - **Check-in from the new office static IP:** HR adds it once ACT provides it.
 - **Late-correction adjustments:** HR approval of each adjustment, carrying forward what can't be recovered, an employee page for adjustments, and the reason on the payslip (confirmed on 26 Nov as PA3, PA4, PA8, PA9; not built yet).
+- **Timesheet deadline reminder:** the email is built, but the background job doesn't run it yet, so nobody is reminded on the 3rd working day. Needed before 3 Feb 2027.
 - **Waiting on the CA or lawyer:** statutory earned leave, maternity leave days, leave encashment at separation, statutory rates, statutory bonus and gratuity tracking.
 - **Listed on 5 Dec, not rechecked since:** the Director's signature image and sample offer letter (HR uploads them in Onboarding settings); two small screens (Fresher / experience in the profile edit drawer, and the "Experienced only" and "Address differs" options in document type settings); a walk-through of one onboarding and one invite on a test copy before going live.
