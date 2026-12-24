@@ -1,6 +1,6 @@
 # YUVA HRMS: features at a glance
 
-The HR system built for YUVA Intelli AI Solutions Pvt Ltd. Short summary of what it does today (24 Dec 2026). The rules follow the Director's approved policies in docs/policies/.
+The HR system built for YUVA Intelli AI Solutions Pvt Ltd. Short summary of what it does today (24 Dec 2026; everything below is in `main`). The rules follow the Director's approved policies in docs/policies/.
 Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 
 ## Who uses it
@@ -26,50 +26,54 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 ## Signing in and security
 
 - Sign in with the Employee ID (YIS0001, YIS0002…) and a password.
-- New people get an invite email with their Employee ID and a temporary password, and must choose their own password first.
+- New people get an invite email with their Employee ID and a temporary password (valid 72 hours), and must choose their own password first.
 - Forgot password: a reset link by email, valid for 30 minutes.
-- Account locks for 15 minutes after 5 wrong passwords.
+- Account locks for 15 minutes after 5 wrong passwords. Sign-in and Forgot password are also limited per network address.
 - Short sessions that renew while you use the app. Everyone sees only what their role allows, checked on the server.
 - Sensitive details (PAN, bank account) are encrypted and shown masked. Every full view is logged.
 - Every important action is recorded in the audit log.
 
 ## Home
 
-- **Everyone:** a greeting with the Employee ID badge. Employees have their own check-in card at the top; HR's is in My Space.
-- **HR:** a dashboard showing what's waiting (leave, timesheets, attendance requests, onboardings, resignations), today's attendance, payroll status, joiners and leavers.
-- **Employee:**
-  - Anything to do: timesheets not sent, training to finish
-  - Leave balances, the next holiday and the latest payslip
+- **Everyone:** a greeting with the Employee ID badge, and the in-app notification bell.
+- **HR:** what's waiting (leave HR must decide, timesheets, attendance requests, onboardings, resignations, document requests), failed invite emails with links to each person, final settlements due, today's attendance, payroll status, joiners and leavers.
+- **Employee:** check-in card, this week, my requests, leave balances, training and the latest payslip. Before the joining date, a Getting started card highlights training to do.
 
 ## Employees
 
-- Employee directory with search, filters (department, employment type, status) and sorting.
-- Full profile: personal, contact, address, emergency contacts, job, bank details and documents.
+- Employee directory with search, filters (department, employment type, status, manager) and sorting.
+- Full profile: personal, contact, address, emergency contacts, job, bank details, documents and probation end date (new hires).
 - Employees edit their own mobile, address and emergency contacts. Everything else is HR-only.
 - Departments and designations set up by HR on the Organisation page.
-- Documents (PDF, JPG, PNG up to 10 MB) are stored securely, and every download is permission-checked.
+- Documents (PDF, JPG, PNG up to 10 MB) are stored securely (and in SharePoint when that is switched on); every download is permission-checked.
+- **Document requests (15 Dec 2026):** HR never uploads for an employee. HR can delete a document (with a reason) and ask for a new one, or request one never uploaded; the employee uploads it and HR verifies or rejects it. HR views documents in the app and can't download them; the employee can view and download their own.
 
 ## Onboarding
 
-- HR adds a new hire, and the system creates their Employee ID and emails the invite.
-- HR chooses the new hire's role(s) when adding them (Employee by default; any role except System Admin) and can change them until onboarding is complete. After that, only the System Admin changes roles. Strong roles HR gives (for example HR Admin) are flagged on the System Admin's Home to check.
-- The new hire fills in their details and uploads documents online, then sends it to HR.
-- HR verifies or rejects each document and sends it back with a note if anything needs fixing.
-- When everything is correct, HR releases the offer letter: emailed to the new hire as a PDF with their name and the date.
-- The new hire signs it digitally and uploads it; HR approves the signed copy and the account becomes active. Until then the account is temporary and locked.
-- One reminder email before the joining date, if onboarding isn't finished (the timing can be changed).
-- **Invites (5 Dec 2026):** for anyone who hasn't signed in yet (new hires and "Already works here" staff), HR sees the invite status on the profile and onboarding page and can **Send a reminder** (no password; the first one keeps working) or **Send a new invite** (replaces the password, confirmed first while it still works). Failed invite emails are listed on HR's Home.
-- HR decides which document types are required.
-- Trainings marked for new joiners are assigned automatically when onboarding is completed.
+- **Only HR starts onboarding.** The joining date must be at least 3 days after today. HR chooses Fresher or Experienced (with years and months of experience) and the new hire's roles. The system creates the Employee ID and emails the invite.
+- **The new hire fills in** personal, contact, address, emergency, bank details and PAN, and uploads documents. They tick "Address differs from Aadhaar" when it does.
+- **Documents:** 14 types. Mandatory: photo, Aadhaar, PAN, 10th, 12th/Diploma, graduation, bank proof; address proof only when the address differs from Aadhaar; previous company offer letter, relieving/experience letter and last 3 payslips for experienced hires only. Optional: post-graduation, UAN, passport.
+- **HR verifies** each document and sends it back with a note if anything needs fixing. All documents come before the offer letter.
+- **Offer letter:** HR writes it in the editor; it is placed on the YUVA letterhead with the Director's name, designation and scanned signature, and emailed as a PDF.
+- **The new hire uploads a signed scanned copy** (PDF, JPG or PNG). New-joiner training is assigned at that moment.
+- **HR alone activates**, and only when: the signed copy is approved, a reporting manager is chosen, the yearly CTC is entered, bank details are complete and new-joiner training is finished. The manager gets one email with the new joiner's details.
+- **Probation:** 3 months, for new hires who go through onboarding only. HR gets one email 7 days before it ends.
+- **Change joining date or cancel** (new hires only): a new date voids the offer letter; cancelling (with a reason) closes the login at once. A cancelled candidate's documents are deleted 7 days later, with a warning to HR 2 days before.
+- **Invites:** for anyone who hasn't signed in yet, HR can **Send a reminder** (no password; the first one keeps working) or **Send a new invite** (replaces the password; HR confirms first while it still works). Failed invite emails are listed on HR's Home.
+- One reminder email before the joining date, if onboarding isn't finished.
 
 ## Offboarding
 
-- Employees can submit a resignation, and HR accepts or declines it. HR can also start an exit.
-- Records the notice date, asked-for and agreed last working day.
-- Exit checklist (handover, laptop, ID card, system access, exit interview, final settlement), ticked by HR.
+- Employees submit a resignation from their profile. The manager or HR accepts it (whoever acts first); only HR declines. HR can also start an exit. An email goes out on acceptance.
+- **Notice:** 60 days (a setting). An earlier last day is a buy-out request, decided by the manager (HR if there's none).
+- After acceptance, the employee can ask to withdraw; HR decides.
+- **Absconding:** an exit type, and a flag after 7 working days of absence, counted from the attendance go-live (1 Jan 2027). No letters; never rehired.
+- **Exit checklist:** 8 items with owners (Manager, HR, HR after Finance) and required files; the letters only once every item is ticked. HR sees all checklist files, a manager only those on Manager items.
+- **Letters:** separate relieving and experience letters with the Director's signature, released by HR and emailed as PDFs.
+- **Final settlement** due 60 days after the last working day, with an alert on HR's Home.
 - Sign-in switches off automatically after the last working day.
-- **Relieving and experience letter:** HR releases it by hand from the last working day; it's emailed to the leaver's personal email as a PDF and kept in their documents. HR can preview, email it again or reissue it.
-- Records are never deleted. A rehire gets a new Employee ID.
+- **Rehire:** a former employee who resigned with full notice or an approved buy-out can be rehired with a new Employee ID, linked to the old record, always through onboarding.
+- Records are never deleted (except a cancelled onboarding's documents).
 
 ## Attendance
 
@@ -183,3 +187,4 @@ Business rules and their reasons are in the decision log (docs/DECISIONS.md).
 - **Check-in from the new office static IP:** HR adds it once ACT provides it.
 - **Late-correction adjustments:** HR approval of each adjustment, carrying forward what can't be recovered, an employee page for adjustments, and the reason on the payslip (confirmed on 26 Nov as PA3, PA4, PA8, PA9; not built yet).
 - **Waiting on the CA or lawyer:** statutory earned leave, maternity leave days, leave encashment at separation, statutory rates, statutory bonus and gratuity tracking.
+- **Listed on 5 Dec, not rechecked since:** the Director's signature image and sample offer letter (HR uploads them in Onboarding settings); two small screens (Fresher / experience in the profile edit drawer, and the "Experienced only" and "Address differs" options in document type settings); a walk-through of one onboarding and one invite on a test copy before going live.
