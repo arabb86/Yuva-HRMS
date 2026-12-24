@@ -27,13 +27,13 @@ the code does not assume an answer.
 | Record retention | Kept indefinitely; nothing is deleted |
 | Office | One office: Synosoft Building, 2nd floor, Lakdipul, near Chicha's Restaurant (6 Nov 2026) |
 | Office network | Public IP from ACT Fibernet: 183.83.38.235 and the IPv6 range 2406:b400:d13:4434::/64, entered as starting values; HR can change them. A static IP is being bought from ACT (11 Nov 2026); HR enters it in Attendance → Settings and switches the old address off |
-| General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off |
+| General shift | Monday to Friday 10:00 am – 7:00 pm; every Saturday 10:00 am – 2:00 pm (half day); Sunday weekly off. **Saturday replaced 18 Dec 2026**: a full day, 10:00 am – 7:00 pm (P17-01) |
 | Other shifts | HR can create shifts and assign one to any employee; everyone else follows the default |
 | Shift form (13 Nov 2026) | “Same hours for every working day” fills start, end, full day and half day once and copies them to every ticked day; HR then changes any day that differs (a shorter Saturday). A day’s full and half day follow its new times unless HR had set them differently. An end time before the start is flagged |
 | Holidays | HR adds and removes them; none are preset |
 | Salary basis | The employee record holds the yearly CTC. Payroll: CTC − employer contributions = gross; gross − employee deductions = net pay; the full breakdown is stored and shown on the payslip (tech lead, 10 Nov 2026) |
 | Statutory deductions | PF, ESI, Professional Tax and TDS are all built, switched off until HR or the accountant confirms and enters the rates (10 Nov 2026) |
-| Unpaid days | Calendar-day basis by default (monthly pay ÷ days in the month); HR can switch to working days (10 Nov 2026) |
+| Unpaid days | Calendar-day basis by default (monthly pay ÷ days in the month); HR can switch to working days (10 Nov 2026). **Replaced 20 Dec 2026** by working days (P17-28) |
 | Who runs payroll | HR Admin prepares; Finance verifies (`payroll.verify`) and records payment; Director approves (`payroll.approve`). System Admin has no payroll access (updated 20 Dec 2026) |
 | Payroll month and payslips | Calendar month, scheduled salary payment on the 5th of the next month; payslips released only after payment (`paid`) (updated 20 Dec 2026) |
 | Timesheets | Daily; time logged against projects and task categories (both set up by HR); HR approves (11 Nov 2026); a day is flagged when its hours and the time in the office differ by more than 1 hour; the standard draft / sent / approved / sent back flow (10 Nov 2026) |
@@ -187,14 +187,14 @@ the code does not assume an answer.
 | The new static IP address from ACT, to be entered by HR | Before go-live |
 | Should "left early" be flagged? (switched off until decided) | Any time |
 | Email notifications for attendance requests (today they show in the app only) | Any time |
-| Leave types and their rules (HR enters them in the app; check against the Telangana Shops and Establishments Act) | Before go-live |
-| Should a Saturday (half-day shift) count as a half day of leave? Today it counts as one day | Any time |
+| Leave types are set by POL-001 (Sick and Casual Leave 12 days each, quarterly; Paternity 5; Maternity as per law; Leave Without Pay), and HR enters them in the app. Still open with the CA: statutory earned leave (L4), maternity days and eligibility (L8), leave encashment at separation (L12) | Before go-live |
+| ~~Should a Saturday (half-day shift) count as a half day of leave?~~ No longer applies: Saturday is a full day from 18 Dec 2026 (P17-01) | — |
 | Statutory rates and which apply (PF, ESI, PT, TDS): confirm with your accountant, then switch them on | Before the first payroll |
 | Salary component structure and proportions (the example is only a starting point) | Before the first payroll |
 | What the trainings contain (HR adds them in the app when decided) | Any time |
-| Training reminders before the due date (today: one email on assignment, overdue shown in the app) | Any time |
+| Training reminders before the due date (overdue reminders and escalation are built: P17-38) | Any time |
 | The System Admin's own record: if they're also a member of staff, another System Admin gives their account the Employee role too (for their own leave, attendance and payslips); until then they're left out of HR's lists | Before go-live |
-| Leave encashment, overtime, reimbursements, advances | When needed (manual items cover them for now) |
+| Leave encashment and overtime pay (reimbursements are built: P17-32 to P17-35; no advances: P17-29) | When needed (manual items cover them for now) |
 
 ## Leave rules confirmed on 25 Nov 2026
 
@@ -271,3 +271,76 @@ The proposed designs are in BUSINESS_RULES.md section 7.6.
 | Send a new invite | A new temporary password; the old one stops working at once; a fresh 72 hours. Within the 72 hours HR confirms first, because the earlier password stops working |
 | Why two actions | Temporary passwords are stored scrambled (hashed), so the first one can never be sent again; it also expires after 72 hours |
 | Failed invite emails | Shown on HR's Home with links to each profile, no longer on the System Admin's Home |
+
+## Director's policies and build decisions (17–21 Dec 2026)
+
+On 17 Dec 2026 the Director approved four HR policies, now in [policies/](policies/README.md): Leave and Attendance (POL-001), Timesheet and Working Hours (POL-002), Compensation and Payroll (POL-003) and Employee Training and Development (POL-004). Every business rule must match them (`AGENTS.md` section 1). Where a policy was silent, Abdul decided on 18, 20 or 21 Dec. Rows above this heading stand as history; the last column names what each decision replaces. "L5" means POL-001 section 5, "T6" POL-002 section 6, "P11" POL-003 section 11, "TR7" POL-004 section 7. All are built and merged on `main` (21 Dec 2026).
+
+### Attendance and leave (POL-001, POL-002; settled 18 Dec)
+
+| ID | Decision | Source | Replaces or affects |
+| --- | --- | --- | --- |
+| P17-01 | Saturday is a full working day, 10:00 am – 7:00 pm, on the General shift (full day 9 h, half day 4 h, late after 30 minutes). Only the default shift is changed, and only where HR hadn't edited it. | T3 | "General shift" (Saturday half day) |
+| P17-02 | An employee can't correct a day once its timesheet is approved: the day's timesheet up to Dec 2026, the month's timesheet from Jan 2027. Kept in one function, `timesheet_locked()`. Still the current or previous month only. | T8 | "Corrections" (day's timesheet) |
+| P17-03 | HR chooses who approves attendance requests in Attendance settings: "Manager or HR, whoever acts first" (default), "Manager only" (HR for people without a manager) or "HR only". Applies to new requests. | T8 | D1 for attendance requests only |
+| P17-04 | Absent days are deducted only after the employee could correct them: after the 3rd working day of the next month; from Jan 2027, once that month's timesheet is approved. Before that they show as "Absent, still correctable". | T11 | "Absent days unpaid" (deducted at once) |
+| P17-05 | Sick and Casual Leave are credited quarterly from 1 Jan 2027: 3 days on 1 Jan, 1 Apr, 1 Jul and 1 Oct. New joiners get 1 day per month left in the joining quarter, counting the joining month only if they join by the 15th. December 2026 stays on the old rule. | L5; 18 Dec | Leave rules 25 Nov (Sick Leave 1.5 a month; no credit in the joining month) from 1 Jan 2027 |
+| P17-06 | When HR changes a leave type's credit method, HR chooses "now" or "from the next leave year". | 18 Dec | |
+| P17-07 | The reporting manager alone approves ordinary leave; the decision is final. No active manager: HR. HR can still step in on a waiting request. HR's own leave goes to the chosen person. | L9 | D1 for leave (either approver, first wins) |
+| P17-08 | Exceptions go to the manager, then HR: leave beyond the available balance, or starting before today. On HR's approval the balance covers the first days and the rest becomes **Leave Without Pay**; the balance never goes below zero. The unpaid days are the last days of the leave, counted by date in payroll, and a partial cancel removes them first (review fix, 19 Dec). | L4, L9; 18 Dec | "Refused unless allowed" for low balance |
+| P17-09 | Minimum notice per leave type ("Apply at least N days before"): Casual Leave 1 day, Sick Leave 0. | L7, L9 | |
+| P17-10 | The reporting manager can cancel a direct report's approved leave with a reason, as HR can. | L11; 18 Dec | "After HR approves, only HR can cancel" (25 Nov) |
+| P17-11 | HR's "waiting for a decision" leave counter counts only requests HR must decide (exceptions after the manager, people with no active manager, requests sent to the named person). | 19 Dec review | |
+
+### Timesheets (POL-002; settled 18 and 20 Dec)
+
+| ID | Decision | Source | Replaces or affects |
+| --- | --- | --- | --- |
+| P17-12 | From Jan 2027 the timesheet is **monthly**, built by the system from attendance, leave and holidays; employees don't type hours. Days up to 31 Dec 2026 stay on the daily timesheet, then become read-only. | T4; 18 Dec | "Timesheets" (daily, hours typed) from Jan 2027 |
+| P17-13 | Employees record daily activities: description, time spent (15-minute steps), category, project optional. Editable until the month is submitted; no future dates. A day whose activity time differs from office time by more than 1 hour, or a worked day with no activities, is flagged but doesn't block. | T5; 18 Dec | |
+| P17-14 | The month is submitted by the 3rd working day of the next month (Monday–Saturday, not holidays). Open problems are warnings, not blockers. | T6; 18 Dec | |
+| P17-15 | Approval per month: manager, then HR. Either returns it with a comment (status `returned`). No manager: HR alone. Emails to the manager on submit, to HR after the manager approves, to the employee when returned or approved, and a reminder on the deadline. | T7; 18 Dec | D1 for timesheets (one-step) |
+| P17-16 | Late timesheets are listed for the manager and HR after the deadline and never cut pay by themselves. A month never approved is a "check" problem in payroll, not a blocker. | T11; 18 Dec | |
+| P17-17 | HR can reopen an approved month with a reason; every step stays in the month's history. Approved months are kept as a snapshot. | T8 | |
+| P17-18 | A leaver's final month is due by their last working day; they can submit it before the month ends, and if they don't, HR can submit it for them with a note. | 20 Dec (built before confirmation; accepted at merge) | |
+
+### Payroll (POL-003; settled 20 Dec)
+
+| ID | Decision | Source | Replaces or affects |
+| --- | --- | --- | --- |
+| P17-19 | A run goes through four steps: HR prepares (`draft`) and sends it for verification (`submitted`); Finance verifies (`verified`); the Director approves (`approved`); Finance records the payment with the transfer date and bank reference (`paid`). Finance or the Director can return it to HR with a note (`returned`). | P6 | "Who runs payroll" (HR finalises alone, 10 Nov); PA3's note that runs have no approval step |
+| P17-20 | Finance and the Director are permissions (`payroll.verify`, `payroll.approve`) given through custom roles to anyone; more than one person can hold each. | 20 Dec | |
+| P17-21 | Prepare, verify and approve need three different people on one run; the same Finance person may verify and pay. | P6 (separate parties); 20 Dec | |
+| P17-22 | Finance and the Director may verify and approve a run that includes their own pay, because they can't change any line. | 20 Dec | |
+| P17-23 | Payslips and payslip emails are released only when the run is `paid`. The bank file is available from `approved`. Salary is due on the 5th of the next month. | P5, P6 | "Finalising" (payslips at once) |
+| P17-24 | A run is locked from "Send for verification". A late attendance or leave correction never reopens it: the difference goes into the next open run as an adjustment, at the per-day amount of the month it belongs to (monthly amount ÷ that month's working days), both ways. Someone who has left with no later run is listed for HR to settle by hand. | P12 (reopen not required); 20 Dec | PA10 route kept; see the gaps against PA3, PA4, PA8, PA9 below |
+| P17-25 | Reopening a paid run is only for mistakes in the payroll itself (wrong salary or calculation): HR asks with a reason, and Finance or the Director approves (one is enough); nobody approves their own request. Corrected payslips are a new version, with an adjustment record of who changed. | P12; 20 Dec | "Corrections" (HR reopens alone) |
+| P17-26 | Every salary change needs the Director's approval (`payroll.approve`) before payroll uses it; nobody approves their own. Salaries existing on 20 Dec were marked approved. | P10 | |
+| P17-27 | HR can mark a person "Not paid through payroll" (the Director, whose pay the CA handles); payroll skips them. | 20 Dec (the policy covers full-time employees and says nothing on the Director's own pay) | |
+| P17-28 | Unpaid days are on a working-day basis (monthly pay ÷ scheduled working days) from go-live; holidays and weekly offs are never unpaid. | P7 | "Unpaid days" (calendar-day default) |
+| P17-29 | No salary advances or loans, and no fixed increment cycle. | P9, P10 | "Leave encashment, overtime, reimbursements, advances" (Open) for advances |
+| P17-30 | Statutory bonus and gratuity tracking: a later phase; the CA handles them for now. | 20 Dec | |
+| P17-31 | "Send for verification" is refused when an adjustment or a reimbursement waiting for that run isn't in its calculated lines ("Recalculate first"), and paying a run settles only what was in its lines. | 21 Dec review fix | |
+
+**Gaps against the 26 Nov decisions (not built; decide whether to build).** The late-correction adjustments built on 20–21 Dec (P17-24) don't yet follow four confirmed 26 Nov decisions: **PA3** (HR approves each adjustment before it affects payroll; today they apply automatically), **PA4** (net pay never negative, the rest carried forward; today a negative net blocks the run until HR holds the person), **PA8** (employees see their own adjustments; there's no page yet) and **PA9** in part (the payslip shows the month, days and amount, but not the reason or a reference to the correction). PA3, PA4, PA8 and PA9 still stand as confirmed: either build them, or record a decision that replaces them.
+
+### Reimbursements (POL-003 section 11; settled 20 and 21 Dec)
+
+| ID | Decision | Source | Replaces or affects |
+| --- | --- | --- | --- |
+| P17-32 | Employees claim mobile and internet, business travel, client meetings and other pre-approved expenses, with the date, amount, business purpose, project or client and at least one bill (PDF, JPG or PNG). "Other pre-approved" also needs who approved it and when. | P11 | "Leave encashment, overtime, reimbursements, advances" (Open) for reimbursements |
+| P17-33 | The reporting manager approves first; when the employee has an active manager, only that manager can (HR is refused). No active manager: HR. HR's own claims go to the named person. Nobody approves their own. | P11; 21 Dec | D1-style "HR can step in" does not apply to claims |
+| P17-34 | Finance verifies, then pays through payroll (in a month and component Finance picks) or separately (with the payment date and reference). | P11 | |
+| P17-35 | No limits per category and no separate budget owners for now; added if the Director sets them. | 20 Dec | |
+
+### Training (POL-004; settled 20 Dec)
+
+| ID | Decision | Source | Replaces or affects |
+| --- | --- | --- | --- |
+| P17-36 | A course can be marked mandatory, and a mandatory course needs a quiz before it can be published. | TR4, TR6 | |
+| P17-37 | Quiz: multiple choice, one correct answer each; pass mark and number of attempts per course; answers are marked on the server. After the last failed attempt HR can allow another attempt with a reason. | TR6; 20 Dec | |
+| P17-38 | Overdue: the employee is reminded the day after the due date; 7 days later the active reporting manager and HR are emailed. The manager's email names only the person, course and due date. | TR7; 20 Dec | "Training reminders" (Open) |
+| P17-39 | HR can change a due date, require a retake or escalate to the Director (`training.escalations`), each with a reason. | TR7 | |
+| P17-40 | HR marks a course complete only with a reason and an evidence file (PDF, JPG or PNG). The company issues no certificates. | TR6, TR8 | "Training completion" (a note was enough) |
+| P17-41 | Managers can recommend training for direct reports; HR marks each "Assigned" or "Not now". Managers still don't see training progress. | TR3 | |
+| P17-42 | HR can assign a completed course again as a refresher; the old record stays. | TR5 | "Anyone who already has it is skipped" for completed courses |

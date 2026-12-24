@@ -9,6 +9,48 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 ---
 
+## Thu 24 Dec 2026
+
+- **Documentation brought up to date:** DECISIONS.md (the Director's policies and the 18, 20 and 21 Dec decisions, P17-01 to P17-42, plus the gaps against PA3, PA4, PA8 and PA9), BUSINESS_RULES.md (rules for each module as built, Reimbursements 7.7, Training 13), FEATURES.md and this log.
+
+## Mon 21 Dec 2026
+
+- **Payroll, Part D of the 17 Dec payroll policy** (`Rizwana/payroll`, merged `b15b92c`): Finance (`payroll.verify`) and Director (`payroll.approve`) permissions; run steps draft → sent for verification (locked) → verified → approved → paid, with return to HR; three different people prepare, verify and approve; payslips and their emails only once paid; bank file from approval; reopening a paid run needs Finance or the Director; salary changes need the Director's approval; "Not paid through payroll"; unpaid days on working days; late attendance and leave corrections carried into the next open run as adjustments. Review fix: only adjustments in a run's lines are settled when it is paid, and a run that changed since it was calculated can't be sent ("Recalculate first").
+- **Reimbursements, Part E** (`Rizwana/reimbursements`, merged `ad843f6`): claims with bills; the active manager approves (HR when there's none), then Finance verifies and pays through payroll or separately; lists for employees, managers, Finance and HR, with a CSV. Review fixes: only the active manager can approve when there is one; claims are marked paid only if they were in the paid run's lines.
+- **Training, Part F** (`Rizwana/training`, merged `a28477d`): mandatory courses, quiz steps with pass mark and attempts, overdue reminder and escalation, HR due-date change, retake and Director escalation, evidence needed to mark complete, manager recommendations, refreshers, and the HR screens for them. Review fixes: escalation uses the active-manager check; evidence must be PDF, JPG or PNG.
+- Database migrations 0041–0052; schema doc regenerated.
+- Test fix: the attendance approvals test uses last week's Monday and Tuesday, so it passes on Mondays (`860a881`).
+
+## Sun 20 Dec 2026
+
+- **Leave, Part B of the 17 Dec policies** (`Rizwana/leave`, merged `013d099`): quarterly credit with joiner rule; switching a type's credit method now or from the next leave year; the manager alone approves ordinary leave; exceptions (beyond the balance, backdated) go to the manager then HR, with the extra days as Leave Without Pay; minimum notice per type; the manager can cancel approved leave. Review fixes: unpaid days counted by date across months, partial cancel removes unpaid days first, HR's waiting counter counts only what HR must decide.
+- **Timesheets, Part C** (`Rizwana/timesheets`, merged `b9ad6a5`): monthly timesheet from January 2027 built from attendance, daily activities, submission by the 3rd working day, manager then HR approval with return, deadline reminder and late list, HR reopen, payroll check for unapproved months, reports; a leaver's final month due by their last working day. Review fixes: no activities for future dates; another team's manager gets "not found".
+- The Director's four approved policies added in `docs/policies/`; `AGENTS.md` now requires every business rule to match them (`afa32f4`).
+- Schema doc regenerated for migrations 0036–0040; date-dependent tests fixed for Sundays and for the hours after midnight India time.
+
+## Fri 18 Dec 2026
+
+- **Attendance, Part A of the 17 Dec policies** (`Rizwana/attendance`, merged `2e41cab`): Saturday a full working day; corrections locked once the timesheet is approved; HR chooses who approves attendance requests; absent days deducted only after the correction deadline.
+- **Standing rules for every task:** `AGENTS.md` and `CLAUDE.md` (`eda3b67`).
+
+## Tue 15 Dec 2026
+
+- **Attendance and payroll rules of 12 Dec** (`Rizwana/attendance`, merged `454a5c3`): General shift with 30-minute grace and 9-hour weekdays; overtime, and late marks covered by full hours; monthly late-mark penalty; absent days unpaid by default with HR removal and a reason; parallel approvers for attendance requests with emails; corrections limited to the current or previous month; work from home switched off by default, Client site (was On duty) one day per request; optional supporting file on requests.
+- **Document requests** (`93b0cb6`): HR deletes or requests documents, the employee uploads, HR verifies; HR views documents in the app only.
+- **"Ask to complete onboarding" removed** (`d2c18b2`).
+
+## Mon 14 Dec 2026
+
+- **Safety net for local data** (`4232679`): tests refuse to run unless the database name ends in `_test`; Docker volumes are external so `docker compose down -v` can't delete them; README backup and restore steps.
+
+## Sat 12 Dec 2026
+
+- **Offboarding changes from the Director's decisions** (`Rizwana/feature`, merged `ca587bc`): managers and HR accept resignations; 60-day notice period with buy-out; withdrawal request after acceptance; absconding exit type with a 7-day absence flag; 8-item checklist with owners and files; separate relieving and experience letters with the Director's signature; email on acceptance; final settlement due in 60 days with an HR Home alert; rehire of former employees with an eligibility check, always through onboarding.
+
+## Fri 11 Dec 2026
+
+- Fixed extra scrollbars on drawers and dialogs (`afd3b1f`).
+
 ## Sat 5 Dec 2026
 
 - **HR invite reminder and new invite (branch `claude/invite-reminder`, on top of `Rizwana/feature`):**
@@ -233,3 +275,4 @@ Why each decision was made is in [DECISIONS.md](DECISIONS.md); what the system d
 
 Not done yet: **Phase 11, production readiness** (hosting, backups, monitoring, security review; real email works since 24 Nov),
 waiting on the hosting decision.
+Also not built: HR approval, carry-forward and the employee view for late-correction adjustments (PA3, PA4, PA8, PA9; see DECISIONS.md).

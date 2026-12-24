@@ -59,8 +59,8 @@ Short summary of how the system is built (13 Nov 2026). Features are in docs/FEA
 
 ## Testing
 
-- **Backend:** 101 automated tests (pytest) covering business rules and permissions for every module.
-- **Web app:** TypeScript checks on every build, plus browser walkthroughs of every module during development (Playwright).
+- **Backend:** 242 automated tests (pytest, 21 Dec 2026) covering business rules and permissions for every module. Ruff checks the code style.
+- **Web app:** 55 unit tests (Vitest) and ESLint; TypeScript checks on every build, plus browser walkthroughs of every module during development (Playwright).
 
 ## Development setup
 
