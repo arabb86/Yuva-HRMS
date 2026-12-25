@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
 } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, Eye, EyeOff, Info, Loader2, UserRound, X, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, Eye, EyeOff, Info, Loader2, UserRound, X, XCircle, type LucideIcon } from 'lucide-react'
 
 import { cx } from '@/lib/cx'
 import { NetworkMotif } from './brand'
@@ -158,6 +158,90 @@ export function Select({ label, className, children, ...rest }: SelectHTMLAttrib
         {children}
       </select>
       <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-ink-3" />
+    </div>
+  )
+}
+
+export type ListboxOption = { value: string; label: string }
+
+/** Custom non-transparent dropdown select matching the app's solid surface style. */
+export function Listbox({ id, label, value, onChange, options, error }: {
+  id?: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+  options: ListboxOption[]
+  error?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const selected = options.find((o) => o.value === value) ?? options[0]
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])]
+        const i = items.indexOf(document.activeElement as HTMLButtonElement)
+        const next = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length
+        items[next]?.focus()
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div ref={box} className="relative">
+      <button
+        id={id}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={() => setOpen((o) => !o)}
+        className={cx(
+          'flex h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-[10px] border bg-surface px-3 text-left text-[14.5px] outline-none transition-colors focus:border-brand focus:ring-4 focus:ring-brand/15',
+          error ? 'border-bad' : 'border-line-2 hover:border-ink-3',
+        )}
+      >
+        <span className="truncate text-ink">{selected?.label ?? ''}</span>
+        <ChevronDown aria-hidden className={cx('size-4 shrink-0 text-ink-3 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label={label}
+          className="animate-pop absolute left-0 right-0 z-50 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-line-2 bg-surface p-1.5 shadow-pop"
+        >
+          {options.map((opt) => {
+            const isSelected = opt.value === value
+            return (
+              <button
+                key={opt.value}
+                role="option"
+                aria-selected={isSelected}
+                type="button"
+                onClick={() => { onChange(opt.value); setOpen(false) }}
+                className={cx(
+                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[14px] outline-none',
+                  isSelected ? 'bg-brand-soft font-semibold text-brand-ink' : 'font-medium text-ink hover:bg-surface-2 focus:bg-surface-2',
+                )}
+              >
+                <span className="truncate">{opt.label}</span>
+                {isSelected && <Check aria-hidden className="size-4 shrink-0 text-brand" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

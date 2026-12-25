@@ -22,8 +22,9 @@ def staff():
         .join(role_permissions, role_permissions.c.role_id == user_roles.c.role_id)
         .join(Permission, Permission.id == role_permissions.c.permission_id)
         .where(User.employee_id == Employee.id, Permission.code == SELF_SERVICE)
+        .correlate(Employee)
     )
-    has_account = exists(select(1).select_from(User).where(User.employee_id == Employee.id))
+    has_account = exists(select(1).select_from(User).where(User.employee_id == Employee.id).correlate(Employee))
     return or_(has_self_service, not_(has_account))
 
 

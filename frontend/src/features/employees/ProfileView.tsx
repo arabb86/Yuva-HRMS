@@ -10,7 +10,7 @@ import * as empApi from '@/api/employees'
 import { ApiError, downloadFile } from '@/api/client'
 import * as onbApi from '@/api/onboarding'
 import type { DocumentRequest, EmergencyContact, EmployeeDetail, EmployeeDocument, Gender } from '@/api/types'
-import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Menu, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
+import { Avatar, Banner, Button, Card, Dialog, Drawer, EmployeeIdBadge, EmptyState, Listbox, Menu, Segmented, Skeleton, StatusPill, Tag, TextField } from '@/components/ui'
 import { FileViewer, type ViewedFile } from '@/components/FileViewer'
 import { ExitPanel, useExitActions } from '@/features/offboarding/Offboarding'
 import { useToast } from '@/components/toast'
@@ -380,12 +380,19 @@ function EditDrawerOpen({ emp, section, onClose }: { emp: EmployeeDetail; sectio
             <OrgSelect label="Department" items={org.departments} value={values.department_id} onChange={set('department_id')} error={errors.department_id} />
             <div className="flex flex-col gap-1.5">
               <label htmlFor="ed-manager" className="text-[13.5px] font-semibold">Reporting manager</label>
-              <select id="ed-manager" value={values.reporting_manager_id} onChange={set('reporting_manager_id')} className="h-11 rounded-[10px] border border-line-2 bg-surface px-3 text-[14.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
-                <option value="">No manager (HR decides alone)</option>
-                {managers.data?.filter((m) => m.id !== emp.id).map((m) => (
-                  <option key={m.id} value={m.id}>{m.full_name} ({m.employee_id}){m.designation ? ` - ${m.designation}` : ''}</option>
-                ))}
-              </select>
+              <Listbox
+                id="ed-manager"
+                label="Reporting manager"
+                value={values.reporting_manager_id}
+                onChange={(val) => setValues((v) => ({ ...v, reporting_manager_id: val }))}
+                options={[
+                  { value: '', label: 'No manager (HR decides alone)' },
+                  ...(managers.data?.filter((m) => m.id !== emp.id).map((m) => ({
+                    value: m.id,
+                    label: `${m.full_name} (${m.employee_id})${m.designation ? ` - ${m.designation}` : ''}`,
+                  })) ?? []),
+                ]}
+              />
               <p className="text-[12.5px] text-ink-3">Managers approve leave, timesheets, and attendance requests first.</p>
             </div>
             <ShiftSelect value={values.shift_id} onChange={set('shift_id')} error={errors.shift_id} />

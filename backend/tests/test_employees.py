@@ -383,3 +383,15 @@ def test_history_is_hr_only(client):
     emp, eh = _employee_session(client, h, "Gita Pillai")
     assert client.get(f"/api/v1/employees/{emp['id']}/history", headers=h).status_code == 200
     assert client.get(f"/api/v1/employees/{emp['id']}/history", headers=eh).status_code == 403
+
+
+def test_list_managers_returns_active_managers(client):
+    h, _ = _hr(client)
+    mgr_code, _, _ = make_user(["manager"], "Rohini Nair", "rohini@example.com")
+    _employee(client, h, "Rizwana Khan")
+
+    r = client.get("/api/v1/employees/managers", headers=h)
+    assert r.status_code == 200, r.text
+    codes = [m["employee_id"] for m in r.json()]
+    assert mgr_code in codes
+    assert len(codes) == 1
